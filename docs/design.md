@@ -1,0 +1,476 @@
+# simula-rs: design
+
+A compiler for Simula 67 (the 1986 standard), written in Rust, producing native
+code through C or libgccjit, with calling Simula code from C designed in from
+the start.
+
+## Goals
+
+- **Readable compiler, readable output.**  One C function per Simula procedure
+  and class body, one struct per class, `#line` directives so debuggers step
+  through the Simula source.  No single giant `main` with a dispatch switch.
+- **Native calls.**  Simula procedures are ordinary functions with an ordinary
+  calling convention, so C can call them directly and they can call C.
+- **C interop both ways.**  Importing C procedures, exporting Simula procedures
+  and classes to C with generated headers, procedure values usable as C
+  callbacks, and embedding compiled Simula modules in C programs.
+- **Two backends from one intermediate form.**  C text first, libgccjit second;
+  LLVM possible later.
+- **Standard Simula.**  Where cim and the standard disagree, the standard wins;
+  cim is a reference to compare output against, not a specification.
+
+Non-goals for now: threads in Simula programs, a bytecode VM, a REPL (libgccjit
+in-process compilation would make one possible later).
+
+## Why the hard parts are hard
+
+Simula has features C cannot express directly, and they decide the design:
+
+1. **Coroutines with their own stacks.**  `detach`, `resume` and `call` may
+   happen deep inside procedure calls made from a class body; the whole chain
+   of calls is suspended and later resumed where it left off.
+2. **Frames that outlive calls.**  Detached objects and call-by-name thunks keep
+   activation records alive after the call that created them.
+3. **Non-local `goto`.**  A jump may leave nested procedures, go to a label in
+   an enclosing block, or leave a class body.
+4. **Call by name** needs thunks: closures over their environment.
+5. **Prefixed classes and `inner`.**  A class body runs its prefixes' bodies
+   around its own, possibly several levels deep.
+6. **Garbage collection** must see every reference, including those in
+   suspended coroutines.
+
+cim solves 1-3 by keeping every frame on the heap and turning the program into
+one state machine, so nothing important ever lives on the C stack.  That is
+portable, but it rules out native calls and makes calling Simula from C a
+matter of re-entering `main`.
+
+## Approach
+
+### Native calls, one stack per coroutine
+
+Each procedure and each class body is a native function.  Objects that may
+detach run on their own small stack (`mmap`ed with a guard page), and
+`detach`/`resume` switch stacks.  The compiler marks a class `may_detach` when
+its body, its prefix chain, or anything it can call contains `detach`,
+`resume` or `call` -- in particular everything prefixed by SIMULATION's
+`Process`.  Record-like objects pay nothing.
+
+Because C frames live on the same stack as the Simula frames around them, a C
+library calling back into Simula is a plain function call, and if the callback
+resumes another component, the C frames beneath it are suspended with the rest.
+
+### Frames on the heap only when needed
+
+Escape analysis puts a frame on the heap when something can outlive the call:
+a thunk capturing it, a local class, or code that may detach.  All other
+frames are native locals.  Access to enclosing scopes goes through an explicit
+static link.
+
+### Non-local `goto` by unwinding
+
+Local jumps are C `goto`s.  A label that a jump can reach from an inner
+procedure or from inside an object becomes an *unwind point* (`setjmp` on
+block entry, `longjmp` on the jump), as exceptions are usually implemented.  A
+jump out of a detached object terminates it, as the language defines.
+
+### Classes as structs
+
+Prefix fields come first.  A class descriptor holds the virtual procedure
+table, the body function of each prefix level, the reference offsets for the
+garbage collector, and the prefix chain indexed by depth, so `in`, `is` and
+`qua` are constant-time tests.  `inner` calls the next level's body.
+
+### Garbage collection
+
+Boehm GC first, using `GC_set_stackbottom` when switching component stacks.
+Later a non-moving mark-sweep collector, precise for heap objects (the class
+and frame descriptors already carry reference maps) and conservative for
+stacks.  Never moving objects means C code may hold plain pointers between
+calls into Simula.
+
+### Separate compilation
+
+Each compiled module has a versioned interface file in a readable text format,
+identified by a content hash rather than a timestamp.  This avoids two cim
+problems met in practice: modules compiled within the same second getting the
+same identity, and attribute files misstating object layouts.
+
+## Architecture
+
+### The compiler (Rust)
+
+A Cargo workspace:
+
+| crate | contents |
+|---|---|
+| `simc-syntax` | lexer, hand-written recursive-descent parser, AST, source positions |
+| `simc-sema` | scopes, class prefix chains, virtuals, qualification and type checking, parameter modes |
+| `simc-sir` | the intermediate form below, the lowering from the checked AST, escape and `may_detach` analysis |
+| `simc-backend-c` | C text generation |
+| `simc-backend-gccjit` | libgccjit generation, through the `gccjit` crate (behind a Cargo feature) |
+| `simc-interface` | reading and writing module interface files |
+| `simc` | the driver: command line, invoking the C compiler or libgccjit, linking |
+
+Diagnostics carry source spans from the start, so errors point at the
+offending text.
+
+### The runtime (C)
+
+`libsimrt`, a small C library with the interface in `simrt.h` below.  It is
+written in C rather than Rust so it is easy to embed in C programs and has no
+Rust runtime to carry.  SIMSET and SIMULATION are written in Simula and
+compiled like any other module; file I/O, `sysin`/`sysout` and the text
+procedures are in C.
+
+## The intermediate form (SIR)
+
+A lowered, typed module in which everything implicit in Simula is explicit:
+frames, static links, thunks, the prefix chain, virtual calls, coroutine
+operations and non-local jumps.  It is deliberately shaped like libgccjit's
+model -- functions with typed locals, basic blocks, assignments, conditional
+jumps and calls, not SSA -- so that both backends are close to one-to-one
+translations.
+
+```
+Module
+  name, interface hash
+  imports       [ModuleRef]          -- from other modules' interface files
+  classes       [ClassLayout]
+  frames        [FrameLayout]        -- heap-allocated block/procedure frames
+  functions     [Function]
+  constants     [TextLiteral, RealConst, ...]
+  exports       [Export]             -- procedures and classes visible to C
+
+Type  = Int | Real | Bool | Char | Text | Ref(ClassId) | Closure(Sig)
+      | Label | Array(Type, dims) | FramePtr(FrameId) | Void
+
+ClassLayout
+  id, name, prefix: ClassId?, depth            -- depth in the prefix chain
+  fields       [(name, Type, offset)]           -- prefix's fields first
+  vtable       [(slot, FunctionId)]             -- virtual procedures
+  bodies       [FunctionId]                     -- one per prefix level
+  outer        FrameId?                         -- static link: where it was declared
+  may_detach   Bool                             -- needs its own stack
+
+FrameLayout                                     -- a block that must live on the heap
+  id, fields [(name, Type)], outer FrameId?
+
+Function
+  id, name (for C: Bank__Customer__body), kind: Proc | ClassBody(level)
+                                              | Thunk | Block | Main
+  env     : FramePtr(...)?                      -- static link parameter
+  params  [(name, Type, mode)]                  -- mode: Value | Ref | Name
+  result  Type
+  frame   Stack | Heap(FrameId)                 -- decided by escape analysis
+  locals  [(name, Type)]
+  blocks  [Block]                               -- entry is blocks[0]
+  unwind  [LabelId]                             -- labels reachable by a jump
+                                                --   from inner procedures
+
+Block = label: [Instr] ; Terminator
+
+Instr
+  t := Const c | Op op t1 t2 | Unop op t | Convert(Type, t)
+  t := LoadVar v | StoreVar v t                 -- locals and parameters
+  t := FieldAddr(obj, ClassId, field)           -- explicit offsets
+  t := Load addr | Store addr t
+  t := Env(k)                                   -- follow the static link k levels
+  t := Call f (env, args...)                    -- direct call
+  t := CallVirtual (obj, slot, args...)         -- through the class descriptor
+  t := CallClosure c (args...)                  -- formal procedures, thunks
+  t := MakeClosure(f, env)                      -- procedure value or thunk
+  t := New(ClassId, env, args...)               -- allocate, then run bodies
+  t := Inner(obj, level)                        -- next level's body
+  t := Is t ClassId | In t ClassId | Qua t ClassId
+  t := Runtime "name" args...                   -- text, arrays, I/O, coroutines
+  Line(file, line)                              -- for errors and debug info
+
+Terminator
+  Jump b | Branch t b1 b2 | Switch t [b...] | Return t?
+  Goto(LabelId, frame)                          -- non-local: unwinds
+  Unreachable
+```
+
+What lowering decides, so neither backend has to:
+
+- **Frame placement**, by escape analysis.
+- **Call by name**: each `name` argument becomes a `MakeClosure` of a generated
+  thunk; a thunk for a simple variable returns its address, so assignment
+  through a name parameter is a load and a store.
+- **`inner` and prefixed blocks**: `New` calls the first level's body; each
+  level calls `Inner` where the source has `inner`, or at its end.
+- **Virtual procedures**: `CallVirtual` with a slot number.
+- **Non-local jumps**: labels reached from inner procedures or objects become
+  unwind points; other jumps stay `Jump`.
+- **Coroutine operations**: `detach`, `resume(x)` and `call(x)` become runtime
+  calls; `may_detach` tells `New` whether the object gets its own stack.
+
+### Example
+
+```simula
+begin
+   class Counter(start); integer start;
+   begin
+      integer n;
+      n := start;
+      detach;
+      while true do begin n := n + 1; detach end;
+   end;
+   ref(Counter) c;
+   c :- new Counter(10);
+   resume(c); resume(c);
+   outint(c.n, 0); outimage;
+end
+```
+
+lowers to
+
+```
+class Counter  depth 1  may_detach  fields (start: Int @16, n: Int @24)
+               bodies [Counter_body_1]
+
+function Counter_body_1 (self: Ref(Counter)) : Void   kind ClassBody(1)
+  b0:  Line(t.sim, 5)
+       t0 := FieldAddr(self, Counter, start) ; t1 := Load t0
+       t2 := FieldAddr(self, Counter, n)     ; Store t2 t1
+       Line(t.sim, 6)  Runtime "sim_detach" self
+       Jump b1
+  b1:  Line(t.sim, 7)
+       t3 := Load t2 ; t4 := Op add t3 (Const 1) ; Store t2 t4
+       Runtime "sim_detach" self
+       Jump b1
+
+function main () : Void   kind Main   frame Stack   locals (c: Ref(Counter))
+  b0:  Line(t.sim, 10)  t0 := New(Counter, -, Const 10) ; StoreVar c t0
+       Line(t.sim, 11)  Runtime "sim_resume" t0 ; Runtime "sim_resume" t0
+       Line(t.sim, 12)  t1 := FieldAddr(t0, Counter, n) ; t2 := Load t1
+                        Runtime "sim_outint" t2 (Const 0)
+                        Runtime "sim_outimage"
+       Return
+```
+
+`main`'s frame stays on the stack because nothing can capture it; the Counter
+object is a coroutine with its own stack because its class may detach.
+
+## The runtime interface (`simrt.h`)
+
+```c
+/* simrt.h -- run-time system for compiled Simula.  */
+
+#include <stdint.h>
+#include <stdbool.h>
+
+typedef int64_t  sim_int;
+typedef double   sim_real;
+typedef uint8_t  sim_char;          /* Latin-1, Simula's character set */
+
+/* ---- Objects and classes ------------------------------------------- */
+
+typedef struct sim_class sim_class;
+typedef struct sim_object
+  {
+    const sim_class *cls;
+    uint32_t state;                 /* attached, detached, resumed, terminated */
+    uint32_t gc_bits;
+    struct sim_coroutine *co;       /* own stack, if the class may detach */
+    struct sim_object *outer;       /* static link of the class declaration */
+  }
+sim_object;
+
+struct sim_class
+  {
+    const char *name;
+    const sim_class *prefix;
+    uint32_t depth;                 /* length of the prefix chain */
+    const sim_class **chain;        /* chain[d]: the prefix at depth d */
+    uint32_t size;                  /* bytes, including the header */
+    const uint32_t *ref_offsets;    /* where the references are */
+    void (**vtable) (void);         /* virtual procedures by slot */
+    void (**bodies) (sim_object *); /* one per prefix level */
+    bool may_detach;
+  };
+
+sim_object *sim_new (const sim_class *cls, sim_object *outer); /* allocate */
+void sim_run_bodies (sim_object *obj);                         /* run the body */
+void sim_inner (sim_object *obj, uint32_t level);
+
+bool sim_in (const sim_object *x, const sim_class *c);         /* x in c */
+bool sim_is (const sim_object *x, const sim_class *c);
+sim_object *sim_qua (sim_object *x, const sim_class *c);       /* error if not */
+
+/* ---- Coroutines: one component per object that may detach ---------- */
+
+void sim_detach (sim_object *self);
+void sim_resume (sim_object *x);
+void sim_call (sim_object *x);
+sim_object *sim_current (void);     /* the component now running */
+
+/* ---- Text: a reference to part of a text object ---------------------- */
+
+typedef struct sim_textobj sim_textobj;
+typedef struct { sim_textobj *obj; uint32_t start, length, pos; } sim_text;
+
+sim_text sim_blanks (sim_int n);
+sim_text sim_copy (sim_text t);
+sim_text sim_concat (sim_text a, sim_text b);
+sim_text sim_sub (sim_text t, sim_int start, sim_int len);
+sim_char sim_getchar (sim_text *t);
+/* ... putchar, getint, putfix, strip, comparisons ... */
+
+/* ---- Arrays ---------------------------------------------------------- */
+
+typedef struct sim_array sim_array;  /* header with bounds per dimension */
+sim_array *sim_array_new (uint32_t elem_size, bool refs, int dims,
+                          const sim_int *lower, const sim_int *upper);
+void *sim_array_elem (sim_array *a, const sim_int *index);  /* checked */
+
+/* ---- Procedures as values, and call by name -------------------------- */
+
+typedef struct { void *fn; void *env; } sim_closure;
+
+/* ---- Non-local jumps -------------------------------------------------- */
+
+typedef struct sim_unwind sim_unwind;     /* wraps a jmp_buf */
+void sim_unwind_push (sim_unwind *u, void *frame, const int *labels);
+void sim_unwind_pop (sim_unwind *u);
+_Noreturn void sim_goto (void *frame, int label);
+
+/* ---- Memory ---------------------------------------------------------- */
+
+void *sim_alloc (uint32_t size, const uint32_t *ref_offsets);  /* zeroed */
+
+/* References held by C code across Simula execution.  */
+typedef struct sim_handle *sim_handle;
+sim_handle sim_handle_new (sim_object *x);
+sim_object *sim_handle_get (sim_handle h);
+void sim_handle_free (sim_handle h);
+
+/* ---- Errors ----------------------------------------------------------- */
+
+_Noreturn void sim_error (const char *fmt, ...);  /* with Simula file:line */
+
+/* ---- Starting up ------------------------------------------------------- */
+
+void sim_init (int argc, char **argv);
+int sim_main (void (*main_block) (void));         /* runs the program as the
+                                                     main component */
+```
+
+- **Components.**  Simula's rules for attached, detached, resumed and
+  terminated objects, and the operating chain `detach` returns along, are
+  implemented once in the runtime with stack switching beneath them.  Objects
+  of classes that cannot detach run their bodies on the caller's stack.
+- **Line information.**  Instead of cim's `__cline = n` before every statement,
+  a table per function maps code addresses to Simula lines; in the libgccjit
+  backend debug information provides most of it.
+
+## Calling between C and Simula
+
+An `export` marker on a procedure or class makes the compiler generate a header
+with C types:
+
+```c
+/* bank.h -- generated */
+sim_int    bank__count_customers (void);
+void       bank__on_event (sim_int kind, sim_text what);
+sim_handle bank__new_customer (sim_real arrived);   /* objects as handles */
+```
+
+Exported procedures are plain C functions running on the current stack.  A
+procedure value passed to C is a `sim_closure`, and the generated header has
+typed call helpers for each exported procedure signature.  Simula is
+single-threaded: callbacks arriving on other threads must be handed over to
+the Simula thread.
+
+Type mapping: `integer` as `sim_int`, `real` and `long real` as `sim_real`,
+`boolean` as `bool`, `character` as `sim_char`, `text` as `sim_text` (with
+conversion helpers to and from C strings), `ref(C)` as `sim_handle` across the
+boundary and `sim_object *` inside it.
+
+## Backends
+
+Both backends translate SIR one-to-one:
+
+| SIR | C text | libgccjit |
+|---|---|---|
+| class layout | `struct Counter { sim_object h; sim_int start, n; }` | `gcc_jit_context_new_struct_type` |
+| function | C function, `env` as first parameter | `gcc_jit_context_new_function` |
+| locals | C locals | `gcc_jit_function_new_local` |
+| block | label in the function | `gcc_jit_function_new_block` |
+| `Jump` / `Branch` / `Switch` | `goto`, `if`, `switch` | `gcc_jit_block_end_with_jump` / `_conditional` / `_switch` |
+| `FieldAddr` / `Load` / `Store` | `&self->n`, `*p`, `*p = v` | `gcc_jit_rvalue_dereference_field`, assignment |
+| `Runtime "sim_x"` | call to the `simrt.h` function | imported function (`GCC_JIT_FUNCTION_IMPORTED`) |
+| `Line(f, n)` | `#line n "f"` | `gcc_jit_context_new_location` on each statement |
+| unwind points | `setjmp`, `sim_unwind_push` | the same calls; `setjmp` declared `returns_twice` |
+
+The counter's body in C:
+
+```c
+#line 4 "t.sim"
+void Counter__body_1 (sim_object *self_)
+{
+  struct Counter *self = (struct Counter *) self_;
+#line 5 "t.sim"
+  self->n = self->start;
+#line 6 "t.sim"
+  sim_detach (self_);
+  for (;;)
+    {
+#line 7 "t.sim"
+      self->n = self->n + 1;
+      sim_detach (self_);
+    }
+}
+```
+
+The C backend comes first because readable output is invaluable while the
+compiler itself is buggy.  The libgccjit backend then gives the same GCC code
+quality with real debug information, no text step, and in-process compilation.
+LLVM remains possible if precise garbage collection through stack maps or the
+LLVM tools become worth the dependency.
+
+## Testing
+
+- **Differential testing against cim**: the same program compiled by both, the
+  outputs compared.  cim's examples, the settools, utilities and simwin test
+  programs, and the Portable Simula test programs serve as regression tests.
+- **Random program generation** compared against cim, aimed at coroutines,
+  non-local jumps and garbage collection, where subtle bugs live.
+- **Unit tests** for the parser and checker in Rust, and golden SIR dumps for
+  the lowering.
+
+## Plan
+
+1. **First subset**: expressions, blocks, procedures with value and reference
+   parameters, classes, `ref`, `text` and output.  Simple programs give the
+   same output as under cim.
+2. Virtual procedures, `inner`, `inspect`, `qua` / `in` / `is`, arrays.
+3. Call by name, `goto`, switches.
+4. Coroutines: `detach`, `resume` and `call` on their own stacks; SIMSET and
+   SIMULATION written in Simula.
+5. Separate compilation; exporting to and importing from C.
+6. The libgccjit backend.
+7. simwin on the new compiler: its C core exists, and event delivery becomes
+   plain callbacks.
+
+Step 4 and getting `goto` right in every case are the hard parts; the rest is
+well-trodden compiler work.
+
+## Open questions
+
+- **Stack switching**: hand-written assembly for x86-64 and ARM64 (about 30
+  lines each) or a small library such as minicoro.
+- **Licences**: GPL-2.0-or-later for the compiler fits the rest of the work;
+  the runtime could use a licence that lets compiled programs choose their
+  own (LGPL, or GPL with a runtime exception, as GCC's libraries do).
+- **Name**: `simula-rs` is a working name.
+
+## Prior art
+
+- **GNU cim** (University of Oslo, last release 5.1 in 2014): compiles via C
+  with all frames on the heap and one dispatch function per module.
+- **Portable Simula Revisited** by Øystein Myhre Andersen: a compiler written in
+  Java that produces JVM class files.
+  <https://portablesimula.github.io/github.io/>
+- **libgccjit tutorial**, which builds a toy language in a few hundred lines:
+  <https://gcc.gnu.org/onlinedocs/jit/intro/tutorial01.html>
