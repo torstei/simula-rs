@@ -18,8 +18,8 @@ pub fn check(prog: &ast::Program) -> Result<Hir, Diagnostics> {
         unit_names: HashMap::new(),
         global_names: HashSet::new(),
     };
-    let system = c.new_scope(ScopeKind::System, None);
-    let main = c.new_scope(ScopeKind::Main, Some(system));
+    let system = c.new_scope(ScopeKind::System, None, false);
+    let main = c.new_scope(ScopeKind::Main, Some(system), false);
     c.hir.main = main;
     if let Some((p, _)) = &prog.block.prefix {
         c.error(p.span, "prefixed blocks are not supported yet");
@@ -36,7 +36,7 @@ pub fn check(prog: &ast::Program) -> Result<Hir, Diagnostics> {
 struct Checker {
     hir: Hir,
     diags: Diagnostics,
-    /// Generated-code names already used in each unit.
+    /// Generated-code names already used in each function.
     unit_names: HashMap<ScopeId, HashSet<String>>,
     /// Generated-code names of procedures and classes, which are global.
     global_names: HashSet<String>,
@@ -62,13 +62,17 @@ impl Checker {
         self.diags.error(span, msg);
     }
 
-    fn new_scope(&mut self, kind: ScopeKind, parent: Option<ScopeId>) -> ScopeId {
+    /// Creates a scope; a block is its own unit only if `own_unit`.
+    fn new_scope(&mut self, kind: ScopeKind, parent: Option<ScopeId>, own_unit: bool) -> ScopeId {
         let id = self.hir.scopes.len();
-        let unit = match kind {
-            ScopeKind::Block => self.hir.scopes[parent.unwrap()].unit,
-            _ => id,
+        let (unit, func) = match kind {
+            ScopeKind::Block => {
+                let p = &self.hir.scopes[parent.unwrap()];
+                (if own_unit { id } else { p.unit }, p.func)
+            }
+            _ => (id, id),
         };
-        self.hir.scopes.push(Scope { kind, parent, unit, names: HashMap::new() });
+        self.hir.scopes.push(Scope { kind, parent, unit, func, names: HashMap::new() });
         id
     }
 
@@ -78,8 +82,8 @@ impl Checker {
         }
     }
 
-    fn unit_name(&mut self, unit: ScopeId, name: &str) -> String {
-        let used = self.unit_names.entry(unit).or_default();
+    fn unit_name(&mut self, func: ScopeId, name: &str) -> String {
+        let used = self.unit_names.entry(func).or_default();
         let mut n = name.to_string();
         let mut k = 2;
         while !used.insert(n.clone()) {
@@ -115,7 +119,8 @@ impl Checker {
 
     fn new_var(&mut self, scope: ScopeId, id: &ast::Ident, kind: VarKind, bind: bool) -> VarId {
         let unit = self.hir.scopes[scope].unit;
-        let c_name = if kind == VarKind::Result { "_result".to_string() } else { self.unit_name(unit, &id.name) };
+        let func = self.hir.scopes[scope].func;
+        let c_name = if kind == VarKind::Result { "_result".to_string() } else { self.unit_name(func, &id.name) };
         let v = self.hir.vars.len();
         self.hir.vars.push(Var { name: id.name.clone(), c_name, ty: Ty::Void, kind, scope, unit, span: id.span });
         if bind {
@@ -154,7 +159,7 @@ impl Checker {
                 ast::DeclKind::Proc(p) => {
                     let id = self.hir.procs.len();
                     let c_name = self.global_name(scope, &p.name.name);
-                    let pscope = self.new_scope(ScopeKind::Proc(id), Some(scope));
+                    let pscope = self.new_scope(ScopeKind::Proc(id), Some(scope), false);
                     self.hir.procs.push(Proc {
                         name: p.name.name.clone(),
                         c_name,
@@ -183,7 +188,7 @@ impl Checker {
                 ast::DeclKind::Class(cd) => {
                     let id = self.hir.classes.len();
                     let c_name = self.global_name(scope, &cd.name.name);
-                    let cscope = self.new_scope(ScopeKind::Class(id), Some(scope));
+                    let cscope = self.new_scope(ScopeKind::Class(id), Some(scope), false);
                     self.hir.classes.push(Class {
                         name: cd.name.name.clone(),
                         c_name,
@@ -429,8 +434,11 @@ impl Checker {
                         self.stmt(scope, st, out);
                     }
                 } else {
-                    let bscope = self.new_scope(ScopeKind::Block, Some(scope));
-                    out.extend(self.check_block_contents(bscope, b));
+                    let own_unit =
+                        b.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Proc(_) | ast::DeclKind::Class(_)));
+                    let bscope = self.new_scope(ScopeKind::Block, Some(scope), own_unit);
+                    let body = self.check_block_contents(bscope, b);
+                    out.push(Stmt { kind: StmtKind::Block { scope: bscope, body }, span });
                 }
                 return Ok(());
             }
@@ -456,8 +464,8 @@ impl Checker {
             }
             ast::StmtKind::For { var, op, elems, body } => self.for_stmt(scope, var, *op, elems, body)?,
             ast::StmtKind::Inner => {
-                let unit = self.hir.unit(scope);
-                match self.hir.scopes[unit].kind {
+                let func = self.hir.scopes[scope].func;
+                match self.hir.scopes[func].kind {
                     ScopeKind::Class(c) => {
                         if self.hir.classes[c].has_inner {
                             return err(span, "a class body may contain 'inner' only once");

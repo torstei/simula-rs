@@ -1,0 +1,45 @@
+begin
+   integer i;
+
+   ! A block that declares a class gets a frame of its own on each entry;
+   for i := 1 step 1 until 3 do
+   begin
+      integer k;
+      class Cell;
+      begin
+         integer mine;
+         mine := k;
+      end;
+      ref (Cell) c;
+      outtext ("k on entry: "); outint (k, 0); outimage;
+      k := i * 10;
+      c :- new Cell;
+      outint (c.mine, 4);
+      outimage;
+   end;
+
+   ! Variables of an inner block are initialised on each entry;
+   for i := 1, 2 do
+   begin
+      integer n; text t; real r;
+      outint (n, 3); outtext (t); outfix (r, 1, 6); outimage;
+      n := 5; t :- "set"; r := 2.5;
+      outint (n, 3); outtext (t); outfix (r, 1, 6); outimage;
+   end;
+
+   ! A procedure declared in a block reaches the block's variables and
+   ! those of the enclosing blocks;
+   begin
+      integer outer_v;
+      outer_v := 7;
+      begin
+         integer inner_v;
+         procedure p (x); integer x;
+         begin
+            outint (outer_v + inner_v + x, 0); outimage
+         end;
+         inner_v := 100;
+         p (1000);
+      end;
+   end;
+end

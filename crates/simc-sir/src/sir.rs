@@ -18,6 +18,8 @@ pub enum Ty {
     Text,
     /// A pointer to a frame or class struct.
     Ptr(StructId),
+    /// A frame struct itself, as the storage of a block's stack frame.
+    Frame(StructId),
     /// `sim_object *`, any object.
     Object,
     Void,
@@ -180,6 +182,8 @@ pub enum Value {
     Runtime { name: &'static str, args: Vec<Value> },
     /// The address of a class descriptor.
     ClassDesc(ClassIdx),
+    /// A zeroed frame struct on the heap.
+    NewFrame(StructId),
     Cond(Box<Value>, Box<Value>, Box<Value>),
 }
 

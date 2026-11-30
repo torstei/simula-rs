@@ -43,6 +43,7 @@ fn ty(m: &Module, t: Ty) -> String {
         Ty::Char => "Char".into(),
         Ty::Text => "Text".into(),
         Ty::Ptr(s) => format!("Ptr({})", m.structs[s].name),
+        Ty::Frame(s) => format!("Frame({})", m.structs[s].name),
         Ty::Object => "Object".into(),
         Ty::Void => "Void".into(),
     }
@@ -146,6 +147,7 @@ impl Printer<'_> {
                 format!("Runtime {:?} ({})", name, a.join(", "))
             }
             Value::ClassDesc(c) => format!("Class({})", self.m.classes[*c].name),
+            Value::NewFrame(s) => format!("NewFrame({})", self.m.structs[*s].name),
             Value::Cond(c, t, e) => format!("(if {} then {} else {})", self.val(c), self.val(t), self.val(e)),
         }
     }

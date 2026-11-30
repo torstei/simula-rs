@@ -82,6 +82,7 @@ impl<'a> Emitter<'a> {
             Ty::Char => "sim_char".into(),
             Ty::Text => "sim_text".into(),
             Ty::Ptr(st) => format!("struct {} *", self.m.structs[st].name),
+            Ty::Frame(st) => format!("struct {}", self.m.structs[st].name),
             Ty::Object => "sim_object *".into(),
             Ty::Void => "void".into(),
         }
@@ -104,6 +105,7 @@ impl<'a> Emitter<'a> {
             Ty::Bool => "false",
             Ty::Text => "SIM_NOTEXT",
             Ty::Ptr(_) | Ty::Object => "NULL",
+            Ty::Frame(_) => "{ 0 }",
             Ty::Void => "",
         }
     }
@@ -556,6 +558,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 format!("{} ({})", name, a.join(", "))
             }
             Value::ClassDesc(c) => format!("&{}", self.m().classes[*c].desc),
+            Value::NewFrame(st) => format!("sim_alloc (sizeof (struct {}), NULL)", self.m().structs[*st].name),
             Value::Cond(c, t, e) => {
                 paren(format!("{} ? {} : {}", self.val(c, true), self.val(t, true), self.val(e, true)))
             }

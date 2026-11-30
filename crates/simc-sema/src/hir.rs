@@ -37,8 +37,10 @@ pub enum ScopeKind {
     /// Where the standard procedures live; the parent of the main block.
     System,
     Main,
-    /// A block nested in a procedure, class body or main block.  Its
-    /// variables belong to the enclosing unit.
+    /// A block nested in a procedure, class body or main block.  A block
+    /// that declares procedures or classes is a unit of its own, with a
+    /// fresh frame on each entry; otherwise its variables belong to the
+    /// enclosing unit.
     Block,
     Proc(ProcId),
     Class(ClassId),
@@ -56,9 +58,12 @@ pub enum Binding {
 pub struct Scope {
     pub kind: ScopeKind,
     pub parent: Option<ScopeId>,
-    /// The nearest enclosing scope that is not a `Block`: the main block,
-    /// a procedure or a class.  Lowering gives each unit one frame.
+    /// The nearest enclosing scope that has a frame: the main block, a
+    /// procedure, a class, or a block that declares procedures or classes.
     pub unit: ScopeId,
+    /// The nearest enclosing main block, procedure or class: the scope
+    /// that becomes one function in the generated code.
+    pub func: ScopeId,
     pub names: HashMap<String, Binding>,
 }
 
@@ -80,7 +85,7 @@ pub enum ParamMode {
 #[derive(Debug)]
 pub struct Var {
     pub name: String,
-    /// Unique among the variables of its unit, for use in generated code.
+    /// Unique among the variables of its function, for use in generated code.
     pub c_name: String,
     pub ty: Ty,
     pub kind: VarKind,
@@ -202,6 +207,8 @@ pub enum StmtKind {
     If { cond: Expr, then: Vec<Stmt>, els: Vec<Stmt> },
     While { cond: Expr, body: Vec<Stmt> },
     For { var: Expr, op: AssignOp, elems: Vec<ForElem>, body: Vec<Stmt> },
+    /// A block with declarations; its variables are initialised on entry.
+    Block { scope: ScopeId, body: Vec<Stmt> },
     Inner,
 }
 

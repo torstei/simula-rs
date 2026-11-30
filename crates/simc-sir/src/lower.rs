@@ -1,8 +1,9 @@
 //! Lowering from the checked HIR to SIR.
 //!
 //! Decisions made here, so that no backend has to:
-//! - which units (main block, procedures) need a frame struct, and whether
-//!   it lives on the stack or the heap;
+//! - which units (main block, procedures, blocks declaring procedures or
+//!   classes) need a frame struct, and whether it lives on the stack or the
+//!   heap;
 //! - which variables live in a frame (those used by nested procedures or
 //!   classes) and which are plain C locals;
 //! - how each non-local access walks the static links;
@@ -31,7 +32,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
         },
         captured: HashSet::new(),
         has_nested: HashSet::new(),
-        has_nested_class: HashSet::new(),
+        heap_units: HashSet::new(),
         unit_struct: HashMap::new(),
         frame_mode: HashMap::new(),
         var_field: HashMap::new(),
@@ -49,11 +50,15 @@ struct Lowerer<'h> {
     hir: &'h Hir,
     file: &'h SourceFile,
     m: Module,
-    /// Variables of a procedure or the main block used from a nested unit.
+    /// Variables of a procedure, block or the main block used from another
+    /// function.
     captured: HashSet<VarId>,
-    /// Units with nested procedures or classes, which need a frame.
+    /// Units with nested procedures, classes or block units, which need a
+    /// frame.
     has_nested: HashSet<ScopeId>,
-    has_nested_class: HashSet<ScopeId>,
+    /// Units whose frames objects may keep alive: those enclosing a class
+    /// declaration.
+    heap_units: HashSet<ScopeId>,
     /// The frame struct of a procedure or main block, or a class's struct.
     unit_struct: HashMap<ScopeId, StructId>,
     frame_mode: HashMap<ScopeId, FrameMode>,
@@ -143,9 +148,17 @@ impl<'h> Lowerer<'h> {
             self.has_nested.insert(self.hir.unit(p.parent));
         }
         for c in &self.hir.classes {
-            let u = self.hir.unit(c.parent);
-            self.has_nested.insert(u);
-            self.has_nested_class.insert(u);
+            let mut u = Some(self.hir.unit(c.parent));
+            self.has_nested.insert(u.unwrap());
+            while let Some(k) = u {
+                self.heap_units.insert(k);
+                u = self.hir.parent_unit(k);
+            }
+        }
+        for (s, sc) in self.hir.scopes.iter().enumerate() {
+            if sc.kind == ScopeKind::Block && sc.unit == s {
+                self.has_nested.insert(self.hir.parent_unit(s).unwrap());
+            }
         }
         let mut uses = Vec::new();
         collect_stmts(&self.hir.main_body, self.hir.main, &mut uses);
@@ -157,7 +170,7 @@ impl<'h> Lowerer<'h> {
         }
         for (var, from) in uses {
             let vu = self.hir.vars[var].unit;
-            if vu != from && !matches!(self.hir.scopes[vu].kind, ScopeKind::Class(_)) {
+            if self.hir.scopes[vu].func != from && !matches!(self.hir.scopes[vu].kind, ScopeKind::Class(_)) {
                 self.captured.insert(var);
             }
         }
@@ -193,18 +206,34 @@ impl<'h> Lowerer<'h> {
             self.m.structs.push(StructDef { name: format!("{}__{}", m, c.c_name), class: Some(i), fields: Vec::new() });
             self.unit_struct.insert(c.scope, id);
         }
-        let mut frame_units: Vec<ScopeId> = (0..self.hir.scopes.len())
-            .filter(|&s| matches!(self.hir.scopes[s].kind, ScopeKind::Main | ScopeKind::Proc(_)))
+        let frame_units: Vec<ScopeId> = (0..self.hir.scopes.len())
+            .filter(|&s| {
+                let sc = &self.hir.scopes[s];
+                let kind_ok = match sc.kind {
+                    ScopeKind::Main | ScopeKind::Proc(_) => true,
+                    ScopeKind::Block => sc.unit == s,
+                    _ => false,
+                };
+                kind_ok && self.has_nested.contains(&s)
+            })
             .collect();
-        frame_units.retain(|u| self.has_nested.contains(u));
+        let mut blocks_in: HashMap<ScopeId, usize> = HashMap::new();
         for &u in &frame_units {
             let id = self.m.structs.len();
-            let name = format!("{}_frame__{}", m, self.unit_name(u));
+            let name = match self.hir.scopes[u].kind {
+                ScopeKind::Block => {
+                    let func = self.hir.scopes[u].func;
+                    let k = blocks_in.entry(func).or_insert(0);
+                    *k += 1;
+                    format!("{}_frame__{}__b{}", m, self.unit_name(func), k)
+                }
+                _ => format!("{}_frame__{}", m, self.unit_name(u)),
+            };
             self.m.structs.push(StructDef { name, class: None, fields: Vec::new() });
             self.unit_struct.insert(u, id);
             // The main block outlives every object, so its frame may stay
             // on the stack.
-            let heap = self.has_nested_class.contains(&u) && self.hir.scopes[u].kind != ScopeKind::Main;
+            let heap = self.heap_units.contains(&u) && self.hir.scopes[u].kind != ScopeKind::Main;
             self.frame_mode.insert(u, if heap { FrameMode::Heap(id) } else { FrameMode::Stack(id) });
         }
         // Fields.
@@ -496,6 +525,9 @@ impl<'h> Lowerer<'h> {
     }
 
     fn var_place(&self, fx: &mut Fx, v: VarId, via: ScopeId) -> Place {
+        if let Some(p) = fx.var_place.get(&v) {
+            return p.clone();
+        }
         let vu = self.hir.vars[v].unit;
         if via == fx.unit && vu == fx.unit {
             return self.unit_var_place(fx, v);
@@ -561,15 +593,62 @@ impl<'h> Lowerer<'h> {
                 fx.switch_to(exit);
             }
             S::For { var, op, elems, body } => self.for_stmt(fx, s, var, *op, elems, body),
+            S::Block { scope, body } => self.block(fx, *scope, body),
             S::Inner => {
-                let level = match self.hir.scopes[fx.unit].kind {
-                    ScopeKind::Class(c) => self.hir.classes[c].depth,
-                    _ => unreachable!(),
-                };
+                let FuncKind::ClassBody { level, .. } = fx.f.kind else { unreachable!() };
                 let obj = fx.obj.clone().unwrap();
                 fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(level as i64)])));
             }
         }
+    }
+
+    /// A block with declarations.  A block unit gets a new frame, linked to
+    /// the enclosing one, and becomes the current unit; either way the
+    /// block's variables are initialised.
+    fn block(&mut self, fx: &mut Fx, scope: ScopeId, body: &[hir::Stmt]) {
+        let saved = (fx.unit, fx.own.clone(), fx.parent.clone());
+        if self.hir.unit(scope) == scope {
+            if let Some(&mode) = self.frame_mode.get(&scope) {
+                let n = fx.f.locals.len();
+                let (FrameMode::Stack(st) | FrameMode::Heap(st)) = mode else { unreachable!() };
+                let p = fx.local(format!("_blk{}", n), Ty::Ptr(st));
+                let alloc = if let FrameMode::Heap(_) = mode {
+                    Value::NewFrame(st)
+                } else {
+                    let s = fx.local(format!("_blk{}_s", n), Ty::Frame(st));
+                    Value::AddrOf(Place::Local(s))
+                };
+                fx.emit(Stmt::Assign(Place::Local(p), alloc));
+                let link = fx.own.clone().expect("block unit inside a unit without frame");
+                fx.emit(Stmt::Assign(Place::Field { base: Box::new(Value::use_local(p)), st, field: 0 }, link));
+                fx.parent = fx.own.take();
+                fx.own = Some(Value::use_local(p));
+            }
+            fx.unit = scope;
+            for (v, var) in self.hir.vars.iter().enumerate() {
+                if var.unit == scope && !self.captured.contains(&v) {
+                    let l = fx.local(var.c_name.clone(), self.sir_ty(var.ty));
+                    fx.var_place.insert(v, Place::Local(l));
+                }
+            }
+        }
+        for (v, var) in self.hir.vars.iter().enumerate() {
+            if var.scope == scope {
+                let place = self.var_place(fx, v, var.unit);
+                let zero = match var.ty {
+                    hir::Ty::Int => Value::Int(0),
+                    hir::Ty::Real => Value::Real(0.0),
+                    hir::Ty::Bool => Value::Bool(false),
+                    hir::Ty::Char => Value::Char(0),
+                    hir::Ty::Text => Value::Notext,
+                    hir::Ty::Ref(_) => Value::Null,
+                    hir::Ty::Void => continue,
+                };
+                fx.emit(Stmt::Assign(place, zero));
+            }
+        }
+        self.stmts(fx, body);
+        (fx.unit, fx.own, fx.parent) = saved;
     }
 
     fn place(&mut self, fx: &mut Fx, e: &hir::Expr) -> Place {
@@ -1105,6 +1184,7 @@ fn collect_stmts(ss: &[hir::Stmt], unit: ScopeId, out: &mut Vec<(VarId, ScopeId)
                 }
                 collect_stmts(body, unit, out);
             }
+            hir::StmtKind::Block { body, .. } => collect_stmts(body, unit, out),
             hir::StmtKind::Inner => {}
         }
     }
