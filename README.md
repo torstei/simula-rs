@@ -98,17 +98,17 @@ another is an error, naming the module to compile again.
 
 ### Files
 
-The file classes `file`, `imagefile`, `infile`, `outfile` and `printfile` are
-written in Simula (`runtime/environment.sim`), the reading, writing and
+The file classes `file`, `imagefile`, `infile`, `outfile`, `printfile` and
+`directfile` are written in Simula (`runtime/environment.sim`), the reading, writing and
 editing being the runtime's, and `sysin` and `sysout` are objects of
 `infile` and `printfile`, reading standard input and writing standard output
 with images of 80 characters.  A program and a module run as if inside
 `inspect sysin do inspect sysout do`, so `outtext(t)` is `sysout.outtext(t)`.
-`directfile` and the byte files are not there yet.
+The byte files are not there yet.
 
 `setaccess` takes the standard's modes, in any case, with its defaults.
-Unlike cim, simc keeps a `noshared` file, the default for an outfile or a
-printfile, to itself: `open` locks it with `flock`, exclusively, and an
+Unlike cim, simc keeps a `noshared` file, the default for an outfile, a
+printfile or a directfile, to itself: `open` locks it with `flock`, exclusively, and an
 infile, `shared` by default, with a shared lock, so `open` gives false while
 another program, or another file object, holds the file in a way that
 excludes it.  The locks are advisory, so only programs that lock are kept
@@ -117,6 +117,18 @@ out.  `purge` removes the file at `close`, which cim 5.1 is built without.
 A printfile breaks its output into pages of 60 lines, with a form feed
 before each new page, as the standard has it; `sysout`'s pages have no end,
 as in cim.
+
+A directfile holds its images as cim does, each followed by a line end, so
+that a directfile of 80-character images is a text file of 80-character
+lines; an image never written, or deleted, is NULs.  Unlike cim, simc
+locks: `lock(t, i, j)` waits up to `t` seconds for the images `i` to `j`,
+or the whole file for 0 and 0, giving 0 once it has them, -1 when the time
+runs out, -2 for images outside the file and -3 when the system cannot
+lock the file.  The locks are advisory `fcntl` locks of the open file, so
+two directfile objects on one file keep each other out as two programs
+do; a `noshared` file, the default, is the program's alone already, so
+locking is for files made `shared`.  `checkpoint` waits until what was
+written is on disk.
 
 ### Calling C
 

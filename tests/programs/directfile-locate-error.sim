@@ -1,0 +1,10 @@
+begin
+   ref(directfile) d;
+   d :- new directfile("directfile-locate-error.dat");
+   d.setaccess("anycreate");
+   d.open(blanks(10));
+   d.locate(1);
+   outtext("located 1"); outimage;
+   d.locate(0);
+   outtext("not here"); outimage
+end

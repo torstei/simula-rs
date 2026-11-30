@@ -1,0 +1,99 @@
+! Expected output written by hand, following the SIMULA Standard where cim
+  does not: cim does not lock or keep a noshared file to itself, does not
+  skip images not written in inchar, stays at the end of the file in
+  inimage, deletes images not written, never shortens the file in
+  deleteimage, goes to the end of the file at open for append, and stops
+  with an error at deleteimage on a readonly file;
+begin
+   ref(directfile) a, b;
+   integer i;
+
+   procedure report(what, x); text what; boolean x;
+   begin
+      outtext(what);
+      if x then outtext(": true") else outtext(": false");
+      outimage
+   end;
+
+   procedure number(what, n); text what; integer n;
+   begin
+      outtext(what); outtext(":"); outint(n, 3); outimage
+   end;
+
+   a :- new directfile("directfile-standard-test.dat");
+   a.setaccess("anycreate");
+   a.open(blanks(4));
+   for i := 1 step 1 until 3 do begin a.outint(i, 4); a.outimage end;
+   a.locate(6); a.outtext("six"); a.outimage;
+
+   ! An image not written is NULs, with pos past them, and inchar skips it;
+   a.locate(4); a.inimage;
+   report("more in image 4", a.more);
+   a.locate(3);
+   outtext("inchar from 3:");
+   for i := 1 step 1 until 6 do outchar(a.inchar);
+   outimage;
+   report("deletes image 5, never written", a.deleteimage);
+
+   ! inimage past the end moves on, as at every inimage;
+   a.locate(7); a.inimage; a.inimage;
+   number("location after two images past the end", a.location);
+
+   ! Deleting the last image shortens the file to the last one written;
+   a.locate(3);
+   report("deletes image 3", a.deleteimage);
+   number("lastloc", a.lastloc);
+   a.locate(6);
+   report("deletes image 6", a.deleteimage);
+   number("lastloc", a.lastloc);
+   a.close;
+
+   ! noshared, the default, keeps the file to one file object;
+   b :- new directfile("directfile-standard-test.dat");
+   a.open(blanks(4));
+   report("another opens it while noshared", b.open(blanks(4)));
+   a.close;
+
+   ! Locks: on parts of a shared file, in either order;
+   a.setaccess("shared");
+   b.setaccess("shared");
+   a.open(blanks(4));
+   b.open(blanks(4));
+   number("lock, no time", a.lock(0, 1, 2));
+   number("lock outside the file", a.lock(1, -1, 2));
+   number("lock 1 to 2", a.lock(1, 2, 1));
+   report("locked", a.locked);
+   number("another locks 2 to 3", b.lock(0.05, 2, 3));
+   report("so not locked", b.locked);
+   number("another locks 3 to 4", b.lock(0.05, 3, 4));
+   number("then 1 to 2, releasing 3 to 4", b.lock(0.05, 1, 2));
+   report("unlock", a.unlock);
+   report("locked after unlock", a.locked);
+   number("then 1 to 2", b.lock(0.05, 1, 2));
+   number("the whole file", a.lock(0.05, 0, 0));
+   b.close;
+   number("the whole file once the other is closed", a.lock(0.05, 0, 0));
+   number("locked again for 3 to 4", a.lock(0.05, 3, 4));
+   b.open(blanks(4));
+   number("another locks 1 to 2", b.lock(0.05, 1, 2));
+   a.close;
+   b.close;
+
+   ! append protects the images there were, but open still locates image 1;
+   a.setaccess("append");
+   a.open(blanks(4));
+   number("location at open for append", a.location);
+   report("deletes image 1", a.deleteimage);
+   a.locate(a.lastloc + 1);
+   a.outtext("more"); a.outimage;
+   number("lastloc", a.lastloc);
+   a.close;
+
+   ! readonly: no deleting;
+   a.setaccess("noappend");
+   a.setaccess("readonly");
+   a.open(blanks(4));
+   report("deletes image 1 when readonly", a.deleteimage);
+   number("locks a readonly file", a.lock(0.05, 0, 0));
+   a.close
+end

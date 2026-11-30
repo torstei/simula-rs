@@ -166,9 +166,12 @@ SIMULATION.  The file classes are a module written in Simula as well
 implicitly and which is compiled with every program; they keep an image and
 a handle, and the reading, writing and editing are in C, as are the text
 procedures.  Its code, too, carries no line numbers.  The handle knows the
-kind of file, so that the output procedures shared by all kinds, calling
-`outimage` when the image is full, reach a printfile's paging, which the
-handle keeps while the file is open.  `sysin` and `sysout` are objects of
+kind of file, so that the item procedures shared by all kinds, calling
+`inimage` or `outimage` when the image is used up, reach a printfile's
+paging or a directfile's locations, which the handle keeps while the file
+is open.  A directfile reads and writes its images where they are in the
+file, without buffering, so that what other programs write under lock is
+seen.  `sysin` and `sysout` are objects of
 its classes, made at the start of the program, and two scopes around every
 program and module stand for `inspect sysin do inspect sysout do`, so that a
 module's `outtext` writes to the same `sysout` as the program's.

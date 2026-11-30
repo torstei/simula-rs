@@ -165,14 +165,27 @@ enum sim_file_kind
   SIM_FILE,			/* file or imagefile, never opened */
   SIM_INFILE,
   SIM_OUTFILE,
-  SIM_PRINTFILE
+  SIM_PRINTFILE,
+  SIM_DIRECTFILE
 };
 
 sim_int sim_file_std (sim_int kind);	/* stdin or stdout */
-sim_int sim_file_open (sim_text name, sim_int kind, sim_int modes);	/* 0 if it cannot */
+/* 0 if it cannot; the length of the image is a directfile's for good.  */
+sim_int sim_file_open (sim_text name, sim_int kind, sim_int modes, sim_int length);
 bool sim_file_close (sim_int h, sim_int modes);
 /* The modes with mode set, or -1 if mode is not one for the kind.  */
 sim_int sim_file_setaccess (sim_int modes, sim_int kind, sim_text mode);
+bool sim_file_checkpoint (sim_int h);
+
+/* A directfile's locations and locks.  */
+void sim_file_locate (sim_int h, sim_int i);
+sim_int sim_file_location (sim_int h);
+sim_int sim_file_lastloc (sim_int h);
+sim_int sim_file_maxloc (sim_int h);
+bool sim_file_deleteimage (sim_int h);
+sim_int sim_file_lock (sim_int h, sim_real t, sim_int i, sim_int j);
+bool sim_file_unlock (sim_int h);
+bool sim_file_locked (sim_int h);
 
 /* A printfile's lines and pages.  */
 void sim_file_paging (sim_int h, sim_int lines, sim_int spacing);
