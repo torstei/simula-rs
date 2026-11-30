@@ -1604,6 +1604,8 @@ impl<'h> Lowerer<'h> {
             LowerBound => "sim_lowerbound",
             UpperBound => "sim_upperbound",
             Detach => "sim_detach",
+            Argc => "sim_argc",
+            Argv => "sim_argv",
             Resume => "sim_resume",
             Call => "sim_call",
             TLength => "sim_t_length",

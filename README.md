@@ -27,6 +27,10 @@ Useful options:
 | `-g`, `-O LEVEL` | passed to the C compiler |
 | `--keep-c` | keep the generated C next to the executable |
 
+Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
+the number of command-line words, the program's name included, and the
+address of the C argument vector.
+
 Compiled programs read a few environment variables:
 
 | variable | effect |
@@ -57,7 +61,8 @@ cargo test
 compiles every program in `tests/programs` with `simc`, runs it, and compares
 its output with the `.expected` file beside it.  Those files come from cim, the
 reference implementation; `tests/update-expected.sh` regenerates them (it needs
-`cim` on `PATH`).  A program reads `NAME.input` on standard input if present.
+`cim` on `PATH`).  A program reads `NAME.input` on standard input and gets the
+lines of `NAME.args` as arguments, where those exist.
 A program that ends in a run-time error has a `NAME.stderr` with cim's message;
 simc's must name the same source line.  Where cim gets a program wrong, its
 first line says the expected output is written by hand, and the script leaves

@@ -462,8 +462,10 @@ LLVM tools become worth the dependency.
 ## Testing
 
 - **Differential testing against cim**: the same program compiled by both, the
-  outputs compared.  cim's examples, the settools, utilities and simwin test
-  programs, and the Portable Simula test programs serve as regression tests.
+  outputs compared.  cim's examples, the test programs of
+  [simula-libs](https://github.com/torstei/simula-libs) (settools, utilities,
+  windowtools), and the Portable Simula test programs serve as regression
+  tests.
 - **Random program generation** compared against cim, aimed at coroutines,
   non-local jumps and garbage collection, where subtle bugs live.
 - **Unit tests** for the parser and checker in Rust, and golden SIR dumps for
@@ -480,8 +482,8 @@ LLVM tools become worth the dependency.
    SIMULATION written in Simula.
 5. Separate compilation; exporting to and importing from C.
 6. The libgccjit backend.
-7. simwin on the new compiler: its C core exists, and event delivery becomes
-   plain callbacks.
+7. [simula-libs](https://github.com/torstei/simula-libs) on the new compiler:
+   windowtools' C core exists, and event delivery becomes plain callbacks.
 
 Step 4 and getting `goto` right in every case are the hard parts; the rest is
 well-trodden compiler work.

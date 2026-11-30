@@ -272,6 +272,11 @@ _Noreturn void sim_user_error (sim_text t);
 /* ---- Starting up ------------------------------------------------------- */
 
 void sim_init (int argc, char **argv);
+
+/* The command line, as cim gives it: the number of words, the program's
+   name included, and the C argument vector as an integer.  */
+sim_int sim_argc (void);
+sim_int sim_argv (void);
 int sim_main (void (*main_block) (void));	/* runs the program */
 
 #endif

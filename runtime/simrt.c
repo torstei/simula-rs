@@ -1239,13 +1239,31 @@ sim_closure_unbox (void *box)
   return *(sim_closure *) box;
 }
 
+/* ---- The command line ------------------------------------------------- */
+
+static int main_argc;
+static char **main_argv;
+
+sim_int
+sim_argc (void)
+{
+  return main_argc;
+}
+
+sim_int
+sim_argv (void)
+{
+  return (sim_int) (intptr_t) main_argv;
+}
+
 /* ---- Starting up ------------------------------------------------------- */
 
 void
 sim_init (int argc, char **argv)
 {
   const char *slash;
-  (void) argc;
+  main_argc = argc;
+  main_argv = argv;
   if (argv && argv[0])
     {
       slash = strrchr (argv[0], '/');

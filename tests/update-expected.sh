@@ -21,8 +21,13 @@ for src in "$dir"/*.sim; do
     fi
     input=/dev/null
     [ -f "$dir/$name.input" ] && input="$dir/$name.input"
+    # NAME.args gives the arguments, one per line.
+    set --
+    if [ -f "$dir/$name.args" ]; then
+        while IFS= read -r arg; do set -- "$@" "$arg"; done < "$dir/$name.args"
+    fi
     # cim reports its collections on standard output at the end.
-    if (cd "$work" && "./$name") < "$input" > "$work/stdout" 2> "$work/stderr"; then
+    if (cd "$work" && "./$name" "$@") < "$input" > "$work/stdout" 2> "$work/stderr"; then
         status=0
     else
         status=1

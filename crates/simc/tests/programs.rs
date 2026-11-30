@@ -1,5 +1,7 @@
 //! Compiles every program in tests/programs with simc, runs it, and compares
-//! its output with the `.expected` file produced by cim.  A program with a
+//! its output with the `.expected` file produced by cim.  A program reads
+//! `NAME.input` on standard input and gets the lines of `NAME.args` as
+//! arguments, where those exist.  A program with a
 //! `.stderr` file must end in a run-time error on the line cim names there;
 //! every other program must succeed.
 //!
@@ -37,12 +39,16 @@ fn programs_match_cim() {
         }
         let input = src.with_extension("input");
         let stdin = if input.exists() { Stdio::from(std::fs::File::open(&input).unwrap()) } else { Stdio::null() };
+        // NAME.args gives the program's arguments, one per line.
+        let args: Vec<String> = std::fs::read_to_string(src.with_extension("args"))
+            .map(|t| t.lines().map(String::from).collect())
+            .unwrap_or_default();
         let run = match std::env::var("SIMC_TEST_RUNNER") {
             Ok(r) if !r.trim().is_empty() => {
                 let mut words = r.split_whitespace();
-                Command::new(words.next().unwrap()).args(words).arg(&exe).stdin(stdin).output().unwrap()
+                Command::new(words.next().unwrap()).args(words).arg(&exe).args(&args).stdin(stdin).output().unwrap()
             }
-            _ => Command::new(&exe).stdin(stdin).output().unwrap(),
+            _ => Command::new(&exe).args(&args).stdin(stdin).output().unwrap(),
         };
         let expected = std::fs::read_to_string(src.with_extension("expected")).unwrap_or_default();
         let actual = String::from_utf8_lossy(&run.stdout);
