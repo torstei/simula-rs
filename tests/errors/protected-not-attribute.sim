@@ -1,0 +1,5 @@
+! error on line 3: 'zz' is not an attribute of class a;
+begin
+   class A; protected zz; begin integer p; end;
+   new A
+end

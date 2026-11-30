@@ -24,6 +24,8 @@ pub fn check(prog: &ast::Program, library: Option<&ast::Program>) -> Result<Hir,
         global_names: HashSet::new(),
         virtual_sig_known: HashSet::new(),
         library: library.is_some(),
+        protected: HashMap::new(),
+        hidden: HashMap::new(),
     };
     let system = c.new_scope(ScopeKind::System, None, false);
     let main = c.new_scope(ScopeKind::Main, Some(system), false);
@@ -68,6 +70,10 @@ struct Checker {
     virtual_sig_known: HashSet<VirtId>,
     /// Whether the system classes are declared, in the main scope.
     library: bool,
+    /// The attributes each class's heading specifies as protected or as
+    /// hidden.
+    protected: HashMap<ClassId, HashSet<String>>,
+    hidden: HashMap<ClassId, HashSet<String>>,
 }
 
 /// What pass 1 created and passes 2 and 3 must finish.
@@ -347,6 +353,7 @@ impl Checker {
         for (id, _, _) in &work.classes {
             self.hir.classes[*id].depth = self.hir.chain(*id).len() as u32;
         }
+        self.protections(work);
         // Slots, prefixes first; a prefix is always declared in the same
         // block, so it is in this work list.
         let mut by_depth: Vec<ClassId> = work.classes.iter().map(|(id, _, _)| *id).collect();
@@ -411,6 +418,128 @@ impl Checker {
             if let Err(d) = self.match_virtual(id, p) {
                 self.diags.push(d);
             }
+        }
+    }
+
+    /// Records the protection parts.  `protected` and `hidden` name
+    /// attributes of the class itself; `hidden` may also name a protected
+    /// attribute of a prefix, which subclasses then no longer see.
+    fn protections(&mut self, work: &Work) {
+        let own = |c: &Self, k: ClassId, n: &str| {
+            c.hir.scopes[c.hir.classes[k].scope].names.contains_key(n)
+                || c.hir.classes[k].virtuals.iter().any(|&v| c.hir.virtuals[v].name == n)
+        };
+        // Own attributes first, so that hiding a prefix's finds them.
+        let mut of_prefix = Vec::new();
+        for (id, cd, _) in &work.classes {
+            let mut seen = HashSet::new();
+            for p in &cd.protections {
+                for n in &p.names {
+                    if !seen.insert(n.name.clone()) {
+                        self.error(n.span, format!("'{}' is specified twice as hidden or protected", n.name));
+                        continue;
+                    }
+                    if own(self, *id, &n.name) {
+                        if p.protected {
+                            self.protected.entry(*id).or_default().insert(n.name.clone());
+                        }
+                        if p.hidden {
+                            self.hidden.entry(*id).or_default().insert(n.name.clone());
+                        }
+                    } else if p.hidden && !p.protected {
+                        of_prefix.push((*id, n));
+                    } else {
+                        self.error(n.span, format!("'{}' is not an attribute of class {}", n.name, cd.name.name));
+                    }
+                }
+            }
+        }
+        for (id, n) in of_prefix {
+            let level = self.hir.chain(id).into_iter().rev().skip(1).find(|&k| own(self, k, &n.name));
+            match level {
+                Some(k) if self.protected.get(&k).is_some_and(|s| s.contains(&n.name)) => {
+                    self.hidden.entry(id).or_default().insert(n.name.clone());
+                }
+                Some(_) => self.error(n.span, format!("'{}' is not protected in a prefix, so it cannot be hidden", n.name)),
+                None => {
+                    let name = &self.hir.classes[id].name;
+                    self.error(n.span, format!("'{}' is not an attribute of class {}", n.name, name))
+                }
+            }
+        }
+    }
+
+    /// Whether attribute `name` of class `level` may be used at `from`.
+    /// A protected attribute may be used only inside the body of the class
+    /// or of a subclass, and not inside the body of a subclass below a
+    /// class that hides it.  A hidden attribute is protected, but hides
+    /// nothing unless the class declaring it protects it.
+    fn accessible(&self, name: &str, level: ClassId, from: ScopeId) -> bool {
+        let in_set = |m: &HashMap<ClassId, HashSet<String>>, k: ClassId| m.get(&k).is_some_and(|s| s.contains(name));
+        if !in_set(&self.protected, level) && !in_set(&self.hidden, level) {
+            return true;
+        }
+        let hiders: Vec<ClassId> = if in_set(&self.protected, level) {
+            self.hidden.keys().copied().filter(|&h| in_set(&self.hidden, h) && self.hir.is_subclass(h, level)).collect()
+        } else {
+            Vec::new()
+        };
+        let mut s = Some(from);
+        while let Some(id) = s {
+            if let ScopeKind::Class(k) = self.hir.scopes[id].kind {
+                if self.hir.is_subclass(k, level) && !hiders.iter().any(|&h| k != h && self.hir.is_subclass(k, h)) {
+                    return true;
+                }
+            }
+            s = self.hir.scopes[id].parent;
+        }
+        false
+    }
+
+    /// Why a name not found at `scope` is not visible there, if it is an
+    /// attribute that protection keeps out of reach.
+    fn protection_note(&self, scope: ScopeId, name: &str) -> Option<String> {
+        let mut s = Some(scope);
+        while let Some(id) = s {
+            let class = match self.hir.scopes[id].kind {
+                ScopeKind::Class(k) | ScopeKind::Connect { class: k, .. } => Some(k),
+                _ => None,
+            };
+            if let Some(k) = class {
+                if self.lookup_attr(k, name, None).is_some() {
+                    return Some(self.protection_message(k, name, scope));
+                }
+            }
+            s = self.hir.scopes[id].parent;
+        }
+        None
+    }
+
+    /// Why attribute `name`, found through class `class`, cannot be used at
+    /// `from`: the class hiding it there, or else the class protecting it.
+    fn protection_message(&self, class: ClassId, name: &str, from: ScopeId) -> String {
+        let level = self
+            .hir
+            .chain(class)
+            .into_iter()
+            .rev()
+            .find(|&k| self.hir.scopes[self.hir.classes[k].scope].names.contains_key(name)
+                || self.hir.classes[k].virtuals.iter().any(|&v| self.hir.virtuals[v].name == name))
+            .unwrap_or(class);
+        let enclosing: Vec<ClassId> = std::iter::successors(Some(from), |&s| self.hir.scopes[s].parent)
+            .filter_map(|s| match self.hir.scopes[s].kind {
+                ScopeKind::Class(k) => Some(k),
+                _ => None,
+            })
+            .collect();
+        let protected_here = self.protected.get(&level).is_some_and(|s| s.contains(name));
+        let hider = self.hidden.iter().find_map(|(&h, names)| {
+            let hides = protected_here && names.contains(name) && self.hir.is_subclass(h, level);
+            (hides && enclosing.iter().any(|&k| k != h && self.hir.is_subclass(k, h))).then_some(h)
+        });
+        match hider {
+            Some(h) => format!("'{}' is hidden by class {} and cannot be used here", name, self.hir.classes[h].name),
+            None => format!("'{}' is protected in class {} and cannot be used here", name, self.hir.classes[level].name),
         }
     }
 
@@ -708,12 +837,12 @@ impl Checker {
             }
             match sc.kind {
                 ScopeKind::Class(c) => {
-                    if let Some(b) = self.lookup_attr(c, name) {
+                    if let Some(b) = self.lookup_attr(c, name, Some(scope)) {
                         return Some((b, id));
                     }
                 }
                 ScopeKind::Connect { class, .. } => {
-                    if let Some(b) = self.lookup_attr(class, name) {
+                    if let Some(b) = self.lookup_attr(class, name, Some(scope)) {
                         return Some((b, id));
                     }
                 }
@@ -727,16 +856,20 @@ impl Checker {
 
     /// Finds an attribute of a class or its prefixes, the innermost level
     /// first; at each level a declaration comes before a virtual
-    /// specification.
-    fn lookup_attr(&self, class: ClassId, name: &str) -> Option<Binding> {
+    /// specification.  With `from`, attributes protection keeps out of
+    /// reach there are passed over.
+    fn lookup_attr(&self, class: ClassId, name: &str, from: Option<ScopeId>) -> Option<Binding> {
         let mut c = Some(class);
         while let Some(k) = c {
             let cl = &self.hir.classes[k];
-            if let Some(b) = self.hir.scopes[cl.scope].names.get(name) {
-                return Some(*b);
-            }
-            if let Some(&v) = cl.virtuals.iter().find(|&&v| self.hir.virtuals[v].name == name) {
-                return Some(Binding::Virtual(v));
+            let found = match self.hir.scopes[cl.scope].names.get(name) {
+                Some(b) => Some(*b),
+                None => cl.virtuals.iter().find(|&&v| self.hir.virtuals[v].name == name).map(|&v| Binding::Virtual(v)),
+            };
+            if let Some(b) = found {
+                if from.is_none_or(|f| self.accessible(name, k, f)) {
+                    return Some(b);
+                }
             }
             c = cl.prefix;
         }
@@ -1446,7 +1579,8 @@ impl Checker {
     /// A name, possibly with actual parameters.
     fn name(&mut self, scope: ScopeId, id: &ast::Ident, args: &[ast::Expr], span: Span) -> CResult<Expr> {
         let Some((b, found)) = self.lookup(scope, &id.name) else {
-            return err(id.span, format!("'{}' is not declared", id.name));
+            let msg = self.protection_note(scope, &id.name).unwrap_or_else(|| format!("'{}' is not declared", id.name));
+            return err(id.span, msg);
         };
         let via = self.hir.unit(found);
         if let ScopeKind::Connect { class, var } = self.hir.scopes[found].kind {
@@ -1547,7 +1681,7 @@ impl Checker {
                 Some(f) => self.builtin(scope, f, Some(o), args, span, &attr.name),
                 None => err(attr.span, format!("text has no attribute '{}'", attr.name)),
             },
-            Ty::Ref(Some(c)) => match self.lookup_attr(c, &attr.name) {
+            Ty::Ref(Some(c)) => match self.lookup_attr(c, &attr.name, Some(scope)) {
                 Some(Binding::Var(v)) => {
                     let x = Self::mk(ExprKind::Field { obj: Box::new(o), var: v }, self.hir.vars[v].ty, span);
                     self.subscripts(scope, x, args, &attr.name)
@@ -1557,6 +1691,9 @@ impl Checker {
                     self.call(scope, b, Some(o), via, args, span)
                 }
                 Some(_) => err(attr.span, format!("'{}' cannot be accessed remotely", attr.name)),
+                None if self.lookup_attr(c, &attr.name, None).is_some() => {
+                    err(attr.span, self.protection_message(c, &attr.name, scope))
+                }
                 None => err(attr.span, format!("class {} has no attribute '{}'", self.hir.classes[c].name, attr.name)),
             },
             Ty::Ref(None) => err(obj.span, "remote access through none"),

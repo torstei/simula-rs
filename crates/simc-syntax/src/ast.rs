@@ -96,11 +96,21 @@ pub struct VirtualSpec {
     pub spec: ParamSpec,
 }
 
+/// `protected a, b;`, `hidden c;` or `hidden protected d;` in a class
+/// heading.
+#[derive(Clone, Debug)]
+pub struct Protection {
+    pub hidden: bool,
+    pub protected: bool,
+    pub names: Vec<Ident>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ClassDecl {
     pub name: Ident,
     pub prefix: Option<Ident>,
     pub params: Vec<Param>,
+    pub protections: Vec<Protection>,
     pub virtuals: Vec<VirtualSpec>,
     pub body: Box<Stmt>,
     pub span: Span,

@@ -1,0 +1,11 @@
+savings log: deposit
+savings log: interest
+checking log: deposit
+checking log: overdraw
+ann has more, secrets  2
+peek -490.00
+statement for ann  150.00
+statement for bob -490.00
+locked has its own balance  -1.00
+block log: deposit
+  5.00

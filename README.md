@@ -46,6 +46,7 @@ Compiled programs read a few environment variables:
 | `crates/simc` | the driver |
 | `runtime/` | `libsimrt`: `simrt.h` and `simrt.c`, and the stack switching for coroutines in `switch*.S` ([porting](docs/porting.md)) |
 | `tests/programs` | Simula programs with the output cim gives for them |
+| `tests/errors` | Simula programs simc must reject, with the error expected |
 
 ## Testing
 
@@ -61,6 +62,9 @@ A program that ends in a run-time error has a `NAME.stderr` with cim's message;
 simc's must name the same source line.  Where cim gets a program wrong, its
 first line says the expected output is written by hand, and the script leaves
 it alone.
+
+Each program in `tests/errors` must fail to compile: its first line,
+`! error on line N: TEXT;`, gives the line and part of the message.
 
 `SIMULA_GC_STRESS=1 cargo test` runs the same tests collecting before every
 allocation.

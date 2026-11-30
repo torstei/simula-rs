@@ -1,0 +1,8 @@
+! error on line 6: 'h' is hidden by class a;
+begin
+   class A; protected p; hidden protected h;
+   begin integer p, h; procedure f; ; end;
+   A class B;
+   begin ref(A) y; y :- new A; outint(y.h, 3) end;
+   new B
+end

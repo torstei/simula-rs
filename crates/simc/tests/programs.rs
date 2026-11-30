@@ -79,3 +79,36 @@ fn error_line(stderr: &str) -> Option<u32> {
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
 }
+
+/// Each program in tests/errors must fail to compile with the error its
+/// first line describes: `! error on line N: TEXT;`, TEXT being part of
+/// the message.
+#[test]
+fn errors_are_reported() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/errors");
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "sim"))
+        .collect();
+    sources.sort();
+    assert!(!sources.is_empty());
+    let mut failures = Vec::new();
+    for src in &sources {
+        let name = src.file_stem().unwrap().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(src).unwrap();
+        let first = text.lines().next().unwrap_or("");
+        let spec = first.strip_prefix("! error on line ").and_then(|r| r.strip_suffix(';')).and_then(|r| r.split_once(": "));
+        let Some((line, message)) = spec else {
+            failures.push(format!("{}: the first line does not say which error to expect", name));
+            continue;
+        };
+        let out = Command::new(env!("CARGO_BIN_EXE_simc")).arg(src).arg("-S").arg("-o").arg("-").output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let at = format!("{}.sim:{}:", name, line);
+        if out.status.success() || !stderr.contains(&at) || !stderr.contains(message) {
+            failures.push(format!("{}: expected line {}: {}\ngot:\n{}", name, line, message, stderr));
+        }
+    }
+    assert!(failures.is_empty(), "{} of {} programs failed:\n\n{}", failures.len(), sources.len(), failures.join("\n"));
+}
