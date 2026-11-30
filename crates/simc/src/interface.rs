@@ -119,7 +119,13 @@ impl Interface {
 /// its own, after the system classes' at 2^31.
 const FIRST_BASE: u32 = (1 << 31) + (1 << 26);
 
-/// Finds interfaces in the directories of `-I` options.
+/// The environment: the module of the file classes and system files, which
+/// every program and module imports, built into simc.
+pub const ENVIRONMENT: &str = "simenv";
+pub const ENVIRONMENT_SOURCE: &str = include_str!("../../../runtime/environment.sim");
+
+/// Finds interfaces in the directories of `-I` options, and the
+/// environment in simc itself.
 pub struct FileLoader {
     pub search: Vec<PathBuf>,
     /// The modules' sources, for rendering diagnostics.
@@ -140,6 +146,16 @@ impl FileLoader {
 
 impl Loader for FileLoader {
     fn load(&mut self, name: &str) -> Result<LoadedModule, String> {
+        if name == ENVIRONMENT {
+            let source = ENVIRONMENT_SOURCE.as_bytes().to_vec();
+            let iface = Interface { name: name.to_string(), object: None, imports: Vec::new(), source: source.clone() };
+            let base = FIRST_BASE + (self.files.len() as u32) * (1 << 26);
+            let file = SourceFile::with_base("environment.sim", source, base);
+            let unit = simc_syntax::parse_unit(&file).map_err(|d| d.render(&file))?;
+            let simc_syntax::ast::Unit::Module(decls) = unit else { unreachable!("the environment is a module") };
+            self.files.push(file);
+            return Ok(LoadedModule { name: name.to_string(), hash: iface.hash(), imports: Vec::new(), decls });
+        }
         let path = self.find(name).ok_or_else(|| {
             let dirs: Vec<String> = self.search.iter().map(|d| d.display().to_string()).collect();
             format!("no interface {}.simi in {}; compile the module with -c, or give its directory with -I", name, dirs.join(", "))

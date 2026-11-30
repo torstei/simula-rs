@@ -1,0 +1,18 @@
+closed at first
+opened files-test.txt
+closed
+[numbers]
+   55
+    3.25   1.500
+a line   7
+a line  40
+more items
+end of file
+open fails
+  12  30    2.50
+[second line of input]
+
+via sysout  11
+aXc
+prompt> after the break
+inspected sysout

@@ -57,7 +57,8 @@ fn programs_match_cim() {
         let args: Vec<String> = std::fs::read_to_string(src.with_extension("args"))
             .map(|t| t.lines().map(String::from).collect())
             .unwrap_or_default();
-        let run = runner(&exe).args(&args).stdin(stdin).output().unwrap();
+        // In the scratch directory, where files the program writes go.
+        let run = runner(&exe).args(&args).current_dir(&work).stdin(stdin).output().unwrap();
         let expected = std::fs::read_to_string(src.with_extension("expected")).unwrap_or_default();
         let actual = String::from_utf8_lossy(&run.stdout);
         if actual != expected {

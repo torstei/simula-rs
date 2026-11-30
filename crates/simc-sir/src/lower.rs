@@ -332,7 +332,8 @@ impl<'h> Lowerer<'h> {
         // Fields.
         for u in frame_units {
             let st = self.unit_struct[&u];
-            let outer = self.hir.parent_unit(u).map(|p| self.unit_struct[&p]);
+            // A module's top level has no frame, so nothing to link to.
+            let outer = self.hir.parent_unit(u).and_then(|p| self.unit_struct.get(&p).copied());
             let mut fields = vec![("_outer".to_string(), FieldKind::Outer(outer))];
             for (v, var) in self.hir.vars.iter().enumerate() {
                 if var.unit == u && self.captured.contains(&v) {
@@ -529,10 +530,20 @@ impl<'h> Lowerer<'h> {
         if let Some(main) = self.m.main {
             let mut fx = self.new_fx(main, self.hir.main);
             self.enter_unit(&mut fx, &[]);
+            // The system files first; what is left in sysout at the end.
+            let env_call = |l: &Self, p: Option<hir::ProcId>| {
+                p.map(|p| Stmt::Eval(Value::Call { f: l.proc_func[p], env: Some(Box::new(Value::Null)), args: Vec::new() }))
+            };
+            if let Some(s) = env_call(self, self.hir.sys_start) {
+                fx.emit(s);
+            }
             self.make_arrays(&mut fx, self.hir.main);
             self.unwind_point(&mut fx);
             self.stmts(&mut fx, &self.hir.main_body);
             self.leave_unit(&mut fx);
+            if let Some(s) = env_call(self, self.hir.sys_stop) {
+                fx.emit(s);
+            }
             self.finish(main, fx, None);
         }
 
@@ -627,10 +638,11 @@ impl<'h> Lowerer<'h> {
     /// pointer to its frame or object, or nothing much at a module's top
     /// level, which has no frame.
     fn env_ty(&self, u: ScopeId) -> Ty {
-        if self.is_module_unit(u) {
-            Ty::Opaque
-        } else {
-            Ty::Ptr(self.unit_struct[&u])
+        match self.unit_struct.get(&u) {
+            Some(&st) if !self.is_module_unit(u) => Ty::Ptr(st),
+            // A module's top level, or a frame of an imported module, laid
+            // out only there: what is declared in it cannot be called here.
+            _ => Ty::Opaque,
         }
     }
 
@@ -1810,16 +1822,45 @@ impl<'h> Lowerer<'h> {
     fn builtin(&mut self, fx: &mut Fx, f: Builtin, args: &[hir::Expr], ty: hir::Ty) -> Value {
         use Builtin::*;
         // Text attributes that change the text's position take its address.
-        let by_ptr = matches!(f, TSetPos | TGetChar | TPutChar | TPutInt | TPutFix | TPutReal | TGetInt | TGetReal);
+        let by_ptr = matches!(
+            f,
+            TSetPos
+                | TGetChar
+                | TPutChar
+                | TPutInt
+                | TPutFix
+                | TPutReal
+                | TGetInt
+                | TGetReal
+                | FileOutImage
+                | FileBreakOutImage
+                | FileOutChar
+                | FileOutText
+                | FileOutInt
+                | FileOutFix
+                | FileOutReal
+                | FileInImage
+                | FileInChar
+                | FileLastItem
+                | FileInInt
+                | FileInReal
+                | FileInText
+        );
+        // A text the operation changes the position of, reached by name, is
+        // worked on in a temporary stored back afterwards.
+        let mut writeback = None;
         let mut vals: Vec<Value> = if by_ptr {
             let place = match &args[0].kind {
                 hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. } => {
                     self.place(fx, &args[0])
                 }
-                _ => {
+                kind => {
                     let v = self.expr(fx, &args[0]);
                     let t = fx.temp(Ty::Text);
                     fx.emit(Stmt::Assign(Place::Local(t), v));
+                    if matches!(kind, hir::ExprKind::NameParam { .. }) {
+                        writeback = Some(t);
+                    }
                     Place::Local(t)
                 }
             };
@@ -1833,18 +1874,6 @@ impl<'h> Lowerer<'h> {
         };
         let real = args.first().is_some_and(|a| a.ty == hir::Ty::Real);
         let name = match f {
-            OutInt => "sim_outint",
-            OutReal => "sim_outreal",
-            OutFix => "sim_outfix",
-            OutText => "sim_outtext",
-            OutChar => "sim_outchar",
-            OutImage => "sim_outimage",
-            InImage => "sim_inimage",
-            InInt => "sim_inint",
-            InReal => "sim_inreal",
-            InChar => "sim_inchar",
-            InText => "sim_intext",
-            LastItem => "sim_lastitem",
             Blanks => "sim_blanks",
             Copy => "sim_copy",
             Abs => {
@@ -1895,6 +1924,26 @@ impl<'h> Lowerer<'h> {
             Detach => "sim_detach",
             Argc => "sim_argc",
             Argv => "sim_argv",
+            SysIn => "sim_sysin",
+            SysOut => "sim_sysout",
+            FileStd => "sim_file_std",
+            FileOpen => "sim_file_open",
+            FileClose => "sim_file_close",
+            FileOutImage => "sim_file_outimage",
+            FileBreakOutImage => "sim_file_breakoutimage",
+            FileOutChar => "sim_file_outchar",
+            FileOutText => "sim_file_outtext",
+            FileOutInt => "sim_file_outint",
+            FileOutFix => "sim_file_outfix",
+            FileOutReal => "sim_file_outreal",
+            FileInImage => "sim_file_inimage",
+            FileEndFile => "sim_file_endfile",
+            FileInChar => "sim_file_inchar",
+            FileLastItem => "sim_file_lastitem",
+            FileInInt => "sim_file_inint",
+            FileInReal => "sim_file_inreal",
+            FileInText => "sim_file_intext",
+            SetSysFiles => "sim_set_sysfiles",
             Resume => "sim_resume",
             Call => "sim_call",
             TLength => "sim_t_length",
@@ -1914,10 +1963,22 @@ impl<'h> Lowerer<'h> {
             TGetInt => "sim_t_getint",
             TGetReal => "sim_t_getreal",
         };
+        if matches!(f, SysIn | SysOut) {
+            return Value::Cast(self.sir_ty(ty), Box::new(rt(name, vals)));
+        }
         if matches!(f, Max | Min) && ty == hir::Ty::Real {
             vals = vals.into_iter().map(|v| Value::Cast(Ty::Real, Box::new(v))).collect();
         }
-        rt(name, vals)
+        let call = rt(name, vals);
+        let Some(t) = writeback else { return call };
+        let result = if ty == hir::Ty::Void {
+            fx.emit(Stmt::Eval(call));
+            Value::Int(0)
+        } else {
+            fx.spill(call, self.sir_ty(ty))
+        };
+        self.store(fx, &args[0], AssignOp::Ref, Value::use_local(t), hir::Ty::Text);
+        result
     }
 }
 

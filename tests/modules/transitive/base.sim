@@ -1,0 +1,6 @@
+class base;
+begin
+   integer procedure twice(n); integer n; twice := 2 * n;
+end;
+
+integer procedure square(n); integer n; square := n * n;
