@@ -1,0 +1,1252 @@
+//! Name resolution and type checking, from the AST to the HIR.
+//!
+//! Each block is handled in three passes so that names may be used before
+//! their declaration within the block: declare every name (recursing into
+//! class bodies, whose attributes are visible from outside), resolve the
+//! types and prefixes, then check procedure and class bodies.
+
+use crate::builtins::{Builtin, P};
+use crate::hir::*;
+use simc_syntax::ast::{self, AssignOp, BinOp, Mode, ParamSpec, TypeSpec, UnOp};
+use simc_syntax::{Diagnostic, Diagnostics, Span};
+use std::collections::{HashMap, HashSet};
+
+pub fn check(prog: &ast::Program) -> Result<Hir, Diagnostics> {
+    let mut c = Checker {
+        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), virtuals: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
+        diags: Diagnostics::default(),
+        unit_names: HashMap::new(),
+        global_names: HashSet::new(),
+        virtual_sig_known: HashSet::new(),
+    };
+    let system = c.new_scope(ScopeKind::System, None, false);
+    let main = c.new_scope(ScopeKind::Main, Some(system), false);
+    c.hir.main = main;
+    if let Some((p, _)) = &prog.block.prefix {
+        c.error(p.span, "prefixed blocks are not supported yet");
+    }
+    let body = c.check_block_contents(main, &prog.block);
+    c.hir.main_body = body;
+    if c.diags.is_empty() {
+        Ok(c.hir)
+    } else {
+        Err(c.diags)
+    }
+}
+
+struct Checker {
+    hir: Hir,
+    diags: Diagnostics,
+    /// Generated-code names already used in each function.
+    unit_names: HashMap<ScopeId, HashSet<String>>,
+    /// Generated-code names of procedures and classes, which are global.
+    global_names: HashSet<String>,
+    /// Virtuals whose parameters are settled, by an `is` clause or by the
+    /// first matching declaration.
+    virtual_sig_known: HashSet<VirtId>,
+}
+
+/// What pass 1 created and passes 2 and 3 must finish.
+#[derive(Default)]
+struct Work<'a> {
+    var_types: Vec<(VarId, &'a TypeSpec)>,
+    arrays: Vec<(VarId, Option<&'a TypeSpec>, &'a [Bounds])>,
+    params: Vec<(VarId, &'a ast::Param)>,
+    procs: Vec<(ProcId, &'a ast::ProcDecl)>,
+    classes: Vec<(ClassId, &'a ast::ClassDecl, Vec<&'a ast::Stmt>)>,
+    virtuals: Vec<(VirtId, &'a ast::VirtualSpec)>,
+}
+
+type CResult<T> = Result<T, Diagnostic>;
+type Bounds = (ast::Expr, ast::Expr);
+
+fn err<T>(span: Span, msg: impl Into<String>) -> CResult<T> {
+    Err(Diagnostic::error(span, msg))
+}
+
+impl Checker {
+    fn error(&mut self, span: Span, msg: impl Into<String>) {
+        self.diags.error(span, msg);
+    }
+
+    /// Creates a scope; a block is its own unit only if `own_unit`.
+    fn new_scope(&mut self, kind: ScopeKind, parent: Option<ScopeId>, own_unit: bool) -> ScopeId {
+        let id = self.hir.scopes.len();
+        let (unit, func) = match kind {
+            ScopeKind::Block | ScopeKind::Connect { .. } => {
+                let p = &self.hir.scopes[parent.unwrap()];
+                (if own_unit { id } else { p.unit }, p.func)
+            }
+            _ => (id, id),
+        };
+        self.hir.scopes.push(Scope { kind, parent, unit, func, names: HashMap::new() });
+        id
+    }
+
+    fn bind(&mut self, scope: ScopeId, id: &ast::Ident, b: Binding) {
+        if self.hir.scopes[scope].names.insert(id.name.clone(), b).is_some() {
+            self.error(id.span, format!("'{}' is declared twice in this block", id.name));
+        }
+    }
+
+    fn unit_name(&mut self, func: ScopeId, name: &str) -> String {
+        let used = self.unit_names.entry(func).or_default();
+        let mut n = name.to_string();
+        let mut k = 2;
+        while !used.insert(n.clone()) {
+            n = format!("{}_{}", name, k);
+            k += 1;
+        }
+        n
+    }
+
+    /// A global name for a procedure or class: the names of the enclosing
+    /// classes and procedures joined by `__`.
+    fn global_name(&mut self, scope: ScopeId, name: &str) -> String {
+        let mut parts = vec![name.to_string()];
+        let mut s = Some(self.hir.scopes[scope].unit);
+        while let Some(u) = s {
+            match self.hir.scopes[u].kind {
+                ScopeKind::Proc(p) => parts.push(self.hir.procs[p].name.clone()),
+                ScopeKind::Class(c) => parts.push(self.hir.classes[c].name.clone()),
+                _ => {}
+            }
+            s = self.hir.parent_unit(u);
+        }
+        parts.reverse();
+        let base = parts.join("__");
+        let mut n = base.clone();
+        let mut k = 2;
+        while !self.global_names.insert(n.clone()) {
+            n = format!("{}_{}", base, k);
+            k += 1;
+        }
+        n
+    }
+
+    fn new_var(&mut self, scope: ScopeId, id: &ast::Ident, kind: VarKind, bind: bool) -> VarId {
+        let unit = self.hir.scopes[scope].unit;
+        let func = self.hir.scopes[scope].func;
+        let c_name = if kind == VarKind::Result { "_result".to_string() } else { self.unit_name(func, &id.name) };
+        let v = self.hir.vars.len();
+        self.hir.vars.push(Var { name: id.name.clone(), c_name, ty: Ty::Void, kind, scope, unit, span: id.span });
+        if bind {
+            self.bind(scope, id, Binding::Var(v));
+        }
+        v
+    }
+
+    // ---- Blocks ------------------------------------------------------
+
+    /// Declares, resolves and checks the declarations of a block, then
+    /// checks its statements.
+    fn check_block_contents(&mut self, scope: ScopeId, block: &ast::Block) -> Vec<Stmt> {
+        let mut work = Work::default();
+        self.declare(scope, &block.decls, &mut work);
+        self.resolve(work.var_types.as_slice(), &work);
+        self.check_bodies(&work);
+        let mut out = Vec::new();
+        for s in &block.stmts {
+            self.stmt(scope, s, &mut out);
+        }
+        out
+    }
+
+    fn declare<'a>(&mut self, scope: ScopeId, decls: &'a [ast::Decl], work: &mut Work<'a>) {
+        for d in decls {
+            match &d.kind {
+                ast::DeclKind::Var { ty, names } => {
+                    for id in names {
+                        let v = self.new_var(scope, id, VarKind::Local, true);
+                        work.var_types.push((v, ty));
+                    }
+                }
+                ast::DeclKind::Array { ty, segments } => {
+                    for seg in segments {
+                        for id in &seg.names {
+                            let v = self.new_var(scope, id, VarKind::Local, true);
+                            work.arrays.push((v, ty.as_ref(), &seg.bounds));
+                        }
+                    }
+                }
+                ast::DeclKind::Switch { .. } => self.error(d.span, "switches are not supported yet"),
+                ast::DeclKind::Proc(p) => {
+                    let id = self.hir.procs.len();
+                    let c_name = self.global_name(scope, &p.name.name);
+                    let pscope = self.new_scope(ScopeKind::Proc(id), Some(scope), false);
+                    self.hir.procs.push(Proc {
+                        name: p.name.name.clone(),
+                        c_name,
+                        result: Ty::Void,
+                        params: Vec::new(),
+                        result_var: None,
+                        scope: pscope,
+                        parent: scope,
+                        body: Vec::new(),
+                        virt: None,
+                        span: p.span,
+                    });
+                    self.bind(scope, &p.name, Binding::Proc(id));
+                    let mut params = Vec::new();
+                    for prm in &p.params {
+                        let v = self.new_var(pscope, &prm.name, VarKind::Param(ParamMode::Value), true);
+                        params.push(v);
+                        work.params.push((v, prm));
+                    }
+                    self.hir.procs[id].params = params;
+                    if p.result.is_some() {
+                        let rv = self.new_var(pscope, &p.name, VarKind::Result, false);
+                        self.hir.procs[id].result_var = Some(rv);
+                    }
+                    work.procs.push((id, p));
+                }
+                ast::DeclKind::Class(cd) => {
+                    let id = self.hir.classes.len();
+                    let c_name = self.global_name(scope, &cd.name.name);
+                    let cscope = self.new_scope(ScopeKind::Class(id), Some(scope), false);
+                    self.hir.classes.push(Class {
+                        name: cd.name.name.clone(),
+                        c_name,
+                        prefix: None,
+                        depth: 1,
+                        params: Vec::new(),
+                        attrs: Vec::new(),
+                        scope: cscope,
+                        parent: scope,
+                        body: Vec::new(),
+                        has_inner: false,
+                        virtuals: Vec::new(),
+                        n_slots: 0,
+                        span: cd.span,
+                    });
+                    self.bind(scope, &cd.name, Binding::Class(id));
+                    for vs in &cd.virtuals {
+                        if !matches!(vs.spec, ParamSpec::Proc(..)) {
+                            self.error(vs.name.span, "virtual labels and switches are not supported yet");
+                            continue;
+                        }
+                        if self.hir.classes[id].virtuals.iter().any(|&v| self.hir.virtuals[v].name == vs.name.name) {
+                            self.error(vs.name.span, format!("'{}' is specified virtual twice", vs.name.name));
+                            continue;
+                        }
+                        let v = self.hir.virtuals.len();
+                        self.hir.virtuals.push(Virtual {
+                            name: vs.name.name.clone(),
+                            class: id,
+                            slot: 0,
+                            params: Vec::new(),
+                            result: Ty::Void,
+                            span: vs.name.span,
+                        });
+                        self.hir.classes[id].virtuals.push(v);
+                        work.virtuals.push((v, vs));
+                    }
+                    let mut params = Vec::new();
+                    for prm in &cd.params {
+                        let v = self.new_var(cscope, &prm.name, VarKind::Param(ParamMode::Value), true);
+                        params.push(v);
+                        work.params.push((v, prm));
+                    }
+                    let n_attrs_before = self.hir.vars.len();
+                    // The outermost block of a class body holds its attributes.
+                    let stmts: Vec<&ast::Stmt> = match &cd.body.kind {
+                        ast::StmtKind::Block(b) if b.prefix.is_none() => {
+                            self.declare(cscope, &b.decls, work);
+                            b.stmts.iter().collect()
+                        }
+                        _ => vec![&*cd.body],
+                    };
+                    let attrs: Vec<VarId> = params
+                        .iter()
+                        .copied()
+                        .chain((n_attrs_before..self.hir.vars.len()).filter(|&v| self.hir.vars[v].scope == cscope))
+                        .collect();
+                    self.hir.classes[id].params = params;
+                    self.hir.classes[id].attrs = attrs;
+                    work.classes.push((id, cd, stmts));
+                }
+            }
+        }
+    }
+
+    fn resolve(&mut self, var_types: &[(VarId, &TypeSpec)], work: &Work) {
+        // Prefixes first, since types may name attributes of prefixes.
+        for (id, cd, _) in &work.classes {
+            if let Some(p) = &cd.prefix {
+                let parent = self.hir.classes[*id].parent;
+                match self.lookup(parent, &p.name) {
+                    Some((Binding::Class(pc), found)) => {
+                        if found != parent {
+                            self.error(p.span, format!(
+                                "'{}' is not declared in the same block as '{}', so it cannot be its prefix",
+                                p.name, cd.name.name
+                            ));
+                        } else if self.hir.is_subclass(pc, *id) {
+                            self.error(p.span, "circular prefix chain");
+                        } else {
+                            self.hir.classes[*id].prefix = Some(pc);
+                        }
+                    }
+                    _ => self.error(p.span, format!("'{}' is not a class", p.name)),
+                }
+            }
+        }
+        for (id, _, _) in &work.classes {
+            self.hir.classes[*id].depth = self.hir.chain(*id).len() as u32;
+        }
+        // Slots, prefixes first; a prefix is always declared in the same
+        // block, so it is in this work list.
+        let mut by_depth: Vec<ClassId> = work.classes.iter().map(|(id, _, _)| *id).collect();
+        by_depth.sort_by_key(|&c| self.hir.classes[c].depth);
+        for c in by_depth {
+            let mut slot = self.hir.classes[c].prefix.map_or(0, |p| self.hir.classes[p].n_slots);
+            for v in self.hir.classes[c].virtuals.clone() {
+                self.hir.virtuals[v].slot = slot;
+                slot += 1;
+            }
+            self.hir.classes[c].n_slots = slot;
+        }
+        for &(v, ts) in var_types {
+            let scope = self.hir.vars[v].scope;
+            match self.type_spec(scope, ts) {
+                Ok(t) => self.hir.vars[v].ty = t,
+                Err(d) => self.diags.push(d),
+            }
+        }
+        for &(v, ts, _) in &work.arrays {
+            let scope = self.hir.vars[v].scope;
+            match self.array_type(scope, ts) {
+                Ok(t) => self.hir.vars[v].ty = t,
+                Err(d) => self.diags.push(d),
+            }
+        }
+        for &(v, prm) in &work.params {
+            let scope = self.hir.vars[v].scope;
+            match self.param(scope, prm) {
+                Ok((ty, mode)) => {
+                    self.hir.vars[v].ty = ty;
+                    self.hir.vars[v].kind = VarKind::Param(mode);
+                }
+                Err(d) => self.diags.push(d),
+            }
+        }
+        for &(id, p) in &work.procs {
+            if let Some(ts) = &p.result {
+                let parent = self.hir.procs[id].parent;
+                match self.type_spec(parent, ts) {
+                    Ok(t) => {
+                        self.hir.procs[id].result = t;
+                        let rv = self.hir.procs[id].result_var.unwrap();
+                        self.hir.vars[rv].ty = t;
+                    }
+                    Err(d) => self.diags.push(d),
+                }
+            }
+        }
+        for &(v, vs) in &work.virtuals {
+            if let Err(d) = self.virtual_spec(v, vs) {
+                self.diags.push(d);
+            }
+        }
+        for &(id, p) in &work.procs {
+            if let Err(d) = self.match_virtual(id, p) {
+                self.diags.push(d);
+            }
+        }
+    }
+
+    /// The result type and, with an `is` clause, the parameters of a
+    /// virtual procedure.
+    fn virtual_spec(&mut self, v: VirtId, vs: &ast::VirtualSpec) -> CResult<()> {
+        let ParamSpec::Proc(result, decl) = &vs.spec else { unreachable!() };
+        let scope = self.hir.classes[self.hir.virtuals[v].class].scope;
+        if let Some(ts) = result {
+            self.hir.virtuals[v].result = self.type_spec(scope, ts)?;
+        }
+        if let Some(decl) = decl {
+            let mut params = Vec::new();
+            for prm in &decl.params {
+                let (ty, mode) = self.param(scope, prm)?;
+                // Formal parameters of a specification belong to no unit's
+                // storage; the system scope keeps them out of every frame.
+                let pv = self.new_var(0, &prm.name, VarKind::Param(mode), false);
+                self.hir.vars[pv].ty = ty;
+                params.push(pv);
+            }
+            self.hir.virtuals[v].params = params;
+            self.virtual_sig_known.insert(v);
+            let t = match &decl.result {
+                Some(ts) => self.type_spec(scope, ts)?,
+                None => Ty::Void,
+            };
+            if result.is_some() && t != self.hir.virtuals[v].result {
+                return err(vs.name.span, "the 'is' clause gives a different type");
+            }
+            self.hir.virtuals[v].result = t;
+        }
+        Ok(())
+    }
+
+    /// Finds the virtual a class attribute procedure matches, and checks
+    /// that its parameters and type agree with it.
+    fn match_virtual(&mut self, id: ProcId, p: &ast::ProcDecl) -> CResult<()> {
+        let ScopeKind::Class(c) = self.hir.scopes[self.hir.procs[id].parent].kind else {
+            return Ok(());
+        };
+        let name = &self.hir.procs[id].name;
+        let Some(v) = self.hir.chain(c).iter().rev().find_map(|&k| {
+            self.hir.classes[k].virtuals.iter().copied().find(|&v| &self.hir.virtuals[v].name == name)
+        }) else {
+            return Ok(());
+        };
+        self.hir.procs[id].virt = Some(v);
+        let (virt, proc_) = (&self.hir.virtuals[v], &self.hir.procs[id]);
+        if proc_.result != virt.result {
+            return err(p.name.span, format!("'{}' does not have the type of its virtual specification", proc_.name));
+        }
+        if self.virtual_sig_known.insert(v) {
+            self.hir.virtuals[v].params = proc_.params.clone();
+            return Ok(());
+        }
+        let ok = virt.params.len() == proc_.params.len()
+            && virt.params.iter().zip(&proc_.params).all(|(&a, &b)| {
+                let (a, b) = (&self.hir.vars[a], &self.hir.vars[b]);
+                a.ty == b.ty && a.kind == b.kind
+            });
+        if !ok {
+            return err(p.name.span, format!("the parameters of '{}' do not match its virtual specification", proc_.name));
+        }
+        Ok(())
+    }
+
+    fn type_spec(&self, scope: ScopeId, ts: &TypeSpec) -> CResult<Ty> {
+        Ok(match ts {
+            TypeSpec::Integer | TypeSpec::ShortInteger => Ty::Int,
+            TypeSpec::Real | TypeSpec::LongReal => Ty::Real,
+            TypeSpec::Boolean => Ty::Bool,
+            TypeSpec::Character => Ty::Char,
+            TypeSpec::Text => Ty::Text,
+            TypeSpec::Ref(id) => match self.lookup(scope, &id.name) {
+                Some((Binding::Class(c), _)) => Ty::Ref(Some(c)),
+                _ => return err(id.span, format!("'{}' is not a class", id.name)),
+            },
+        })
+    }
+
+    /// `[type] array`; the type defaults to real.
+    fn array_type(&self, scope: ScopeId, ts: Option<&TypeSpec>) -> CResult<Ty> {
+        let elem = match ts {
+            Some(ts) => self.type_spec(scope, ts)?,
+            None => Ty::Real,
+        };
+        Ok(Ty::Array(Elem::of(elem).unwrap()))
+    }
+
+    fn param(&self, scope: ScopeId, p: &ast::Param) -> CResult<(Ty, ParamMode)> {
+        let ty = match &p.spec {
+            ParamSpec::Simple(ts) => self.type_spec(scope, ts)?,
+            ParamSpec::Array(ts) => self.array_type(scope, ts.as_ref())?,
+            ParamSpec::Proc(..) => return err(p.name.span, "procedure parameters are not supported yet"),
+            ParamSpec::Label => return err(p.name.span, "label parameters are not supported yet"),
+            ParamSpec::Switch => return err(p.name.span, "switch parameters are not supported yet"),
+        };
+        let mode = match p.mode {
+            Mode::Name => return err(p.name.span, "name parameters are not supported yet"),
+            Mode::Value => {
+                if ty.is_ref() {
+                    return err(p.name.span, "a reference parameter cannot be called by value");
+                }
+                ParamMode::Value
+            }
+            Mode::Default => match ty {
+                Ty::Text | Ty::Ref(_) | Ty::Array(_) => ParamMode::Ref,
+                _ => ParamMode::Value,
+            },
+        };
+        Ok((ty, mode))
+    }
+
+    fn check_bodies(&mut self, work: &Work) {
+        for &(v, _, bounds) in &work.arrays {
+            let scope = self.hir.vars[v].scope;
+            let mut bs = Vec::new();
+            for (lo, hi) in bounds {
+                let b = self.int_expr(scope, lo).and_then(|lo| Ok((lo, self.int_expr(scope, hi)?)));
+                match b {
+                    Ok(b) => bs.push(b),
+                    Err(d) => self.diags.push(d),
+                }
+            }
+            self.hir.arrays.push(ArrayDecl { var: v, bounds: bs });
+        }
+        for &(id, p) in &work.procs {
+            let pscope = self.hir.procs[id].scope;
+            let mut body = Vec::new();
+            self.stmt(pscope, &p.body, &mut body);
+            self.hir.procs[id].body = body;
+        }
+        for (id, _, stmts) in &work.classes {
+            let cscope = self.hir.classes[*id].scope;
+            let mut body = Vec::new();
+            for s in stmts {
+                self.stmt(cscope, s, &mut body);
+            }
+            self.hir.classes[*id].body = body;
+        }
+    }
+
+    // ---- Lookup ------------------------------------------------------
+
+    /// Finds a name, searching outward and through the prefix chain of each
+    /// enclosing class.  Returns the binding and the scope it was found in.
+    fn lookup(&self, scope: ScopeId, name: &str) -> Option<(Binding, ScopeId)> {
+        let mut s = Some(scope);
+        while let Some(id) = s {
+            let sc = &self.hir.scopes[id];
+            if let Some(b) = sc.names.get(name) {
+                return Some((*b, id));
+            }
+            match sc.kind {
+                ScopeKind::Class(c) => {
+                    if let Some(b) = self.lookup_attr(c, name) {
+                        return Some((b, id));
+                    }
+                }
+                ScopeKind::Connect { class, .. } => {
+                    if let Some(b) = self.lookup_attr(class, name) {
+                        return Some((b, id));
+                    }
+                }
+                ScopeKind::System => return Builtin::global(name).map(|b| (Binding::Builtin(b), id)),
+                _ => {}
+            }
+            s = sc.parent;
+        }
+        None
+    }
+
+    /// Finds an attribute of a class or its prefixes, the innermost level
+    /// first; at each level a declaration comes before a virtual
+    /// specification.
+    fn lookup_attr(&self, class: ClassId, name: &str) -> Option<Binding> {
+        let mut c = Some(class);
+        while let Some(k) = c {
+            let cl = &self.hir.classes[k];
+            if let Some(b) = self.hir.scopes[cl.scope].names.get(name) {
+                return Some(*b);
+            }
+            if let Some(&v) = cl.virtuals.iter().find(|&&v| self.hir.virtuals[v].name == name) {
+                return Some(Binding::Virtual(v));
+            }
+            c = cl.prefix;
+        }
+        None
+    }
+
+    /// A call of a procedure attribute or virtual, lexical or through `obj`.
+    fn call(&mut self, scope: ScopeId, b: Binding, obj: Option<Expr>, via: ScopeId, args: &[ast::Expr], span: Span) -> CResult<Expr> {
+        let obj = obj.map(Box::new);
+        let (kind, ty) = match b {
+            Binding::Proc(p) => {
+                let params = self.hir.procs[p].params.clone();
+                let name = self.hir.procs[p].name.clone();
+                let args = self.args(scope, &params, args, span, &name)?;
+                let kind = match self.hir.procs[p].virt {
+                    Some(virt) => ExprKind::VirtualCall { virt, obj, via, args },
+                    None => ExprKind::Call { proc: p, obj, via, args },
+                };
+                (kind, self.hir.procs[p].result)
+            }
+            Binding::Virtual(virt) => {
+                let params = self.hir.virtuals[virt].params.clone();
+                let name = self.hir.virtuals[virt].name.clone();
+                let args = self.args(scope, &params, args, span, &name)?;
+                (ExprKind::VirtualCall { virt, obj, via, args }, self.hir.virtuals[virt].result)
+            }
+            _ => unreachable!(),
+        };
+        Ok(Self::mk(kind, ty, span))
+    }
+
+    fn lookup_class(&self, scope: ScopeId, id: &ast::Ident) -> CResult<(ClassId, ScopeId)> {
+        match self.lookup(scope, &id.name) {
+            Some((Binding::Class(c), s)) => Ok((c, s)),
+            Some(_) => err(id.span, format!("'{}' is not a class", id.name)),
+            None => err(id.span, format!("'{}' is not declared", id.name)),
+        }
+    }
+
+    fn ty_name(&self, t: Ty) -> String {
+        match t {
+            Ty::Int => "integer".into(),
+            Ty::Real => "real".into(),
+            Ty::Bool => "boolean".into(),
+            Ty::Char => "character".into(),
+            Ty::Text => "text".into(),
+            Ty::Ref(None) => "none".into(),
+            Ty::Ref(Some(c)) => format!("ref({})", self.hir.classes[c].name),
+            Ty::Array(e) => format!("{} array", self.ty_name(e.ty())),
+            Ty::Void => "no value".into(),
+        }
+    }
+
+    // ---- Statements --------------------------------------------------
+
+    fn stmt(&mut self, scope: ScopeId, s: &ast::Stmt, out: &mut Vec<Stmt>) {
+        if let Err(d) = self.stmt_inner(scope, s, out) {
+            self.diags.push(d);
+        }
+    }
+
+    fn stmts(&mut self, scope: ScopeId, s: &ast::Stmt) -> Vec<Stmt> {
+        let mut out = Vec::new();
+        self.stmt(scope, s, &mut out);
+        out
+    }
+
+    fn stmt_inner(&mut self, scope: ScopeId, s: &ast::Stmt, out: &mut Vec<Stmt>) -> CResult<()> {
+        let span = s.span;
+        let kind = match &s.kind {
+            ast::StmtKind::Empty => return Ok(()),
+            ast::StmtKind::Block(b) => {
+                if let Some((p, _)) = &b.prefix {
+                    return err(p.span, "prefixed blocks are not supported yet");
+                }
+                if b.decls.is_empty() {
+                    for st in &b.stmts {
+                        self.stmt(scope, st, out);
+                    }
+                } else {
+                    let own_unit =
+                        b.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Proc(_) | ast::DeclKind::Class(_)));
+                    let bscope = self.new_scope(ScopeKind::Block, Some(scope), own_unit);
+                    let body = self.check_block_contents(bscope, b);
+                    out.push(Stmt { kind: StmtKind::Block { scope: bscope, body }, span });
+                }
+                return Ok(());
+            }
+            ast::StmtKind::Assign { targets, op, value } => self.assign(scope, targets, *op, value)?,
+            ast::StmtKind::Expr(e) => {
+                let e = self.expr_void(scope, e, true)?;
+                match e.kind {
+                    ExprKind::Call { .. }
+                    | ExprKind::VirtualCall { .. }
+                    | ExprKind::Builtin { .. }
+                    | ExprKind::New { .. } => {}
+                    _ => return err(e.span, "this expression cannot be used as a statement"),
+                }
+                StmtKind::Expr(e)
+            }
+            ast::StmtKind::If { cond, then, els } => {
+                let cond = self.bool_expr(scope, cond)?;
+                let then = self.stmts(scope, then);
+                let els = els.as_ref().map(|e| self.stmts(scope, e)).unwrap_or_default();
+                StmtKind::If { cond, then, els }
+            }
+            ast::StmtKind::While { cond, body } => {
+                let cond = self.bool_expr(scope, cond)?;
+                let body = self.stmts(scope, body);
+                StmtKind::While { cond, body }
+            }
+            ast::StmtKind::For { var, op, elems, body } => self.for_stmt(scope, var, *op, elems, body)?,
+            ast::StmtKind::Inner => {
+                let func = self.hir.scopes[scope].func;
+                match self.hir.scopes[func].kind {
+                    ScopeKind::Class(c) => {
+                        if self.hir.classes[c].has_inner {
+                            return err(span, "a class body may contain 'inner' only once");
+                        }
+                        self.hir.classes[c].has_inner = true;
+                    }
+                    _ => return err(span, "'inner' outside a class body"),
+                }
+                StmtKind::Inner
+            }
+            ast::StmtKind::Labeled { label, .. } => return err(label.span, "labels are not supported yet"),
+            ast::StmtKind::Goto(_) => return err(span, "goto is not supported yet"),
+            ast::StmtKind::Inspect { obj, do_, whens, otherwise } => {
+                return self.inspect(scope, obj, do_.as_deref(), whens, otherwise.as_deref(), span, out)
+            }
+        };
+        out.push(Stmt { kind, span });
+        Ok(())
+    }
+
+    /// `inspect`, as an assignment of the object to a hidden variable and
+    /// tests of it, each clause's statement in a connection scope.
+    #[allow(clippy::too_many_arguments)]
+    fn inspect(
+        &mut self,
+        scope: ScopeId,
+        obj: &ast::Expr,
+        do_: Option<&ast::Stmt>,
+        whens: &[ast::WhenClause],
+        otherwise: Option<&ast::Stmt>,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> CResult<()> {
+        let o = self.ref_expr(scope, obj)?;
+        let Ty::Ref(Some(stat)) = o.ty else {
+            return err(o.span, "cannot inspect none");
+        };
+        let id = ast::Ident { name: "inspect".into(), span };
+        let var = self.new_var(scope, &id, VarKind::Local, false);
+        self.hir.vars[var].ty = o.ty;
+        let via = self.hir.unit(scope);
+        let var_e = Self::mk(ExprKind::Var { var, via }, o.ty, span);
+        out.push(Stmt { kind: StmtKind::Assign { targets: vec![var_e.clone()], op: AssignOp::Ref, value: o }, span });
+
+        let clause = |c: &mut Self, class: ClassId, body: &ast::Stmt| {
+            let cs = c.new_scope(ScopeKind::Connect { class, var }, Some(scope), false);
+            c.stmts(cs, body)
+        };
+        let mut els = match otherwise {
+            Some(s) => self.stmts(scope, s),
+            None => Vec::new(),
+        };
+        if let Some(d) = do_ {
+            let then = clause(self, stat, d);
+            let cond = Self::mk(
+                ExprKind::Binary { op: BinOp::RefNe, lhs: Box::new(var_e), rhs: Box::new(Self::mk(ExprKind::None, Ty::Ref(None), span)) },
+                Ty::Bool,
+                span,
+            );
+            out.push(Stmt { kind: StmtKind::If { cond, then, els }, span });
+            return Ok(());
+        }
+        // The clauses are tried in order, so build the chain from the end.
+        let mut tests = Vec::new();
+        for w in whens {
+            let (c, _) = self.lookup_class(scope, &w.class)?;
+            if !self.hir.is_subclass(c, stat) && !self.hir.is_subclass(stat, c) {
+                return err(w.class.span, format!("{} can never be in {}", self.ty_name(var_e.ty), w.class.name));
+            }
+            tests.push((c, clause(self, c, &w.body), w.class.span));
+        }
+        for (c, then, wspan) in tests.into_iter().rev() {
+            let cond = Self::mk(ExprKind::In { obj: Box::new(var_e.clone()), class: c }, Ty::Bool, wspan);
+            els = vec![Stmt { kind: StmtKind::If { cond, then, els }, span: wspan }];
+        }
+        out.extend(els);
+        Ok(())
+    }
+
+    fn assign(&mut self, scope: ScopeId, targets: &[ast::Expr], op: AssignOp, value: &ast::Expr) -> CResult<StmtKind> {
+        let targets: Vec<Expr> = targets.iter().map(|t| self.lvalue(scope, t)).collect::<CResult<_>>()?;
+        for t in &targets {
+            match (op, t.ty) {
+                (AssignOp::Value, Ty::Ref(_)) => return err(t.span, "use ':-' to assign references"),
+                (AssignOp::Ref, ty) if !matches!(ty, Ty::Ref(_) | Ty::Text) => {
+                    return err(t.span, format!("':-' cannot assign to a variable of type {}", self.ty_name(ty)))
+                }
+                _ => {}
+            }
+        }
+        let value = self.expr(scope, value)?;
+        let last = targets.last().unwrap().ty;
+        let value = self.coerce(value, last)?;
+        for w in targets.windows(2) {
+            self.check_assignable(w[1].ty, w[0].ty, w[0].span)?;
+        }
+        Ok(StmtKind::Assign { targets, op, value })
+    }
+
+    fn check_assignable(&self, from: Ty, to: Ty, span: Span) -> CResult<()> {
+        let ok = from == to
+            || (from.is_arith() && to.is_arith())
+            || matches!((from, to), (Ty::Ref(_), Ty::Ref(_)));
+        if ok {
+            Ok(())
+        } else {
+            err(span, format!("cannot assign {} to {}", self.ty_name(from), self.ty_name(to)))
+        }
+    }
+
+    fn for_stmt(
+        &mut self,
+        scope: ScopeId,
+        var: &ast::Ident,
+        op: AssignOp,
+        elems: &[ast::ForElem],
+        body: &ast::Stmt,
+    ) -> CResult<StmtKind> {
+        let var_e = ast::Expr { kind: ast::ExprKind::Name(var.clone()), span: var.span };
+        let v = self.lvalue(scope, &var_e)?;
+        if !matches!(v.kind, ExprKind::Var { .. }) {
+            return err(var.span, "the controlled variable must be a simple variable");
+        }
+        let vt = v.ty;
+        match (op, vt) {
+            (AssignOp::Value, Ty::Ref(_)) => return err(var.span, "use ':-' for a reference controlled variable"),
+            (AssignOp::Ref, t) if !matches!(t, Ty::Ref(_) | Ty::Text) => return err(var.span, "use ':=' here"),
+            _ => {}
+        }
+        let mut out = Vec::new();
+        for el in elems {
+            out.push(match el {
+                ast::ForElem::Expr(e) => {
+                    let e = self.expr(scope, e)?;
+                    ForElem::Expr(self.coerce(e, vt)?)
+                }
+                ast::ForElem::StepUntil { init, step, until } => {
+                    if !vt.is_arith() {
+                        return err(var.span, "step-until needs an arithmetic controlled variable");
+                    }
+                    let init = self.expr(scope, init)?;
+                    let step = self.arith_expr(scope, step)?;
+                    let until = self.arith_expr(scope, until)?;
+                    ForElem::StepUntil { init: self.coerce(init, vt)?, step: self.coerce(step, vt)?, until: self.coerce(until, vt)? }
+                }
+                ast::ForElem::While { value, cond } => {
+                    let value = self.expr(scope, value)?;
+                    let cond = self.bool_expr(scope, cond)?;
+                    ForElem::While { value: self.coerce(value, vt)?, cond }
+                }
+            });
+        }
+        let body = self.stmts(scope, body);
+        Ok(StmtKind::For { var: v, op, elems: out, body })
+    }
+
+    // ---- Expressions -------------------------------------------------
+
+    fn expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        self.expr_void(scope, e, false)
+    }
+
+    fn bool_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        let x = self.expr(scope, e)?;
+        if x.ty != Ty::Bool {
+            return err(x.span, format!("expected a boolean expression, found {}", self.ty_name(x.ty)));
+        }
+        Ok(x)
+    }
+
+    fn arith_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        let x = self.expr(scope, e)?;
+        if !x.ty.is_arith() {
+            return err(x.span, format!("expected an arithmetic expression, found {}", self.ty_name(x.ty)));
+        }
+        Ok(x)
+    }
+
+    /// An arithmetic expression converted to integer, as for subscripts.
+    fn int_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        let x = self.arith_expr(scope, e)?;
+        self.coerce(x, Ty::Int)
+    }
+
+    fn ref_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        let x = self.expr(scope, e)?;
+        if !x.ty.is_ref() {
+            return err(x.span, format!("expected an object reference, found {}", self.ty_name(x.ty)));
+        }
+        Ok(x)
+    }
+
+    /// Checks something that can be assigned to.  The name of an enclosing
+    /// typed procedure denotes its result variable here.
+    fn lvalue(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        if let ast::ExprKind::Name(id) = &e.kind {
+            if let Some((Binding::Proc(p), _)) = self.lookup(scope, &id.name) {
+                let mut s = Some(scope);
+                while let Some(k) = s {
+                    if self.hir.scopes[k].kind == ScopeKind::Proc(p) {
+                        return match self.hir.procs[p].result_var {
+                            Some(rv) => Ok(Expr {
+                                kind: ExprKind::Var { var: rv, via: k },
+                                ty: self.hir.vars[rv].ty,
+                                span: e.span,
+                            }),
+                            None => err(e.span, format!("'{}' has no value to assign", id.name)),
+                        };
+                    }
+                    s = self.hir.scopes[k].parent;
+                }
+            }
+        }
+        let x = self.expr(scope, e)?;
+        match x.kind {
+            _ if matches!(x.ty, Ty::Array(_)) => err(e.span, "an array cannot be assigned to"),
+            ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } => Ok(x),
+            _ => err(e.span, "this cannot be assigned to"),
+        }
+    }
+
+    fn mk(kind: ExprKind, ty: Ty, span: Span) -> Expr {
+        Expr { kind, ty, span }
+    }
+
+    /// Converts `e` for assignment or transmission to a `to` location.
+    fn coerce(&self, e: Expr, to: Ty) -> CResult<Expr> {
+        let span = e.span;
+        match (e.ty, to) {
+            (a, b) if a == b => Ok(e),
+            (Ty::Int, Ty::Real) | (Ty::Real, Ty::Int) => Ok(Self::mk(ExprKind::Convert(Box::new(e)), to, span)),
+            (Ty::Ref(None), Ty::Ref(_)) => Ok(Expr { ty: to, ..e }),
+            (Ty::Ref(Some(s)), Ty::Ref(Some(t))) => {
+                if self.hir.is_subclass(s, t) {
+                    Ok(e)
+                } else if self.hir.is_subclass(t, s) {
+                    Ok(Self::mk(ExprKind::Qua { obj: Box::new(e), class: t }, to, span))
+                } else {
+                    err(span, format!("{} is not compatible with {}", self.ty_name(e.ty), self.ty_name(to)))
+                }
+            }
+            (from, _) => err(span, format!("expected {}, found {}", self.ty_name(to), self.ty_name(from))),
+        }
+    }
+
+    fn expr_void(&mut self, scope: ScopeId, e: &ast::Expr, allow_void: bool) -> CResult<Expr> {
+        let x = self.expr_inner(scope, e)?;
+        if x.ty == Ty::Void && !allow_void {
+            return err(e.span, "this procedure has no value");
+        }
+        Ok(x)
+    }
+
+    fn expr_inner(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        let span = e.span;
+        use ast::ExprKind as A;
+        Ok(match &e.kind {
+            A::Int(v) => Self::mk(ExprKind::Int(*v), Ty::Int, span),
+            A::Real(v) => Self::mk(ExprKind::Real(*v), Ty::Real, span),
+            A::Char(v) => Self::mk(ExprKind::Char(*v), Ty::Char, span),
+            A::Text(v) => Self::mk(ExprKind::Text(v.clone()), Ty::Text, span),
+            A::Bool(v) => Self::mk(ExprKind::Bool(*v), Ty::Bool, span),
+            A::None => Self::mk(ExprKind::None, Ty::Ref(None), span),
+            A::Notext => Self::mk(ExprKind::Notext, Ty::Text, span),
+            A::Name(id) => self.name(scope, id, &[], span)?,
+            A::Call { callee, args } => match &callee.kind {
+                A::Name(id) => self.name(scope, id, args, span)?,
+                A::Dot { obj, attr } => self.dot(scope, obj, attr, args, span)?,
+                _ => return err(callee.span, "this cannot be called"),
+            },
+            A::Dot { obj, attr } => self.dot(scope, obj, attr, &[], span)?,
+            A::Qua { obj, class } => {
+                let o = self.ref_expr(scope, obj)?;
+                if matches!(o.kind, ExprKind::None) {
+                    return err(span, "'none' cannot be qualified");
+                }
+                let (c, _) = self.lookup_class(scope, class)?;
+                if let Ty::Ref(Some(s)) = o.ty {
+                    if !self.hir.is_subclass(s, c) && !self.hir.is_subclass(c, s) {
+                        return err(span, format!("{} can never be qualified by {}", self.ty_name(o.ty), class.name));
+                    }
+                }
+                Self::mk(ExprKind::Qua { obj: Box::new(o), class: c }, Ty::Ref(Some(c)), span)
+            }
+            A::This(id) => {
+                let (c, _) = self.lookup_class(scope, id)?;
+                let mut s = Some(self.hir.unit(scope));
+                loop {
+                    let Some(u) = s else {
+                        return err(span, format!("'this {}' outside the body of {}", id.name, id.name));
+                    };
+                    if let ScopeKind::Class(k) = self.hir.scopes[u].kind {
+                        if self.hir.is_subclass(k, c) {
+                            break Self::mk(ExprKind::This { class: c, via: u }, Ty::Ref(Some(c)), span);
+                        }
+                    }
+                    s = self.hir.parent_unit(u);
+                }
+            }
+            A::New { class, args } => {
+                let (c, found) = self.lookup_class(scope, class)?;
+                let params: Vec<VarId> =
+                    self.hir.chain(c).iter().flat_map(|&k| self.hir.classes[k].params.clone()).collect();
+                let args = self.args(scope, &params, args, span, &class.name)?;
+                Self::mk(ExprKind::New { class: c, via: self.hir.unit(found), args }, Ty::Ref(Some(c)), span)
+            }
+            A::Is { obj, class } | A::In { obj, class } => {
+                let o = self.ref_expr(scope, obj)?;
+                let (c, _) = self.lookup_class(scope, class)?;
+                let obj = Box::new(o);
+                let kind = if matches!(e.kind, A::Is { .. }) {
+                    ExprKind::Is { obj, class: c }
+                } else {
+                    ExprKind::In { obj, class: c }
+                };
+                Self::mk(kind, Ty::Bool, span)
+            }
+            A::Unary { op, expr } => {
+                let x = self.expr(scope, expr)?;
+                match op {
+                    UnOp::Not if x.ty == Ty::Bool => {}
+                    UnOp::Neg | UnOp::Plus if x.ty.is_arith() => {}
+                    _ => return err(span, format!("operator not applicable to {}", self.ty_name(x.ty))),
+                }
+                if *op == UnOp::Plus {
+                    return Ok(x);
+                }
+                let ty = x.ty;
+                Self::mk(ExprKind::Unary { op: *op, expr: Box::new(x) }, ty, span)
+            }
+            A::Binary { op, lhs, rhs } => {
+                let l = self.expr(scope, lhs)?;
+                let r = self.expr(scope, rhs)?;
+                self.binary(*op, l, r, span)?
+            }
+            A::If { cond, then, els } => {
+                let c = self.bool_expr(scope, cond)?;
+                let t = self.expr(scope, then)?;
+                let f = self.expr(scope, els)?;
+                let ty = self.unify(t.ty, f.ty).ok_or_else(|| {
+                    Diagnostic::error(
+                        span,
+                        format!("the branches have different types, {} and {}", self.ty_name(t.ty), self.ty_name(f.ty)),
+                    )
+                })?;
+                let t = self.coerce(t, ty)?;
+                let f = self.coerce(f, ty)?;
+                Self::mk(ExprKind::Cond { cond: Box::new(c), then: Box::new(t), els: Box::new(f) }, ty, span)
+            }
+        })
+    }
+
+    /// The common type of two expressions, for conditional expressions.
+    fn unify(&self, a: Ty, b: Ty) -> Option<Ty> {
+        match (a, b) {
+            _ if a == b => Some(a),
+            (Ty::Int, Ty::Real) | (Ty::Real, Ty::Int) => Some(Ty::Real),
+            (Ty::Ref(None), Ty::Ref(_)) => Some(b),
+            (Ty::Ref(_), Ty::Ref(None)) => Some(a),
+            (Ty::Ref(Some(x)), Ty::Ref(Some(y))) => {
+                if self.hir.is_subclass(x, y) {
+                    Some(b)
+                } else if self.hir.is_subclass(y, x) {
+                    Some(a)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn binary(&self, op: BinOp, l: Expr, r: Expr, span: Span) -> CResult<Expr> {
+        let bad = || {
+            err(span, format!("operator not applicable to {} and {}", self.ty_name(l.ty), self.ty_name(r.ty)))
+        };
+        let (lt, rt) = (l.ty, r.ty);
+        let bin = |l: Expr, r: Expr, ty: Ty| Self::mk(ExprKind::Binary { op, lhs: Box::new(l), rhs: Box::new(r) }, ty, span);
+        let arith_common = |l: Expr, r: Expr, real: bool| -> CResult<(Expr, Expr)> {
+            let t = if real || lt == Ty::Real || rt == Ty::Real { Ty::Real } else { Ty::Int };
+            Ok((self.coerce(l, t)?, self.coerce(r, t)?))
+        };
+        Ok(match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                if !lt.is_arith() || !rt.is_arith() {
+                    return bad();
+                }
+                let (l, r) = arith_common(l, r, false)?;
+                let ty = l.ty;
+                bin(l, r, ty)
+            }
+            BinOp::Div => {
+                if !lt.is_arith() || !rt.is_arith() {
+                    return bad();
+                }
+                let (l, r) = arith_common(l, r, true)?;
+                bin(l, r, Ty::Real)
+            }
+            BinOp::IntDiv => {
+                if lt != Ty::Int || rt != Ty::Int {
+                    return err(span, "'//' needs integer operands");
+                }
+                bin(l, r, Ty::Int)
+            }
+            BinOp::Pow => {
+                if !lt.is_arith() || !rt.is_arith() {
+                    return bad();
+                }
+                let ty = if lt == Ty::Int && rt == Ty::Int { Ty::Int } else { Ty::Real };
+                let l = self.coerce(l, if ty == Ty::Int { Ty::Int } else { Ty::Real })?;
+                bin(l, r, ty)
+            }
+            BinOp::Concat => {
+                if lt != Ty::Text || rt != Ty::Text {
+                    return bad();
+                }
+                bin(l, r, Ty::Text)
+            }
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if lt.is_arith() && rt.is_arith() {
+                    let (l, r) = arith_common(l, r, false)?;
+                    bin(l, r, Ty::Bool)
+                } else if lt == rt
+                    && (matches!(lt, Ty::Char | Ty::Text) || (lt == Ty::Bool && matches!(op, BinOp::Eq | BinOp::Ne)))
+                {
+                    bin(l, r, Ty::Bool)
+                } else {
+                    return bad();
+                }
+            }
+            BinOp::RefEq | BinOp::RefNe => {
+                if lt.is_ref() && rt.is_ref() {
+                    if self.unify(lt, rt).is_none() {
+                        return bad();
+                    }
+                    bin(l, r, Ty::Bool)
+                } else if lt == Ty::Text && rt == Ty::Text {
+                    bin(l, r, Ty::Bool)
+                } else {
+                    return bad();
+                }
+            }
+            BinOp::And | BinOp::Or | BinOp::Imp | BinOp::Eqv | BinOp::AndThen | BinOp::OrElse => {
+                if lt != Ty::Bool || rt != Ty::Bool {
+                    return bad();
+                }
+                bin(l, r, Ty::Bool)
+            }
+        })
+    }
+
+    /// Checks actual parameters against formal parameter variables.
+    fn args(&mut self, scope: ScopeId, params: &[VarId], args: &[ast::Expr], span: Span, what: &str) -> CResult<Vec<Expr>> {
+        if params.len() != args.len() {
+            return err(span, format!("'{}' takes {} parameter(s), {} given", what, params.len(), args.len()));
+        }
+        let mut out = Vec::new();
+        for (&p, a) in params.iter().zip(args) {
+            let x = self.expr(scope, a)?;
+            out.push(self.coerce(x, self.hir.vars[p].ty)?);
+        }
+        Ok(out)
+    }
+
+    /// A name, possibly with actual parameters.
+    fn name(&mut self, scope: ScopeId, id: &ast::Ident, args: &[ast::Expr], span: Span) -> CResult<Expr> {
+        let Some((b, found)) = self.lookup(scope, &id.name) else {
+            return err(id.span, format!("'{}' is not declared", id.name));
+        };
+        let via = self.hir.unit(found);
+        if let ScopeKind::Connect { class, var } = self.hir.scopes[found].kind {
+            return self.connected(scope, b, class, var, via, args, id, span);
+        }
+        match b {
+            Binding::Var(v) => {
+                let x = Self::mk(ExprKind::Var { var: v, via }, self.hir.vars[v].ty, span);
+                self.subscripts(scope, x, args, &id.name)
+            }
+            Binding::Proc(_) | Binding::Virtual(_) => self.call(scope, b, None, via, args, span),
+            Binding::Builtin(f) => self.builtin(scope, f, None, args, span, &id.name),
+            Binding::Class(_) => err(id.span, format!("'{}' is a class; use 'new {}'", id.name, id.name)),
+        }
+    }
+
+    /// An attribute of the object inspected in a connection scope.
+    #[allow(clippy::too_many_arguments)]
+    fn connected(
+        &mut self,
+        scope: ScopeId,
+        b: Binding,
+        class: ClassId,
+        var: VarId,
+        via: ScopeId,
+        args: &[ast::Expr],
+        id: &ast::Ident,
+        span: Span,
+    ) -> CResult<Expr> {
+        let vt = self.hir.vars[var].ty;
+        let mut obj = Self::mk(ExprKind::Var { var, via }, vt, span);
+        if let Ty::Ref(Some(stat)) = vt {
+            if stat != class && !self.hir.is_subclass(stat, class) {
+                obj = Self::mk(ExprKind::Qua { obj: Box::new(obj), class }, Ty::Ref(Some(class)), span);
+            }
+        }
+        match b {
+            Binding::Var(v) => {
+                let x = Self::mk(ExprKind::Field { obj: Box::new(obj), var: v }, self.hir.vars[v].ty, span);
+                self.subscripts(scope, x, args, &id.name)
+            }
+            Binding::Proc(_) | Binding::Virtual(_) => {
+                let via = self.hir.unit(scope);
+                self.call(scope, b, Some(obj), via, args, span)
+            }
+            _ => err(id.span, format!("'{}' cannot be used through inspect", id.name)),
+        }
+    }
+
+    /// A variable, or an element if it is an array with subscripts.
+    fn subscripts(&mut self, scope: ScopeId, x: Expr, args: &[ast::Expr], name: &str) -> CResult<Expr> {
+        if args.is_empty() {
+            return Ok(x);
+        }
+        let Ty::Array(elem) = x.ty else {
+            return err(x.span, format!("'{}' is neither a procedure nor an array", name));
+        };
+        let index = args.iter().map(|a| self.int_expr(scope, a)).collect::<CResult<_>>()?;
+        let span = x.span;
+        Ok(Self::mk(ExprKind::Index { array: Box::new(x), index }, elem.ty(), span))
+    }
+
+    /// `obj.attr`, possibly with actual parameters.
+    fn dot(&mut self, scope: ScopeId, obj: &ast::Expr, attr: &ast::Ident, args: &[ast::Expr], span: Span) -> CResult<Expr> {
+        let o = self.expr(scope, obj)?;
+        match o.ty {
+            Ty::Text => match Builtin::text_attr(&attr.name) {
+                Some(f) => self.builtin(scope, f, Some(o), args, span, &attr.name),
+                None => err(attr.span, format!("text has no attribute '{}'", attr.name)),
+            },
+            Ty::Ref(Some(c)) => match self.lookup_attr(c, &attr.name) {
+                Some(Binding::Var(v)) => {
+                    let x = Self::mk(ExprKind::Field { obj: Box::new(o), var: v }, self.hir.vars[v].ty, span);
+                    self.subscripts(scope, x, args, &attr.name)
+                }
+                Some(b @ (Binding::Proc(_) | Binding::Virtual(_))) => {
+                    let via = self.hir.unit(scope);
+                    self.call(scope, b, Some(o), via, args, span)
+                }
+                Some(_) => err(attr.span, format!("'{}' cannot be accessed remotely", attr.name)),
+                None => err(attr.span, format!("class {} has no attribute '{}'", self.hir.classes[c].name, attr.name)),
+            },
+            Ty::Ref(None) => err(obj.span, "remote access through none"),
+            t => err(obj.span, format!("{} has no attributes", self.ty_name(t))),
+        }
+    }
+
+    fn builtin(
+        &mut self,
+        scope: ScopeId,
+        f: Builtin,
+        text: Option<Expr>,
+        args: &[ast::Expr],
+        span: Span,
+        name: &str,
+    ) -> CResult<Expr> {
+        let (params, result) = f.signature();
+        if params.len() != args.len() {
+            return err(span, format!("'{}' takes {} parameter(s), {} given", name, params.len(), args.len()));
+        }
+        let mut xs: Vec<Expr> = args.iter().map(|a| self.expr(scope, a)).collect::<CResult<_>>()?;
+        // Generic arithmetic procedures take the type of their arguments.
+        let arith = if xs.iter().zip(params).any(|(x, p)| *p == P::Arith && x.ty == Ty::Real) { Ty::Real } else { Ty::Int };
+        let mut out: Vec<Expr> = text.into_iter().collect();
+        for (x, p) in xs.drain(..).zip(params) {
+            let t = match p {
+                P::T(t) => *t,
+                P::Arith => {
+                    if !x.ty.is_arith() {
+                        return err(x.span, format!("expected an arithmetic value, found {}", self.ty_name(x.ty)));
+                    }
+                    arith
+                }
+                P::AnyArray => {
+                    if !matches!(x.ty, Ty::Array(_)) {
+                        return err(x.span, format!("expected an array, found {}", self.ty_name(x.ty)));
+                    }
+                    x.ty
+                }
+            };
+            out.push(self.coerce(x, t)?);
+        }
+        let ty = match result {
+            P::T(t) => t,
+            P::Arith => arith,
+            P::AnyArray => unreachable!(),
+        };
+        Ok(Self::mk(ExprKind::Builtin { f, args: out }, ty, span))
+    }
+}

@@ -1,0 +1,232 @@
+//! The intermediate form: functions with typed locals and basic blocks,
+//! shaped like libgccjit's model so that each backend is a one-to-one
+//! translation.  Everything implicit in Simula is explicit here: frames,
+//! static links, constructors, the prefix chain and runtime calls.
+
+pub type StructId = usize;
+pub type FuncId = usize;
+pub type LocalId = usize;
+pub type BlockId = usize;
+pub type ClassIdx = usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ty {
+    Int,
+    Real,
+    Bool,
+    Char,
+    Text,
+    /// A pointer to a frame or class struct.
+    Ptr(StructId),
+    /// A frame struct itself, as the storage of a block's stack frame.
+    Frame(StructId),
+    /// `sim_object *`, any object.
+    Object,
+    /// `sim_array *`.
+    Array,
+    Void,
+}
+
+#[derive(Debug)]
+pub struct Module {
+    /// A C identifier, used as the prefix of every generated global name.
+    pub name: String,
+    /// The source file, for line directives.
+    pub source: String,
+    pub structs: Vec<StructDef>,
+    pub classes: Vec<ClassLayout>,
+    pub functions: Vec<Function>,
+    pub texts: Vec<Vec<u8>>,
+    pub main: FuncId,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldKind {
+    /// The object header, `sim_object`, first in a class without prefix.
+    Header,
+    /// The prefix class's struct, embedded first.
+    Prefix(StructId),
+    /// A static link: the frame or object the declaration is nested in.
+    Outer(Option<StructId>),
+    Value(Ty),
+}
+
+#[derive(Debug)]
+pub struct StructDef {
+    /// The struct tag in C.
+    pub name: String,
+    pub class: Option<ClassIdx>,
+    pub fields: Vec<(String, FieldKind)>,
+}
+
+#[derive(Debug)]
+pub struct ClassLayout {
+    /// The Simula name, for run-time messages.
+    pub name: String,
+    /// The global C name of the class descriptor.
+    pub desc: String,
+    pub st: StructId,
+    pub prefix: Option<ClassIdx>,
+    pub depth: u32,
+    /// The body function of this level; the prefixes' come from their own
+    /// layouts.
+    pub body: FuncId,
+    pub ctor: FuncId,
+    /// The procedure bound to each virtual slot, if any.
+    pub vtable: Vec<Option<FuncId>>,
+    pub may_detach: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FuncKind {
+    Proc,
+    ClassBody { class: ClassIdx, level: u32 },
+    Ctor(ClassIdx),
+    Main,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameMode {
+    /// Locals live in C locals only.
+    None,
+    /// A frame struct in a C local, passed by address to nested procedures.
+    Stack(StructId),
+    /// A frame struct on the heap, since objects may keep it alive.
+    Heap(StructId),
+}
+
+#[derive(Debug)]
+pub struct Local {
+    pub name: String,
+    pub ty: Ty,
+}
+
+#[derive(Debug)]
+pub struct Function {
+    pub name: String,
+    pub kind: FuncKind,
+    /// The static link parameter, typed as the enclosing frame or object.
+    pub env: Option<Ty>,
+    pub params: Vec<(String, Ty)>,
+    pub result: Ty,
+    pub locals: Vec<Local>,
+    pub frame: FrameMode,
+    /// The local holding the pointer to this function's own frame or object.
+    pub self_local: Option<LocalId>,
+    pub blocks: Vec<Block>,
+    pub line: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub term: Option<Term>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    Line(u32),
+    Assign(Place, Value),
+    Eval(Value),
+}
+
+#[derive(Debug, Clone)]
+pub enum Place {
+    Local(LocalId),
+    Param(usize),
+    Env,
+    /// A field of the struct `st` reached through `base`.
+    Field { base: Box<Value>, st: StructId, field: usize },
+    /// The static link in the header of the object `base`, typed as a
+    /// pointer to the frame or object `outer` the class is declared in.
+    /// Every level of a prefix chain is declared in the same block, so one
+    /// link serves them all.
+    ObjOuter { base: Box<Value>, outer: Option<StructId> },
+    /// An element of type `ty` of the array `arr`, bounds checked.
+    Elem { arr: Box<Value>, index: Vec<Value>, ty: Ty },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Debug, Clone)]
+pub enum Value {
+    Int(i64),
+    Real(f64),
+    Bool(bool),
+    Char(u8),
+    /// A text constant from the module's pool.
+    Text(usize),
+    Notext,
+    Null,
+    Use(Place),
+    AddrOf(Place),
+    Unop(UnOp, Box<Value>),
+    Binop(BinOp, Box<Value>, Box<Value>),
+    /// A C conversion: integer to real, or between pointer types.
+    Cast(Ty, Box<Value>),
+    Call { f: FuncId, env: Option<Box<Value>>, args: Vec<Value> },
+    /// A call through slot `slot` of the class descriptor of `obj`, which
+    /// is also the environment.  `obj` must be stable, since it is used
+    /// twice.  The bound procedures take `sim_object *` as environment.
+    CallVirtual { obj: Box<Value>, slot: u32, params: Vec<Ty>, result: Ty, args: Vec<Value> },
+    Runtime { name: &'static str, args: Vec<Value> },
+    /// The address of a class descriptor.
+    ClassDesc(ClassIdx),
+    /// A zeroed frame struct on the heap.
+    NewFrame(StructId),
+    /// The size in bytes of a value of the type.
+    SizeOf(Ty),
+    /// A temporary array of integers, passed by address.
+    IntList(Vec<Value>),
+    Cond(Box<Value>, Box<Value>, Box<Value>),
+}
+
+#[derive(Debug, Clone)]
+pub enum Term {
+    Jump(BlockId),
+    Branch(Value, BlockId, BlockId),
+    Switch(Value, Vec<BlockId>),
+    Return(Option<Value>),
+}
+
+impl Value {
+    pub fn use_local(l: LocalId) -> Value {
+        Value::Use(Place::Local(l))
+    }
+
+    /// Whether the value is a constant or a temporary nothing else writes,
+    /// so it may be evaluated later without changing the result.
+    pub fn is_stable(&self) -> bool {
+        matches!(
+            self,
+            Value::Int(_)
+                | Value::Real(_)
+                | Value::Bool(_)
+                | Value::Char(_)
+                | Value::Text(_)
+                | Value::Notext
+                | Value::Null
+                | Value::ClassDesc(_)
+        )
+    }
+}

@@ -1,0 +1,57 @@
+begin
+   integer g;
+
+   class Base(id); integer id;
+   begin
+      integer hits;
+      procedure hit(n); integer n;
+      begin
+         procedure add; begin hits := hits + n; g := g + 1 end;
+         add; add
+      end;
+      ref(Base) procedure me; me :- this Base;
+   end;
+
+   integer procedure walk(n); integer n;
+   begin
+      integer local;
+      procedure deeper; local := local + n;
+      if n > 0 then begin deeper; walk := local + walk(n - 1) end
+      else walk := 0
+   end;
+
+   integer seen;
+   Base class Derived(extra); integer extra;
+   begin
+      hit(extra);
+      seen := seen + id;
+   end;
+
+   procedure inblock(k); integer k;
+   begin
+      class Local(v); integer v;
+      begin
+         seen := seen + v + k;
+      end;
+      Local class Local2;
+      begin
+         seen := seen + 1000;
+      end;
+      ref(Derived) d;
+      ref(Base) b;
+      new Local2(10);
+      d :- new Derived(1, 5);
+      d :- new Derived(2, 7);
+      b :- d.me;
+      outint(seen, 4); outint(d.hits, 4); outint(b.id, 4);
+      if b == d then outtext(" same");
+      outimage;
+   end;
+
+   ref(Base) x;
+   x :- new Base(9);
+   x.hit(3);
+   outint(x.hits, 4); outint(x.me.id, 4); outimage;
+   inblock(100);
+   outint(walk(4), 4); outint(g, 4); outimage;
+end

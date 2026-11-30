@@ -1,0 +1,11 @@
+begin
+   integer i;
+   for i := 1 step 1 until 30 do outint(i, 5); outimage;
+   outint(2147483647 + 1, 0); outimage;
+   outreal(3.5, 0, 12); outimage;
+   outreal(-0.0001, 3, 12); outimage;
+   outfix(12345.678, 0, 10); outimage;
+   outint(12345, 3); outimage;
+   outtext("a"); outtext(notext); outtext("b"); outimage; outimage;
+   outtext("ab   "); outimage;
+end

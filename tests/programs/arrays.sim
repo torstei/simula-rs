@@ -1,0 +1,117 @@
+begin
+   integer array a (1:5);
+   real array m (0:2, -1:1);
+   text array names (1:3);
+   boolean array flags (1:2);
+   character array cs (1:3);
+   array plain (1:2);
+   integer i, j, n;
+
+   class Stack (size); integer size;
+   begin
+      integer array items (1:size);
+      integer top;
+      procedure push (x); integer x;
+      begin
+         top := top + 1;
+         items (top) := x
+      end;
+      integer procedure pop;
+      begin
+         pop := items (top);
+         top := top - 1
+      end;
+   end;
+
+   ref (Stack) array stacks (1:2);
+
+   integer procedure sum (v); integer array v;
+   begin
+      integer k, total;
+      for k := lowerbound (v, 1) step 1 until upperbound (v, 1) do
+         total := total + v (k);
+      sum := total
+   end;
+
+   procedure clobber (v); value v; integer array v;
+   begin
+      v (1) := -99;
+      outint (v (1), 4); outimage
+   end;
+
+   procedure fill (v, x); integer array v; integer x;
+   begin
+      integer k;
+      for k := lowerbound (v, 1) step 1 until upperbound (v, 1) do
+         v (k) := x
+   end;
+
+   for i := 1 step 1 until 5 do
+      a (i) := i * i;
+   outint (sum (a), 0); outimage;
+
+   for i := 0 step 1 until 2 do
+      for j := -1 step 1 until 1 do
+         m (i, j) := i * 10 + j;
+   for i := 0 step 1 until 2 do
+   begin
+      for j := -1 step 1 until 1 do
+         outfix (m (i, j), 1, 6);
+      outimage
+   end;
+   outint (lowerbound (m, 2), 3); outint (upperbound (m, 2), 3); outimage;
+
+   ! Elements start as zero, false, notext;
+   outint (a (1) - 1, 3);
+   if flags (2) then outtext (" true") else outtext (" false");
+   if names (2) == notext then outtext (" notext");
+   outfix (plain (2), 2, 6);
+   outimage;
+
+   names (1) :- "alpha";
+   names (2) :- copy ("beta");
+   names (3) :- copy (names (2));
+   names (2) := "BETA";
+   for i := 1 step 1 until 3 do
+   begin
+      outtext (names (i)); outchar (' ')
+   end;
+   outimage;
+   names (1).setpos (3);
+   outchar (names (1).getchar); outimage;
+
+   cs (1) := 'x'; cs (2) := 'y';
+   outchar (cs (1)); outchar (cs (2)); outimage;
+
+   ! Value parameters copy, reference parameters do not;
+   clobber (a);
+   outint (a (1), 4); outimage;
+   fill (a, 7);
+   outint (sum (a), 4); outimage;
+
+   ! Real subscripts are rounded;
+   outint (a (2.6), 4); outimage;
+
+   ! Arrays as attributes, with bounds from a class parameter;
+   stacks (1) :- new Stack (3);
+   stacks (2) :- new Stack (10);
+   for i := 1, 2, 3 do stacks (1).push (i * 100);
+   stacks (2).push (5);
+   outint (stacks (1).pop, 5);
+   outint (stacks (1).pop, 5);
+   outint (stacks (2).pop, 5);
+   outint (upperbound (stacks (2).items, 1), 5);
+   outimage;
+   stacks (1).items (1) := 42;
+   outint (stacks (1).pop, 5); outimage;
+
+   ! Bounds evaluated on block entry;
+   for n := 2, 4 do
+   begin
+      integer array b (1:n);
+      outint (upperbound (b, 1), 3)
+   end;
+   outimage;
+
+   a (6) := 1;
+end

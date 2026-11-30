@@ -1,0 +1,29 @@
+begin
+   class Counter(start); integer start;
+   begin
+      integer n;
+      n := start;
+   end;
+   ref(Counter) c;
+   integer i; real r; text t;
+   integer procedure sq(x); integer x; sq := x*x;
+   c :- new Counter(10);
+   outint(c.n, 0); outimage;
+   r := 7/2; outreal(r, 6, 12); outfix(3.14159, 3, 10); outimage;
+   outint(7//2, 3); outint(-7//2, 3); outint(mod(-7,2),3); outint(rem(-7,2),3); outimage;
+   t :- "hello" & " world"; outtext(t); outimage;
+   outreal(1.0/3, 10, 20); outimage;
+   outreal(2**10, 6, 14); outint(2**10, 6); outimage;
+   outchar('x'); outint(sq(12), 5); outimage;
+   if 3 > 2 and not false then outtext("yes") else outtext("no"); outimage;
+   i := 3.6; outint(i, 3); i := -3.5; outint(i,3); i := entier(-3.5); outint(i,3); outimage;
+   t :- blanks(10); t.putint(42); outtext(t); outimage; outint(t.length, 3);
+   outtext(t.strip); outimage;
+   t :- copy("abc"); outtext(t.sub(2,2)); outimage;
+   outreal(1.0&10, 4, 12); outreal(123.456, 3, 12); outreal(0.0, 3,10); outimage;
+   outint(1, 0); outint(-12, 0); outimage;
+   outfix(-0.004, 2, 8); outimage;
+   for i := 1 step 2 until 7 do outint(i, 2); outimage;
+   for i := 1, 5, 9 do outint(i, 2); outimage;
+   outtext("end"); outimage
+end

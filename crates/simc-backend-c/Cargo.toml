@@ -1,0 +1,8 @@
+[package]
+name = "simc-backend-c"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+simc-sir = { path = "../simc-sir" }

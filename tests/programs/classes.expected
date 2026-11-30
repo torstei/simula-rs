@@ -1,0 +1,23 @@
+before r1
+rect body
+after r1
+before sq
+rect body
+square body, side 4.0
+after sq
+before c
+after c
+r1 with area 6.00
+sq with area 16.00
+c with area 7.07
+  3
+s2 in Rect
+s2 is not Rect
+s2 is Square
+s3 not in Rect
+none in nothing
+   7.0
+same object
+different objects
+r is none
+sum of list 55

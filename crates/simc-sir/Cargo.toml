@@ -1,0 +1,9 @@
+[package]
+name = "simc-sir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+simc-syntax = { path = "../simc-syntax" }
+simc-sema = { path = "../simc-sema" }

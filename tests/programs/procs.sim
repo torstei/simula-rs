@@ -1,0 +1,66 @@
+begin
+   integer depth, calls;
+   text greeting;
+
+   integer procedure fact(n); integer n;
+      fact := if n <= 1 then 1 else n * fact(n - 1);
+
+   integer procedure fib(n); integer n;
+   begin
+      calls := calls + 1;
+      if n < 2 then fib := n else fib := fib(n - 1) + fib(n - 2)
+   end;
+
+   real procedure hypot(a, b); real a, b; hypot := sqrt(a*a + b*b);
+
+   procedure counter(n); integer n;
+   begin
+      integer k;
+      procedure bump; begin k := k + 1; depth := depth + 1 end;
+      procedure twice; begin bump; bump end;
+      for n := n step -1 until 1 do twice;
+      outtext("k = "); outint(k, 0); outimage;
+   end;
+
+   procedure change(t, v); value v; text t, v;
+   begin
+      t.setpos(1); t.putchar('X');
+      v.setpos(1); v.putchar('Y');
+      outtext(v); outimage;
+   end;
+
+   text procedure twiceof(t); text t; twiceof :- t & t;
+
+   boolean procedure noisy(b, tag); boolean b; character tag;
+   begin outchar(tag); noisy := b end;
+
+   integer procedure seq(k); integer k;
+   begin outint(k, 2); seq := k end;
+
+   integer a, b, c;
+   real x;
+
+   outint(fact(10), 0); outimage;
+   outint(fib(15), 0); outint(calls, 6); outimage;
+   outfix(hypot(3, 4), 3, 8); outimage;
+   counter(3);
+   outint(depth, 0); outimage;
+
+   greeting :- copy("hello");
+   change(greeting, greeting);
+   outtext(greeting); outimage;
+   outtext(twiceof("ab")); outimage;
+
+   comment and/or evaluate both operands, and then/or else may not;
+   if noisy(false, 'a') and noisy(true, 'b') then outtext(" yes") else outtext(" no"); outimage;
+   if noisy(false, 'c') and then noisy(true, 'd') then outtext(" yes") else outtext(" no"); outimage;
+   if noisy(true, 'e') or else noisy(true, 'f') then outtext(" yes") else outtext(" no"); outimage;
+   if noisy(true, 'g') or noisy(false, 'h') then outtext(" yes") else outtext(" no"); outimage;
+
+   comment operands are evaluated left to right;
+   a := seq(1) * 100 + seq(2) * 10 + seq(3); outimage;
+   outint(a, 0); outimage;
+
+   a := b := c := 7; outint(a + b + c, 0); outimage;
+   x := a := 2.6; outfix(x, 2, 0); outimage;
+end

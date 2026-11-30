@@ -1,0 +1,196 @@
+/* simrt.h -- run-time system for compiled Simula.  */
+
+#ifndef SIMRT_H
+#define SIMRT_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <math.h>
+
+typedef int64_t sim_int;
+typedef double sim_real;
+typedef uint8_t sim_char;	/* Latin-1, Simula's character set */
+
+/* ---- Objects and classes ------------------------------------------- */
+
+typedef struct sim_class sim_class;
+
+enum sim_state
+{
+  SIM_ATTACHED,
+  SIM_DETACHED,
+  SIM_RESUMED,
+  SIM_TERMINATED
+};
+
+typedef struct sim_object
+{
+  const sim_class *cls;
+  uint32_t state;		/* enum sim_state */
+  uint32_t gc_bits;
+  void *outer;			/* static link: the frame or object the
+				   class is declared in */
+} sim_object;
+
+struct sim_class
+{
+  const char *name;
+  const sim_class *prefix;
+  uint32_t depth;		/* length of the prefix chain */
+  const sim_class *const *chain;	/* chain[d]: the prefix at depth d+1 */
+  uint32_t size;		/* bytes, including the header */
+  const uint32_t *ref_offsets;	/* where the references are; 0 ends */
+  void (*const *vtable) (void);	/* virtual procedures by slot */
+  void (*const *bodies) (sim_object *);	/* one per prefix level */
+  bool may_detach;
+};
+
+sim_object *sim_new (const sim_class *cls);	/* allocate */
+void sim_run_bodies (sim_object *obj);	/* run every level's body */
+void sim_inner (sim_object *obj, uint32_t level);	/* run level+1's body */
+
+sim_object *sim_chk (void *x);	/* error if none */
+bool sim_in (const void *x, const sim_class *c);	/* x in c */
+bool sim_is (const void *x, const sim_class *c);	/* x is c */
+sim_object *sim_qua (void *x, const sim_class *c);	/* error if not in c */
+/* The procedure bound to a virtual slot of x's class; error if x is none or
+   the virtual has no match.  */
+void (*sim_virtual (void *x, uint32_t slot)) (void);
+
+/* ---- Arrays ---------------------------------------------------------- */
+
+enum sim_elem_kind
+{
+  SIM_ELEM_PLAIN,
+  SIM_ELEM_REF,			/* object references, for the collector */
+  SIM_ELEM_TEXT
+};
+
+typedef struct sim_array
+{
+  uint32_t dims;
+  uint32_t elem_size;
+  uint32_t kind;		/* enum sim_elem_kind */
+  sim_int count;		/* number of elements */
+  char *data;
+  sim_int bounds[];		/* lower and upper bound of each dimension */
+} sim_array;
+
+/* bounds holds 2 * dims integers.  The elements start zeroed, texts as
+   notext.  */
+sim_array *sim_array_new (uint32_t elem_size, uint32_t kind, uint32_t dims,
+			  const sim_int *bounds);
+sim_array *sim_array_copy (const sim_array *a);	/* for value parameters */
+void *sim_elem1 (sim_array *a, sim_int i);	/* checked */
+void *sim_elem2 (sim_array *a, sim_int i, sim_int j);
+void *sim_elemn (sim_array *a, uint32_t n, const sim_int *index);
+sim_int sim_lowerbound (const sim_array *a, sim_int k);
+sim_int sim_upperbound (const sim_array *a, sim_int k);
+
+/* ---- Text: a reference to part of a text object -------------------- */
+
+typedef struct sim_textobj
+{
+  uint32_t size;
+  bool konst;			/* text constants may not be changed */
+  sim_char *chars;
+} sim_textobj;
+
+typedef struct
+{
+  sim_textobj *obj;		/* NULL for notext */
+  uint32_t start;		/* offset of the first character in obj */
+  uint32_t length;
+  uint32_t pos;			/* one-based, as in Simula */
+} sim_text;
+
+#define SIM_TEXTOBJ(s, n) { (n), true, (sim_char *) (s) }
+#define SIM_TEXT(o) ((sim_text) { &(o), 0, (o).size, 1 })
+#define SIM_NOTEXT ((sim_text) { NULL, 0, 0, 1 })
+
+sim_text sim_blanks (sim_int n);
+sim_text sim_copy (sim_text t);
+sim_text sim_concat (sim_text a, sim_text b);
+void sim_textassign (sim_text to, sim_text from);	/* value assignment */
+int sim_textcmp (sim_text a, sim_text b);
+bool sim_textsame (sim_text a, sim_text b);	/* a == b */
+sim_text sim_upcase (sim_text t);
+sim_text sim_lowcase (sim_text t);
+
+sim_int sim_t_length (sim_text t);
+sim_int sim_t_pos (sim_text t);
+sim_int sim_t_start (sim_text t);
+bool sim_t_more (sim_text t);
+bool sim_t_constant (sim_text t);
+sim_text sim_t_main (sim_text t);
+sim_text sim_t_sub (sim_text t, sim_int i, sim_int n);
+sim_text sim_t_strip (sim_text t);
+void sim_t_setpos (sim_text *t, sim_int i);
+sim_char sim_t_getchar (sim_text *t);
+void sim_t_putchar (sim_text *t, sim_char c);
+void sim_t_putint (sim_text *t, sim_int i);
+void sim_t_putfix (sim_text *t, sim_real r, sim_int n);
+void sim_t_putreal (sim_text *t, sim_real r, sim_int n);
+sim_int sim_t_getint (sim_text *t);
+sim_real sim_t_getreal (sim_text *t);
+
+/* ---- sysout and sysin ----------------------------------------------- */
+
+void sim_outint (sim_int i, sim_int w);
+void sim_outreal (sim_real r, sim_int n, sim_int w);
+void sim_outfix (sim_real r, sim_int n, sim_int w);
+void sim_outtext (sim_text t);
+void sim_outchar (sim_char c);
+void sim_outimage (void);
+
+void sim_inimage (void);
+bool sim_lastitem (void);
+sim_int sim_inint (void);
+sim_real sim_inreal (void);
+sim_char sim_inchar (void);
+sim_text sim_intext (sim_int n);
+
+/* ---- Arithmetic ------------------------------------------------------ */
+
+sim_int sim_round (sim_real r);	/* real to integer conversion */
+sim_int sim_entier (sim_real r);
+sim_int sim_idiv (sim_int a, sim_int b);	/* a // b */
+sim_int sim_mod (sim_int a, sim_int b);
+sim_int sim_rem (sim_int a, sim_int b);
+sim_int sim_powii (sim_int a, sim_int b);
+sim_real sim_powri (sim_real a, sim_int b);
+sim_real sim_powrr (sim_real a, sim_real b);
+sim_int sim_absi (sim_int a);
+sim_int sim_signi (sim_int a);
+sim_int sim_signr (sim_real a);
+sim_int sim_maxi (sim_int a, sim_int b);
+sim_int sim_mini (sim_int a, sim_int b);
+sim_real sim_sqrt (sim_real r);
+sim_real sim_ln (sim_real r);
+sim_real sim_log10 (sim_real r);
+sim_char sim_tochar (sim_int i);
+sim_int sim_rank (sim_char c);
+bool sim_letter (sim_char c);
+bool sim_digit (sim_char c);
+
+/* The test of a step-until element: (v - until) * sign (step) <= 0.  */
+bool sim_fortest_i (sim_int v, sim_int until, sim_int step);
+bool sim_fortest_r (sim_real v, sim_real until, sim_real step);
+
+/* ---- Memory ---------------------------------------------------------- */
+
+void *sim_alloc (size_t size, const uint32_t *ref_offsets);	/* zeroed */
+
+/* ---- Errors ----------------------------------------------------------- */
+
+_Noreturn void sim_error (const char *fmt, ...);
+void sim_warning (const char *fmt, ...);
+_Noreturn void sim_user_error (sim_text t);
+
+/* ---- Starting up ------------------------------------------------------- */
+
+void sim_init (int argc, char **argv);
+int sim_main (void (*main_block) (void));	/* runs the program */
+
+#endif
