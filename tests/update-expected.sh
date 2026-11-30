@@ -1,6 +1,7 @@
 #!/bin/sh
 # Regenerates tests/programs/*.expected by compiling each program with cim,
-# the reference implementation.  Run from anywhere; needs cim on PATH.
+# the reference implementation, and NAME.stderr for each program that ends in
+# a run-time error.  Run from anywhere; needs cim on PATH.
 set -e
 dir=$(cd "$(dirname "$0")/programs" && pwd)
 work=$(mktemp -d)
@@ -15,6 +16,11 @@ for src in "$dir"/*.sim; do
     fi
     input=/dev/null
     [ -f "$dir/$name.input" ] && input="$dir/$name.input"
-    "$work/$name" < "$input" > "$dir/$name.expected" 2>/dev/null || true
-    echo "updated $name.expected"
+    if (cd "$work" && "./$name") < "$input" > "$dir/$name.expected" 2> "$work/stderr"; then
+        rm -f "$dir/$name.stderr"
+        echo "updated $name.expected"
+    else
+        cp "$work/stderr" "$dir/$name.stderr"
+        echo "updated $name.expected and $name.stderr"
+    fi
 done

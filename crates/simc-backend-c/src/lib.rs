@@ -128,6 +128,7 @@ impl<'a> Emitter<'a> {
         self.w("int");
         self.w("main (int argc, char **argv)");
         self.w("{");
+        self.w(&format!("  sim_source = {};", c_string(m.source.as_bytes())));
         self.w("  sim_init (argc, argv);");
         self.w(&format!("  return sim_main ({});", m.functions[m.main].name));
         self.w("}");
@@ -278,7 +279,7 @@ impl<'a> Emitter<'a> {
     // ---- Functions ---------------------------------------------------
 
     fn function(&mut self, _id: FuncId, f: &Function) {
-        let fx = FnEmitter { e: self, f, last_line: 0 };
+        let fx = FnEmitter { e: self, f, last_line: 0, cur_line: 0 };
         let text = fx.emit();
         self.out.push_str(&text);
     }
@@ -288,6 +289,8 @@ struct FnEmitter<'a, 'b> {
     e: &'b Emitter<'a>,
     f: &'b Function,
     last_line: u32,
+    /// The value `sim_line` is known to hold in the current basic block.
+    cur_line: u32,
 }
 
 impl<'a, 'b> FnEmitter<'a, 'b> {
@@ -334,6 +337,10 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             }
             let _ = writeln!(out, "  {} = {};", self.e.decl(l.ty, &name), self.e.zero(l.ty));
         }
+        let restores_line = !matches!(f.kind, FuncKind::Main);
+        if restores_line {
+            let _ = writeln!(out, "  uint32_t _line = sim_line;");
+        }
 
         let order = self.reachable();
         let mut targets = HashSet::new();
@@ -363,9 +370,16 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 let _ = writeln!(out, " L{}:;", b);
             }
             let block = &self.f.blocks[b];
+            self.cur_line = 0;
             for s in &block.stmts {
                 match s {
-                    Stmt::Line(n) => self.line_directive(&mut out, *n),
+                    Stmt::Line(n) => {
+                        self.line_directive(&mut out, *n);
+                        if *n != self.cur_line {
+                            let _ = writeln!(out, "  sim_line = {};", n);
+                            self.cur_line = *n;
+                        }
+                    }
                     Stmt::Assign(p, v) => {
                         let _ = writeln!(out, "  {} = {};", self.place(p), self.val(v, false));
                     }
@@ -398,16 +412,21 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     }
                     let _ = writeln!(out, "    }}");
                 }
-                Term::Return(v) => match v {
-                    Some(v) => {
-                        let _ = writeln!(out, "  return {};", self.val(v, false));
+                Term::Return(v) => {
+                    if restores_line {
+                        let _ = writeln!(out, "  sim_line = _line;");
                     }
-                    None => {
-                        if next.is_some() {
-                            let _ = writeln!(out, "  return;");
+                    match v {
+                        Some(v) => {
+                            let _ = writeln!(out, "  return {};", self.val(v, false));
+                        }
+                        None => {
+                            if next.is_some() {
+                                let _ = writeln!(out, "  return;");
+                            }
                         }
                     }
-                },
+                }
             }
         }
         let _ = writeln!(out, "}}");

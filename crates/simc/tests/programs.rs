@@ -1,5 +1,7 @@
 //! Compiles every program in tests/programs with simc, runs it, and compares
-//! its output with the `.expected` file produced by cim.
+//! its output with the `.expected` file produced by cim.  A program with a
+//! `.stderr` file must end in a run-time error on the line cim names there;
+//! every other program must succeed.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,7 +39,33 @@ fn programs_match_cim() {
         if actual != expected {
             failures.push(format!("{}: output differs\n--- expected\n{}--- actual\n{}", name, expected, actual));
         }
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        match std::fs::read_to_string(src.with_extension("stderr")) {
+            Ok(cim) => {
+                let want = error_line(&cim);
+                assert!(want.is_some(), "{}.stderr names no line", name);
+                if run.status.success() || error_line(&stderr) != want {
+                    failures.push(format!("{}: expected a run-time error like\n{}got\n{}", name, cim, stderr));
+                }
+            }
+            Err(_) => {
+                if !run.status.success() {
+                    failures.push(format!("{}: failed with {}\n{}", name, run.status, stderr));
+                }
+            }
+        }
     }
     let _ = std::fs::remove_dir_all(&work);
     assert!(failures.is_empty(), "{} of {} programs failed:\n\n{}", failures.len(), sources.len(), failures.join("\n"));
+}
+
+/// The line a run-time error names: `"f.sim", line N: ...` from cim, or
+/// `f.sim:N: ...` from simc.
+fn error_line(stderr: &str) -> Option<u32> {
+    let rest = match stderr.find(", line ") {
+        Some(i) => &stderr[i + 7..],
+        None => &stderr[stderr.find(".sim:")? + 5..],
+    };
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
 }

@@ -1,0 +1,12 @@
+begin
+   integer procedure q(a, b); integer a, b;
+      q := a // b;
+   integer i;
+
+   i := 2;
+   while q(6, i) > 0 do
+   begin
+      outint(i, 3); outimage;
+      i := i - 1
+   end
+end
