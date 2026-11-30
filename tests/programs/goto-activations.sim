@@ -1,0 +1,75 @@
+begin
+   integer m, depth;
+   procedure p; goto l2;
+
+   ! Each activation of a recursive procedure has its own labels: the jump
+   ! from the inner procedure leaves only the levels above its own;
+   integer procedure rec(n); integer n;
+   begin
+      procedure bail; goto caught;
+      depth := depth + 1;
+      if n = 0 then bail;
+      rec := rec(n - 1) + 1;
+      outtext("unwound to level "); outint(n, 2); outimage;
+      goto ret;
+   caught:
+      outtext("caught at level "); outint(n, 2); outimage;
+      rec := 100;
+   ret:
+   end;
+
+   outint(rec(3), 5); outimage;
+
+   ! A local jump out of a block that has its own unwind point;
+   begin
+      procedure q; goto l1;
+      q;
+      outtext("not reached"); outimage;
+   l1:
+      goto l3
+   end;
+   outtext("not reached"); outimage;
+l3:
+   p;
+   outtext("not reached"); outimage;
+l2:
+   outtext("l2"); outimage;
+
+   ! Labels in a for body belong to it;
+   for m := 1 step 1 until 4 do
+   begin
+      if m = 2 then goto skip;
+      outint(m, 2);
+   skip:
+   end;
+   outimage;
+   for m := 1, 2 do
+   begin
+      procedure r; goto again;
+      integer k;
+   again:
+      k := k + 1;
+      if k < 3 then r;
+      outint(m * 10 + k, 4)
+   end;
+   outimage;
+
+   ! A conditional designational expression;
+   m := 0;
+top:
+   m := m + 1;
+   goto if m < 3 then top else bottom;
+bottom:
+   outint(m, 3); outimage;
+   begin
+      switch sw := top2, bottom2;
+      integer k;
+   top2:
+      k := k + 1;
+      if k < 3 then goto sw(1);
+      goto sw(2);
+      outtext("not reached"); outimage;
+   bottom2:
+      outint(k, 3); outimage
+   end
+end

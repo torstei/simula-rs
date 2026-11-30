@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 pub fn check(prog: &ast::Program) -> Result<Hir, Diagnostics> {
     let mut c = Checker {
-        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), virtuals: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
+        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), virtuals: Vec::new(), labels: Vec::new(), switches: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
         diags: Diagnostics::default(),
         unit_names: HashMap::new(),
         global_names: HashSet::new(),
@@ -55,6 +55,7 @@ struct Work<'a> {
     procs: Vec<(ProcId, &'a ast::ProcDecl)>,
     classes: Vec<(ClassId, &'a ast::ClassDecl, Vec<&'a ast::Stmt>)>,
     virtuals: Vec<(VirtId, &'a ast::VirtualSpec)>,
+    switches: Vec<(SwitchId, &'a [ast::Expr])>,
 }
 
 type CResult<T> = Result<T, Diagnostic>;
@@ -142,6 +143,7 @@ impl Checker {
     /// checks its statements.
     fn check_block_contents(&mut self, scope: ScopeId, block: &ast::Block) -> Vec<Stmt> {
         let mut work = Work::default();
+        self.declare_labels(scope, block.stmts.iter());
         self.declare(scope, &block.decls, &mut work);
         self.resolve(work.var_types.as_slice(), &work);
         self.check_bodies(&work);
@@ -169,7 +171,13 @@ impl Checker {
                         }
                     }
                 }
-                ast::DeclKind::Switch { .. } => self.error(d.span, "switches are not supported yet"),
+                ast::DeclKind::Switch { name, targets } => {
+                    let id = self.hir.switches.len();
+                    let c_name = self.global_name(scope, &name.name);
+                    self.hir.switches.push(Switch { name: name.name.clone(), c_name, scope, elems: Vec::new(), span: d.span });
+                    self.bind(scope, name, Binding::Switch(id));
+                    work.switches.push((id, targets));
+                }
                 ast::DeclKind::Proc(p) => {
                     let id = self.hir.procs.len();
                     let c_name = self.global_name(scope, &p.name.name);
@@ -256,6 +264,7 @@ impl Checker {
                         }
                         _ => vec![&*cd.body],
                     };
+                    self.declare_labels(cscope, stmts.iter().copied());
                     let attrs: Vec<VarId> = params
                         .iter()
                         .copied()
@@ -266,6 +275,21 @@ impl Checker {
                     work.classes.push((id, cd, stmts));
                 }
             }
+        }
+    }
+
+    /// Declares the labels of statements belonging to `scope`: those not
+    /// inside a nested block with declarations or the body of a `for`
+    /// statement, which have labels of their own.
+    fn declare_labels<'a>(&mut self, scope: ScopeId, stmts: impl Iterator<Item = &'a ast::Stmt>) {
+        let mut labels = Vec::new();
+        for st in stmts {
+            collect_labels(st, &mut labels);
+        }
+        for id in labels {
+            let l = self.hir.labels.len();
+            self.hir.labels.push(Label { name: id.name.clone(), scope, span: id.span });
+            self.bind(scope, id, Binding::Label(l));
         }
     }
 
@@ -479,8 +503,20 @@ impl Checker {
             }
             self.hir.arrays.push(ArrayDecl { var: v, bounds: bs });
         }
+        for &(id, elems) in &work.switches {
+            let scope = self.hir.switches[id].scope;
+            let mut out = Vec::new();
+            for e in elems {
+                match self.label_expr(scope, e) {
+                    Ok(x) => out.push(x),
+                    Err(d) => self.diags.push(d),
+                }
+            }
+            self.hir.switches[id].elems = out;
+        }
         for &(id, p) in &work.procs {
             let pscope = self.hir.procs[id].scope;
+            self.declare_labels(pscope, std::iter::once(&*p.body));
             let mut body = Vec::new();
             self.stmt(pscope, &p.body, &mut body);
             self.hir.procs[id].body = body;
@@ -586,6 +622,7 @@ impl Checker {
             Ty::Ref(None) => "none".into(),
             Ty::Ref(Some(c)) => format!("ref({})", self.hir.classes[c].name),
             Ty::Array(e) => format!("{} array", self.ty_name(e.ty())),
+            Ty::Label => "label".into(),
             Ty::Void => "no value".into(),
         }
     }
@@ -662,8 +699,14 @@ impl Checker {
                 }
                 StmtKind::Inner
             }
-            ast::StmtKind::Labeled { label, .. } => return err(label.span, "labels are not supported yet"),
-            ast::StmtKind::Goto(_) => return err(span, "goto is not supported yet"),
+            ast::StmtKind::Labeled { label, stmt } => {
+                let Some((Binding::Label(l), _)) = self.lookup(scope, &label.name) else {
+                    unreachable!("labels are declared before their block is checked")
+                };
+                out.push(Stmt { kind: StmtKind::Label(l), span: label.span });
+                return self.stmt_inner(scope, stmt, out);
+            }
+            ast::StmtKind::Goto(target) => StmtKind::Goto(self.label_expr(scope, target)?),
             ast::StmtKind::Inspect { obj, do_, whens, otherwise } => {
                 return self.inspect(scope, obj, do_.as_deref(), whens, otherwise.as_deref(), span, out)
             }
@@ -804,7 +847,16 @@ impl Checker {
                 }
             });
         }
-        let body = self.stmts(scope, body);
+        let mut labels = Vec::new();
+        collect_labels(body, &mut labels);
+        let body = if labels.is_empty() {
+            self.stmts(scope, body)
+        } else {
+            let bscope = self.new_scope(ScopeKind::Block, Some(scope), false);
+            self.declare_labels(bscope, std::iter::once(body));
+            let inner = self.stmts(bscope, body);
+            vec![Stmt { kind: StmtKind::Block { scope: bscope, body: inner }, span: body.span }]
+        };
         Ok(StmtKind::For { var: v, op, elems: out, body })
     }
 
@@ -834,6 +886,15 @@ impl Checker {
     fn int_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
         let x = self.arith_expr(scope, e)?;
         self.coerce(x, Ty::Int)
+    }
+
+    /// A designational expression.
+    fn label_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        let x = self.expr(scope, e)?;
+        if x.ty != Ty::Label {
+            return err(x.span, format!("expected a label, found {}", self.ty_name(x.ty)));
+        }
+        Ok(x)
     }
 
     fn ref_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
@@ -1133,6 +1194,25 @@ impl Checker {
             Binding::Proc(_) | Binding::Virtual(_) => self.call(scope, b, None, via, args, span),
             Binding::Builtin(f) => self.builtin(scope, f, None, args, span, &id.name),
             Binding::Class(_) => err(id.span, format!("'{}' is a class; use 'new {}'", id.name, id.name)),
+            Binding::Label(l) => {
+                if self.hir.labels[l].scope != found {
+                    return err(id.span, "labels of a prefix's body are not supported yet");
+                }
+                if !args.is_empty() {
+                    return err(span, format!("'{}' is a label", id.name));
+                }
+                Ok(Self::mk(ExprKind::Label { label: l, via }, Ty::Label, span))
+            }
+            Binding::Switch(sw) => {
+                if self.hir.switches[sw].scope != found {
+                    return err(id.span, "switches of a prefix are not supported yet");
+                }
+                let [index] = args else {
+                    return err(span, format!("the switch '{}' needs one subscript", id.name));
+                };
+                let index = Box::new(self.int_expr(scope, index)?);
+                Ok(Self::mk(ExprKind::SwitchElem { switch: sw, via, index }, Ty::Label, span))
+            }
         }
     }
 
@@ -1248,5 +1328,30 @@ impl Checker {
             P::AnyArray => unreachable!(),
         };
         Ok(Self::mk(ExprKind::Builtin { f, args: out }, ty, span))
+    }
+}
+
+/// The labels of a statement, outside nested blocks with declarations and
+/// `for` bodies.
+fn collect_labels<'a>(s: &'a ast::Stmt, out: &mut Vec<&'a ast::Ident>) {
+    use ast::StmtKind as S;
+    match &s.kind {
+        S::Labeled { label, stmt } => {
+            out.push(label);
+            collect_labels(stmt, out);
+        }
+        S::Block(b) if b.decls.is_empty() && b.prefix.is_none() => b.stmts.iter().for_each(|st| collect_labels(st, out)),
+        S::If { then, els, .. } => {
+            collect_labels(then, out);
+            if let Some(e) = els {
+                collect_labels(e, out);
+            }
+        }
+        S::While { body, .. } => collect_labels(body, out),
+        S::Inspect { do_, whens, otherwise, .. } => {
+            do_.iter().chain(otherwise).for_each(|st| collect_labels(st, out));
+            whens.iter().for_each(|w| collect_labels(&w.body, out));
+        }
+        _ => {}
     }
 }

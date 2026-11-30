@@ -1,0 +1,100 @@
+begin
+   integer i, n;
+   switch s := one, two, if n > 2 then three else two;
+   switch t := deepdone;
+
+   procedure leave(k); integer k;
+   begin
+      outtext("leave "); outint(k, 2); outimage;
+      if k > 0 then goto done;
+      outtext("not left"); outimage
+   end;
+
+   procedure deep(k); integer k;
+   begin
+      if k = 0 then goto t(1);
+      deep(k - 1);
+      outtext("not reached"); outimage
+   end;
+
+   class Jumper(k); integer k;
+   begin
+      outtext("jumper "); outint(k, 2); outimage;
+      if k = 2 then goto later;
+      outtext("jumper done"); outimage
+   end;
+
+   ! A backward local jump as a loop;
+   i := 0;
+again:
+   i := i + 1;
+   if i < 4 then goto again;
+   outint(i, 3); outimage;
+
+   ! Out of nested blocks within the main program;
+   begin
+      integer j;
+      j := 7;
+      begin
+         ref(Jumper) x;
+         x :- new Jumper(1);
+         if j = 7 then goto out1;
+      end;
+      outtext("not reached"); outimage
+   end;
+out1:
+   outtext("out of blocks"); outimage;
+
+   leave(0);
+   leave(1);
+   outtext("not reached"); outimage;
+done:
+   outtext("done"); outimage;
+
+   n := 0;
+next:
+   n := n + 1;
+   if n > 3 then goto finished;
+   goto s(n);
+one: outtext("one"); outimage; goto next;
+two: outtext("two"); outimage; goto next;
+three: outtext("three"); outimage; goto next;
+finished:
+
+   deep(3);
+   outtext("not reached"); outimage;
+deepdone:
+   outtext("deep done"); outimage;
+   new Jumper(2);
+   outtext("not reached"); outimage;
+later:
+   outtext("later"); outimage;
+
+   ! A label in a procedure, reached from a procedure inside it;
+   begin
+      procedure outer;
+      begin
+         integer count;
+         procedure inner2;
+         begin
+            count := count + 1;
+            goto retry
+         end;
+      retry:
+         if count < 3 then inner2;
+         outtext("count "); outint(count, 2); outimage
+      end;
+      outer
+   end;
+   ! Out of a while loop and a for loop;
+   i := 0;
+   while true do
+   begin
+      i := i + 1;
+      if i = 5 then goto w
+   end;
+w: outint(i, 3); outimage;
+   for i := 1 step 1 until 100 do
+      if i * i > 50 then goto f;
+f: outint(i, 3); outimage
+end

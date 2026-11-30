@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <math.h>
+#include <setjmp.h>
 
 typedef int64_t sim_int;
 typedef double sim_real;
@@ -180,6 +181,34 @@ bool sim_digit (sim_char c);
 /* The test of a step-until element: (v - until) * sign (step) <= 0.  */
 bool sim_fortest_i (sim_int v, sim_int until, sim_int step);
 bool sim_fortest_r (sim_real v, sim_real until, sim_real step);
+
+/* ---- Labels and non-local jumps ------------------------------------- */
+
+/* A label value: the frame (or object) of the activation of the label's
+   block, and the label's index among those reached by unwinding.  */
+typedef struct
+{
+  void *frame;
+  int index;
+} sim_label;
+
+/* An unwind point: a block activation with labels that jumps from other
+   functions can reach.  The records form a stack, innermost on top.  */
+typedef struct sim_unwind
+{
+  struct sim_unwind *prev;
+  void *frame;
+  jmp_buf jb;
+} sim_unwind;
+
+void sim_unwind_push (sim_unwind *u, void *frame);
+void sim_unwind_pop (sim_unwind *u);
+/* Unwinds to the activation of the label and longjmps to its unwind
+   point, which then reads the label with sim_label_index.  */
+_Noreturn void sim_goto (sim_label l);
+int sim_label_index (void);
+/* The zero-based element of a switch of n elements, checked.  */
+sim_int sim_switch_index (sim_int i, sim_int n);
 
 /* ---- Memory ---------------------------------------------------------- */
 

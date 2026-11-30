@@ -37,7 +37,10 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
         frame_mode: HashMap::new(),
         var_field: HashMap::new(),
         proc_func: Vec::new(),
+        switch_func: Vec::new(),
         text_pool: HashMap::new(),
+        label_index: HashMap::new(),
+        unwind_units: HashSet::new(),
     };
     l.analyse();
     l.layout();
@@ -65,7 +68,12 @@ struct Lowerer<'h> {
     /// Field index of a variable in its unit's struct.
     var_field: HashMap<VarId, usize>,
     proc_func: Vec<FuncId>,
+    switch_func: Vec<FuncId>,
     text_pool: HashMap<Vec<u8>, usize>,
+    /// Index of each label reached by unwinding, among those of its unit.
+    label_index: HashMap<hir::LabelId, u32>,
+    /// Units with an unwind point: those with labels in `label_index`.
+    unwind_units: HashSet<ScopeId>,
 }
 
 /// Per-function lowering state.
@@ -82,6 +90,11 @@ struct Fx {
     parent: Option<Value>,
     /// For a class body: the `sim_object *` parameter.
     obj: Option<Value>,
+    /// The block each label of this function starts.
+    label_blocks: HashMap<hir::LabelId, BlockId>,
+    /// The units entered in this function, outermost first, each with its
+    /// unwind record if it has one.
+    units: Vec<(ScopeId, Option<LocalId>)>,
 }
 
 impl Fx {
@@ -113,6 +126,15 @@ impl Fx {
     fn local(&mut self, name: impl Into<String>, ty: Ty) -> LocalId {
         self.f.locals.push(Local { name: name.into(), ty });
         self.f.locals.len() - 1
+    }
+
+    fn label_block(&mut self, l: hir::LabelId) -> BlockId {
+        if let Some(&b) = self.label_blocks.get(&l) {
+            return b;
+        }
+        let b = self.new_block();
+        self.label_blocks.insert(l, b);
+        b
     }
 
     fn temp(&mut self, ty: Ty) -> LocalId {
@@ -160,25 +182,51 @@ impl<'h> Lowerer<'h> {
                 self.has_nested.insert(self.hir.parent_unit(s).unwrap());
             }
         }
-        let mut uses = Vec::new();
-        collect_stmts(&self.hir.main_body, self.hir.main, &mut uses);
+        let mut uses = Uses { hir: self.hir, vars: Vec::new(), nonlocal: HashSet::new() };
+        uses.stmts(&self.hir.main_body, self.hir.main);
         for p in &self.hir.procs {
-            collect_stmts(&p.body, p.scope, &mut uses);
+            uses.stmts(&p.body, p.scope);
         }
         for c in &self.hir.classes {
-            collect_stmts(&c.body, c.scope, &mut uses);
+            uses.stmts(&c.body, c.scope);
         }
         for a in &self.hir.arrays {
             let func = self.hir.scopes[self.hir.vars[a.var].scope].func;
             for (lo, hi) in &a.bounds {
-                collect_expr(lo, func, &mut uses);
-                collect_expr(hi, func, &mut uses);
+                uses.expr(lo, func);
+                uses.expr(hi, func);
             }
         }
-        for (var, from) in uses {
+        for sw in &self.hir.switches {
+            self.has_nested.insert(self.hir.unit(sw.scope));
+            for e in &sw.elems {
+                uses.expr(e, ELSEWHERE);
+            }
+        }
+        let Uses { vars, nonlocal, .. } = uses;
+        for (var, from) in vars {
             let vu = self.hir.vars[var].unit;
             if self.hir.scopes[vu].func != from && !matches!(self.hir.scopes[vu].kind, ScopeKind::Class(_)) {
                 self.captured.insert(var);
+            }
+        }
+        // A unit with labels reached by unwinding gets a frame to identify
+        // its activation, and keeps all its variables there, where they
+        // survive the `longjmp`.
+        let mut nonlocal: Vec<hir::LabelId> = nonlocal.into_iter().collect();
+        nonlocal.sort();
+        for l in nonlocal {
+            let u = self.hir.unit(self.hir.labels[l].scope);
+            let n = self.label_index.iter().filter(|(&k, _)| self.hir.unit(self.hir.labels[k].scope) == u).count();
+            self.label_index.insert(l, n as u32);
+            self.unwind_units.insert(u);
+        }
+        for &u in &self.unwind_units {
+            self.has_nested.insert(u);
+            for (v, var) in self.hir.vars.iter().enumerate() {
+                if var.unit == u && !matches!(self.hir.scopes[u].kind, ScopeKind::Class(_)) {
+                    self.captured.insert(v);
+                }
             }
         }
     }
@@ -193,6 +241,7 @@ impl<'h> Lowerer<'h> {
             hir::Ty::Ref(Some(c)) => Ty::Ptr(self.unit_struct[&self.hir.classes[c].scope]),
             hir::Ty::Ref(None) => Ty::Object,
             hir::Ty::Array(_) => Ty::Array,
+            hir::Ty::Label => Ty::Label,
             hir::Ty::Void => Ty::Void,
         }
     }
@@ -297,6 +346,7 @@ impl<'h> Lowerer<'h> {
             self_local: None,
             blocks: Vec::new(),
             line,
+            unwind: false,
         });
         self.m.functions.len() - 1
     }
@@ -332,6 +382,11 @@ impl<'h> Lowerer<'h> {
             }
             self.m.classes[i].vtable = vtable;
         }
+        for sw in &self.hir.switches {
+            let line = self.file.line(sw.span.lo);
+            let f = self.placeholder(format!("{}_switch__{}", m, sw.c_name), FuncKind::Proc, line);
+            self.switch_func.push(f);
+        }
         self.m.main = self.placeholder(format!("{}_main", m), FuncKind::Main, 1);
     }
 
@@ -360,8 +415,20 @@ impl<'h> Lowerer<'h> {
             self_local: None,
             blocks: vec![sir::Block::default()],
             line: old.line,
+            unwind: false,
         };
-        Fx { f, cur: 0, unit, var_place: HashMap::new(), temps: HashSet::new(), own: None, parent: None, obj: None }
+        Fx {
+            f,
+            cur: 0,
+            unit,
+            var_place: HashMap::new(),
+            temps: HashSet::new(),
+            own: None,
+            parent: None,
+            obj: None,
+            label_blocks: HashMap::new(),
+            units: vec![(unit, None)],
+        }
     }
 
     fn finish(&mut self, id: FuncId, mut fx: Fx, ret: Option<Value>) {
@@ -414,7 +481,9 @@ impl<'h> Lowerer<'h> {
         let mut fx = self.new_fx(self.m.main, self.hir.main);
         self.enter_unit(&mut fx, &[]);
         self.make_arrays(&mut fx, self.hir.main);
+        self.unwind_point(&mut fx);
         self.stmts(&mut fx, &self.hir.main_body);
+        self.leave_unit(&mut fx);
         self.finish(self.m.main, fx, None);
 
         for (i, p) in self.hir.procs.iter().enumerate() {
@@ -431,7 +500,9 @@ impl<'h> Lowerer<'h> {
             }
             fx.f.result = self.sir_ty(p.result);
             self.enter_unit(&mut fx, &p.params);
+            self.unwind_point(&mut fx);
             self.stmts(&mut fx, &p.body);
+            self.leave_unit(&mut fx);
             let ret = p.result_var.map(|rv| Value::Use(self.var_place(&mut fx, rv, p.scope)));
             self.finish(id, fx, ret);
         }
@@ -439,6 +510,69 @@ impl<'h> Lowerer<'h> {
         for (i, c) in self.hir.classes.iter().enumerate() {
             self.lower_class_body(i, c);
             self.lower_ctor(i, c);
+        }
+
+        for (i, sw) in self.hir.switches.iter().enumerate() {
+            self.lower_switch(i, sw);
+        }
+    }
+
+    /// A switch as a function from the subscript to a label value, with
+    /// the switch's unit as environment.
+    fn lower_switch(&mut self, i: hir::SwitchId, sw: &hir::Switch) {
+        let id = self.switch_func[i];
+        let u = self.hir.unit(sw.scope);
+        let mut fx = self.new_fx(id, u);
+        let st = self.unit_struct[&u];
+        fx.f.env = Some(Ty::Ptr(st));
+        fx.f.params.push(("_i".into(), Ty::Int));
+        fx.f.result = Ty::Label;
+        fx.own = Some(Value::Use(Place::Env));
+        fx.parent = self.hir.parent_unit(u).map(|_| self.outer_of(Value::Use(Place::Env), u));
+        let n = sw.elems.len() as i64;
+        let k = rt("sim_switch_index", vec![Value::Use(Place::Param(0)), Value::Int(n)]);
+        let targets: Vec<BlockId> = sw.elems.iter().map(|_| fx.new_block()).collect();
+        fx.terminate(Term::Switch(k, targets.clone()));
+        for (e, b) in sw.elems.iter().zip(targets) {
+            fx.switch_to(b);
+            let v = self.expr(&mut fx, e);
+            fx.terminate(Term::Return(Some(v)));
+        }
+        self.m.functions[id] = fx.f;
+    }
+
+    /// Sets up the unwind point of the current unit if it has one: the
+    /// record is pushed, and a jump back to it dispatches on the label.
+    fn unwind_point(&self, fx: &mut Fx) {
+        let u = fx.unit;
+        if !self.unwind_units.contains(&u) {
+            return;
+        }
+        let buf = fx.local(format!("_unwind{}", fx.f.locals.len()), Ty::Unwind);
+        fx.f.unwind = true;
+        fx.units.last_mut().unwrap().1 = Some(buf);
+        let frame = fx.own.clone().expect("unwind point in a unit without frame");
+        fx.emit(Stmt::Eval(rt("sim_unwind_push", vec![Value::AddrOf(Place::Local(buf)), frame])));
+        let (normal, resume) = (fx.new_block(), fx.new_block());
+        fx.terminate(Term::Setjmp { buf, normal, resume });
+        fx.switch_to(resume);
+        let mut labels: Vec<(u32, hir::LabelId)> = self
+            .label_index
+            .iter()
+            .filter(|(&l, _)| self.hir.unit(self.hir.labels[l].scope) == u)
+            .map(|(&l, &i)| (i, l))
+            .collect();
+        labels.sort();
+        let targets = labels.iter().map(|&(_, l)| fx.label_block(l)).collect();
+        fx.terminate(Term::Switch(rt("sim_label_index", vec![]), targets));
+        fx.switch_to(normal);
+    }
+
+    /// Pops the current unit's unwind record, on leaving it normally.
+    fn leave_unit(&self, fx: &mut Fx) {
+        if let Some((_, Some(buf))) = fx.units.last() {
+            let buf = *buf;
+            fx.emit(Stmt::Eval(rt("sim_unwind_pop", vec![Value::AddrOf(Place::Local(buf))])));
         }
     }
 
@@ -456,10 +590,12 @@ impl<'h> Lowerer<'h> {
         fx.parent = Some(Value::Use(Place::ObjOuter { base: Box::new(obj.clone()), outer }));
         fx.obj = Some(obj.clone());
         self.make_arrays(&mut fx, c.scope);
+        self.unwind_point(&mut fx);
         self.stmts(&mut fx, &c.body);
         if !c.has_inner {
             fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(c.depth as i64)])));
         }
+        self.leave_unit(&mut fx);
         self.finish(id, fx, None);
     }
 
@@ -629,7 +765,33 @@ impl<'h> Lowerer<'h> {
                 let obj = fx.obj.clone().unwrap();
                 fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(level as i64)])));
             }
+            S::Label(l) => {
+                let b = fx.label_block(*l);
+                fx.terminate(Term::Jump(b));
+                fx.switch_to(b);
+            }
+            S::Goto(target) => self.goto(fx, target),
         }
+    }
+
+    /// A jump to a label of the current function is a plain jump, after
+    /// popping the unwind records of the units it leaves; any other jump
+    /// unwinds to the label's activation.
+    fn goto(&mut self, fx: &mut Fx, target: &hir::Expr) {
+        if let hir::ExprKind::Label { label, .. } = target.kind {
+            let lu = self.hir.unit(self.hir.labels[label].scope);
+            if let Some(pos) = fx.units.iter().position(|&(u, _)| u == lu) {
+                if let Some(&(_, Some(buf))) = fx.units[pos + 1..].iter().find(|(_, b)| b.is_some()) {
+                    fx.emit(Stmt::Eval(rt("sim_unwind_pop", vec![Value::AddrOf(Place::Local(buf))])));
+                }
+                let b = fx.label_block(label);
+                fx.terminate(Term::Jump(b));
+                return;
+            }
+        }
+        let v = self.expr(fx, target);
+        fx.emit(Stmt::Eval(rt("sim_goto", vec![v])));
+        fx.terminate(Term::Unreachable);
     }
 
     /// A block with declarations.  A block unit gets a new frame, linked to
@@ -655,6 +817,7 @@ impl<'h> Lowerer<'h> {
                 fx.own = Some(Value::use_local(p));
             }
             fx.unit = scope;
+            fx.units.push((scope, None));
             for (v, var) in self.hir.vars.iter().enumerate() {
                 if var.unit == scope && !self.captured.contains(&v) {
                     let l = fx.local(var.c_name.clone(), self.sir_ty(var.ty));
@@ -672,13 +835,21 @@ impl<'h> Lowerer<'h> {
                     hir::Ty::Char => Value::Char(0),
                     hir::Ty::Text => Value::Notext,
                     hir::Ty::Ref(_) | hir::Ty::Array(_) => Value::Null,
-                    hir::Ty::Void => continue,
+                    hir::Ty::Label | hir::Ty::Void => continue,
                 };
                 fx.emit(Stmt::Assign(place, zero));
             }
         }
         self.make_arrays(fx, scope);
+        let own_unit = self.hir.unit(scope) == scope;
+        if own_unit {
+            self.unwind_point(fx);
+        }
         self.stmts(fx, body);
+        if own_unit {
+            self.leave_unit(fx);
+            fx.units.pop();
+        }
         (fx.unit, fx.own, fx.parent) = saved;
     }
 
@@ -1004,6 +1175,16 @@ impl<'h> Lowerer<'h> {
                 Value::use_local(tmp)
             }
             E::Builtin { f, args } => self.builtin(fx, *f, args, e.ty),
+            E::Label { label, via } => {
+                Value::Label { frame: Box::new(self.unit_ptr(fx, *via)), index: self.label_index[label] }
+            }
+            E::SwitchElem { switch, via, index } => {
+                let su = self.hir.unit(self.hir.switches[*switch].scope);
+                let env = self.unit_ptr(fx, *via);
+                let env = if *via == su { env } else { self.cast_ptr(env, self.unit_struct[&su]) };
+                let i = self.expr(fx, index);
+                Value::Call { f: self.switch_func[*switch], env: Some(Box::new(env)), args: vec![i] }
+            }
         }
     }
 
@@ -1230,74 +1411,104 @@ fn step_sign(e: &hir::Expr) -> Option<i32> {
     }
 }
 
-/// Records each variable use together with the unit using it.
-fn collect_stmts(ss: &[hir::Stmt], unit: ScopeId, out: &mut Vec<(VarId, ScopeId)>) {
-    for s in ss {
+/// A function other than any unit's own: a switch.
+const ELSEWHERE: ScopeId = usize::MAX;
+
+/// Variable uses, each with the function (named by its unit) using it, and
+/// the labels that must be reachable by unwinding.
+struct Uses<'h> {
+    hir: &'h Hir,
+    vars: Vec<(VarId, ScopeId)>,
+    nonlocal: HashSet<hir::LabelId>,
+}
+
+impl Uses<'_> {
+    fn stmts(&mut self, ss: &[hir::Stmt], func: ScopeId) {
+        for s in ss {
+            self.stmt(s, func);
+        }
+    }
+
+    fn stmt(&mut self, s: &hir::Stmt, func: ScopeId) {
         match &s.kind {
             hir::StmtKind::Assign { targets, value, .. } => {
-                targets.iter().for_each(|t| collect_expr(t, unit, out));
-                collect_expr(value, unit, out);
+                targets.iter().for_each(|t| self.expr(t, func));
+                self.expr(value, func);
             }
-            hir::StmtKind::Expr(e) => collect_expr(e, unit, out),
+            hir::StmtKind::Expr(e) => self.expr(e, func),
             hir::StmtKind::If { cond, then, els } => {
-                collect_expr(cond, unit, out);
-                collect_stmts(then, unit, out);
-                collect_stmts(els, unit, out);
+                self.expr(cond, func);
+                self.stmts(then, func);
+                self.stmts(els, func);
             }
             hir::StmtKind::While { cond, body } => {
-                collect_expr(cond, unit, out);
-                collect_stmts(body, unit, out);
+                self.expr(cond, func);
+                self.stmts(body, func);
             }
             hir::StmtKind::For { var, elems, body, .. } => {
-                collect_expr(var, unit, out);
+                self.expr(var, func);
                 for el in elems {
                     match el {
-                        hir::ForElem::Expr(e) => collect_expr(e, unit, out),
+                        hir::ForElem::Expr(e) => self.expr(e, func),
                         hir::ForElem::StepUntil { init, step, until } => {
-                            collect_expr(init, unit, out);
-                            collect_expr(step, unit, out);
-                            collect_expr(until, unit, out);
+                            self.expr(init, func);
+                            self.expr(step, func);
+                            self.expr(until, func);
                         }
                         hir::ForElem::While { value, cond } => {
-                            collect_expr(value, unit, out);
-                            collect_expr(cond, unit, out);
+                            self.expr(value, func);
+                            self.expr(cond, func);
                         }
                     }
                 }
-                collect_stmts(body, unit, out);
+                self.stmts(body, func);
             }
-            hir::StmtKind::Block { body, .. } => collect_stmts(body, unit, out),
-            hir::StmtKind::Inner => {}
+            hir::StmtKind::Block { body, .. } => self.stmts(body, func),
+            hir::StmtKind::Goto(e) => {
+                // A jump to a label of the same function is a plain jump.
+                if let hir::ExprKind::Label { label, .. } = e.kind {
+                    let ls = self.hir.labels[label].scope;
+                    if self.hir.scopes[ls].func == func {
+                        return;
+                    }
+                }
+                self.expr(e, func);
+            }
+            hir::StmtKind::Inner | hir::StmtKind::Label(_) => {}
         }
     }
-}
 
-fn collect_expr(e: &hir::Expr, unit: ScopeId, out: &mut Vec<(VarId, ScopeId)>) {
-    use hir::ExprKind as E;
-    match &e.kind {
-        E::Var { var, .. } => out.push((*var, unit)),
-        E::Field { obj, .. } | E::Convert(obj) | E::Unary { expr: obj, .. } => collect_expr(obj, unit, out),
-        E::Index { array, index } => {
-            collect_expr(array, unit, out);
-            index.iter().for_each(|i| collect_expr(i, unit, out));
-        }
-        E::Qua { obj, .. } | E::Is { obj, .. } | E::In { obj, .. } => collect_expr(obj, unit, out),
-        E::Call { obj, args, .. } | E::VirtualCall { obj, args, .. } => {
-            if let Some(o) = obj {
-                collect_expr(o, unit, out);
+    fn expr(&mut self, e: &hir::Expr, func: ScopeId) {
+        use hir::ExprKind as E;
+        match &e.kind {
+            E::Var { var, .. } => self.vars.push((*var, func)),
+            E::Field { obj, .. } | E::Convert(obj) | E::Unary { expr: obj, .. } => self.expr(obj, func),
+            E::Index { array, index } => {
+                self.expr(array, func);
+                index.iter().for_each(|i| self.expr(i, func));
             }
-            args.iter().for_each(|a| collect_expr(a, unit, out));
+            E::Qua { obj, .. } | E::Is { obj, .. } | E::In { obj, .. } => self.expr(obj, func),
+            E::Call { obj, args, .. } | E::VirtualCall { obj, args, .. } => {
+                if let Some(o) = obj {
+                    self.expr(o, func);
+                }
+                args.iter().for_each(|a| self.expr(a, func));
+            }
+            E::New { args, .. } | E::Builtin { args, .. } => args.iter().for_each(|a| self.expr(a, func)),
+            E::Binary { lhs, rhs, .. } => {
+                self.expr(lhs, func);
+                self.expr(rhs, func);
+            }
+            E::Cond { cond, then, els } => {
+                self.expr(cond, func);
+                self.expr(then, func);
+                self.expr(els, func);
+            }
+            E::Label { label, .. } => {
+                self.nonlocal.insert(*label);
+            }
+            E::SwitchElem { index, .. } => self.expr(index, func),
+            _ => {}
         }
-        E::New { args, .. } | E::Builtin { args, .. } => args.iter().for_each(|a| collect_expr(a, unit, out)),
-        E::Binary { lhs, rhs, .. } => {
-            collect_expr(lhs, unit, out);
-            collect_expr(rhs, unit, out);
-        }
-        E::Cond { cond, then, els } => {
-            collect_expr(cond, unit, out);
-            collect_expr(then, unit, out);
-            collect_expr(els, unit, out);
-        }
-        _ => {}
     }
 }
