@@ -1,0 +1,28 @@
+Architectures: amd64 arm64
+Codename: stable
+Components: main
+Date: Mon, 30 Nov 2026 14:46:57 +0000
+Description: simc, the Simula compiler of simula-rs
+Label: simula-rs
+Origin: simula-rs
+Suite: stable
+MD5Sum:
+ f1e20a290d76882a42c94dc3bc592381             1017 main/binary-amd64/Packages
+ 4d12bd2994905db5e1680f1a6acb1bba              686 main/binary-amd64/Packages.gz
+ 625db8dbead5df0a0682332239cab8cf             1017 main/binary-arm64/Packages
+ 2ef7616be87fe5db3b256c983f9bf4a4              686 main/binary-arm64/Packages.gz
+SHA1:
+ 90711e993af6bd7adc19907d1d5d3ead8efb1103             1017 main/binary-amd64/Packages
+ 1e40a380d62533ab28aaf8f3cc32d3ea534773fe              686 main/binary-amd64/Packages.gz
+ e77b59b0618244a8ed22e051b8555f6757fe3e62             1017 main/binary-arm64/Packages
+ d4a3cfbe24283fd93a9b23c0d4aea5d2942034d1              686 main/binary-arm64/Packages.gz
+SHA256:
+ a0bc193da6bfb4f09f5f2ee92f548d7310d685d6f9d568f85736259a8c0ffa7b             1017 main/binary-amd64/Packages
+ af095836ab0b3b6bd734ed04323ad1c71cbbaad91f3b3d8f9ca70c391303b52d              686 main/binary-amd64/Packages.gz
+ 9635022d3a4833a86a4200b5622300f4527180edc2099e06b40bef80be13cc00             1017 main/binary-arm64/Packages
+ a0b093d145d2c6c8e13080e50639fbfe45eea4de3e8c91bcf7a60adfd18b9e05              686 main/binary-arm64/Packages.gz
+SHA512:
+ 14dd542d4af440b69fdda0f62e545ef678970e5f769d7f026f4883ba42cd64daa0b289a70419f4aad2baad6a0d252d7a74e7fe7144423fbefe2a19a3cc96e7cf             1017 main/binary-amd64/Packages
+ 9bf53eabc11d5ad0ecc5787371e6aacfdd00a009bd4e4df09538bae35c2b3bd9ab9e49fe59830364d97a31bc8daffedc3bd6ad665bca527cc566654cd5832768              686 main/binary-amd64/Packages.gz
+ f97f8f49e3160b918d776aceb5004c13a95054996e06a97a7f364e857b88c5a01b216fe51b9672897de29d3d4f66129552f95dd0f74ef1bdc442659d825cf1f8             1017 main/binary-arm64/Packages
+ 7305c282c12bf24aa131e17c5ebaf935a0c22c9a9edf13322bc26c0a5dabf62245a4f4a993749af640564a9327ffb310800765b82b4d14ae4c66f776bee47643              686 main/binary-arm64/Packages.gz
