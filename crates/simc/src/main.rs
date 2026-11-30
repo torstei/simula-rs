@@ -3,8 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const SIMRT_H: &str = include_str!("../../../runtime/simrt.h");
-const SIMRT_C: &str = include_str!("../../../runtime/simrt.c");
+/// The runtime, written next to the generated C and compiled with it.
+const RUNTIME: &[(&str, &str)] = &[
+    ("simrt.h", include_str!("../../../runtime/simrt.h")),
+    ("simrt.c", include_str!("../../../runtime/simrt.c")),
+    ("switch.S", include_str!("../../../runtime/switch.S")),
+    ("switch-x86_64.S", include_str!("../../../runtime/switch-x86_64.S")),
+    ("switch-aarch64.S", include_str!("../../../runtime/switch-aarch64.S")),
+];
 
 const USAGE: &str = "\
 usage: simc [options] file.sim
@@ -123,8 +129,9 @@ fn run() -> Result<(), String> {
     let result = (|| {
         let c_path = dir.join(format!("{}.c", module));
         std::fs::write(&c_path, &c).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("simrt.h"), SIMRT_H).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("simrt.c"), SIMRT_C).map_err(|e| e.to_string())?;
+        for (name, text) in RUNTIME {
+            std::fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+        }
         if o.keep_c {
             std::fs::write(output.with_extension("c"), &c).map_err(|e| e.to_string())?;
         }
@@ -133,7 +140,7 @@ fn run() -> Result<(), String> {
         if o.debug {
             cmd.arg("-g");
         }
-        cmd.arg("-o").arg(&output).arg(&c_path).arg(dir.join("simrt.c")).arg("-lm");
+        cmd.arg("-o").arg(&output).arg(&c_path).arg(dir.join("simrt.c")).arg(dir.join("switch.S")).arg("-lm");
         let status = cmd.status().map_err(|e| format!("cannot run {}: {}", o.cc, e))?;
         if !status.success() {
             return Err(format!("{} failed on the generated C", o.cc));

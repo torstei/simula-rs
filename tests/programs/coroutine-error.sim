@@ -1,0 +1,13 @@
+begin
+   ref(Once) x;
+   class Once;
+   begin
+      detach;
+      outtext("once"); outimage
+   end;
+   x :- new Once;
+   resume(x);
+   outtext("after the first resume"); outimage;
+   resume(x);
+   outtext("not reached"); outimage
+end

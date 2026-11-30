@@ -36,7 +36,7 @@ Useful options:
 | `crates/simc-sir` | the intermediate form, the lowering into it, and its dump |
 | `crates/simc-backend-c` | C generation from SIR |
 | `crates/simc` | the driver |
-| `runtime/` | `libsimrt`: `simrt.h` and `simrt.c` |
+| `runtime/` | `libsimrt`: `simrt.h` and `simrt.c`, and the stack switching for coroutines in `switch*.S` ([porting](docs/porting.md)) |
 | `tests/programs` | Simula programs with the output cim gives for them |
 
 ## Testing
@@ -53,6 +53,10 @@ A program that ends in a run-time error has a `NAME.stderr` with cim's message;
 simc's must name the same source line.  Where cim gets a program wrong, its
 first line says the expected output is written by hand, and the script leaves
 it alone.
+
+With `CC` naming a cross compiler and `SIMC_TEST_RUNNER` an emulator to run
+the programs under, the same tests check another target; see
+[docs/porting.md](docs/porting.md).
 
 ## Licence
 

@@ -1313,6 +1313,18 @@ impl Checker {
         }
     }
 
+    /// `this K` for the innermost class body K enclosing `scope`.
+    fn enclosing_object(&self, scope: ScopeId) -> Option<Expr> {
+        let mut s = Some(self.hir.unit(scope));
+        while let Some(u) = s {
+            if let ScopeKind::Class(k) = self.hir.scopes[u].kind {
+                return Some(Self::mk(ExprKind::This { class: k, via: u }, Ty::Ref(Some(k)), Span::default()));
+            }
+            s = self.hir.parent_unit(u);
+        }
+        None
+    }
+
     fn builtin(
         &mut self,
         scope: ScopeId,
@@ -1323,6 +1335,13 @@ impl Checker {
         name: &str,
     ) -> CResult<Expr> {
         let (params, result) = f.signature();
+        if f == Builtin::Detach {
+            if !args.is_empty() {
+                return err(span, "'detach' takes no parameters");
+            }
+            let obj = self.enclosing_object(scope).ok_or_else(|| Diagnostic::error(span, "'detach' outside a class body"))?;
+            return Ok(Self::mk(ExprKind::Builtin { f, args: vec![obj] }, Ty::Void, span));
+        }
         if params.len() != args.len() {
             return err(span, format!("'{}' takes {} parameter(s), {} given", name, params.len(), args.len()));
         }
@@ -1345,13 +1364,19 @@ impl Checker {
                     }
                     x.ty
                 }
+                P::AnyRef => {
+                    if !x.ty.is_ref() {
+                        return err(x.span, format!("expected an object reference, found {}", self.ty_name(x.ty)));
+                    }
+                    x.ty
+                }
             };
             out.push(self.coerce(x, t)?);
         }
         let ty = match result {
             P::T(t) => t,
             P::Arith => arith,
-            P::AnyArray => unreachable!(),
+            P::AnyArray | P::AnyRef => unreachable!(),
         };
         Ok(Self::mk(ExprKind::Builtin { f, args: out }, ty, span))
     }

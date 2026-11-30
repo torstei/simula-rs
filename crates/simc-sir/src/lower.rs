@@ -41,6 +41,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
         text_pool: HashMap::new(),
         label_index: HashMap::new(),
         unwind_units: HashSet::new(),
+        detaching: HashSet::new(),
     };
     l.analyse();
     l.layout();
@@ -74,6 +75,9 @@ struct Lowerer<'h> {
     label_index: HashMap<hir::LabelId, u32>,
     /// Units with an unwind point: those with labels in `label_index`.
     unwind_units: HashSet<ScopeId>,
+    /// Classes whose objects detach, so that objects of every class with
+    /// one of them in its prefix chain need a stack of their own.
+    detaching: HashSet<ClassId>,
 }
 
 /// Per-function lowering state.
@@ -182,7 +186,13 @@ impl<'h> Lowerer<'h> {
                 self.has_nested.insert(self.hir.parent_unit(s).unwrap());
             }
         }
-        let mut uses = Uses { hir: self.hir, vars: Vec::new(), nonlocal: HashSet::new(), thunk_units: Vec::new() };
+        let mut uses = Uses {
+            hir: self.hir,
+            vars: Vec::new(),
+            nonlocal: HashSet::new(),
+            thunk_units: Vec::new(),
+            detaching: HashSet::new(),
+        };
         uses.stmts(&self.hir.main_body, self.hir.main);
         for p in &self.hir.procs {
             uses.stmts(&p.body, p.scope);
@@ -203,7 +213,8 @@ impl<'h> Lowerer<'h> {
                 uses.expr(e, ELSEWHERE);
             }
         }
-        let Uses { vars, nonlocal, thunk_units, .. } = uses;
+        let Uses { vars, nonlocal, thunk_units, detaching, .. } = uses;
+        self.detaching = detaching;
         self.has_nested.extend(thunk_units);
         for (var, from) in vars {
             let vu = self.hir.vars[var].unit;
@@ -340,7 +351,7 @@ impl<'h> Lowerer<'h> {
                 body: 0,
                 ctor: 0,
                 vtable: Vec::new(),
-                may_detach: false,
+                may_detach: self.hir.chain(self.m.classes.len()).iter().any(|k| self.detaching.contains(k)),
             });
         }
     }
@@ -1464,6 +1475,9 @@ impl<'h> Lowerer<'h> {
             Error => "sim_user_error",
             LowerBound => "sim_lowerbound",
             UpperBound => "sim_upperbound",
+            Detach => "sim_detach",
+            Resume => "sim_resume",
+            Call => "sim_call",
             TLength => "sim_t_length",
             TPos => "sim_t_pos",
             TSetPos => "sim_t_setpos",
@@ -1510,6 +1524,8 @@ struct Uses<'h> {
     nonlocal: HashSet<hir::LabelId>,
     /// The units that thunks take as environment.
     thunk_units: Vec<ScopeId>,
+    /// The classes whose objects `detach` is applied to.
+    detaching: HashSet<ClassId>,
 }
 
 impl Uses<'_> {
@@ -1583,6 +1599,11 @@ impl Uses<'_> {
                     self.expr(o, func);
                 }
                 args.iter().for_each(|a| self.expr(a, func));
+            }
+            E::Builtin { f: Builtin::Detach, args } => {
+                if let hir::ExprKind::This { class, .. } = args[0].kind {
+                    self.detaching.insert(class);
+                }
             }
             E::New { args, .. } | E::Builtin { args, .. } => args.iter().for_each(|a| self.expr(a, func)),
             E::Binary { lhs, rhs, .. } => {

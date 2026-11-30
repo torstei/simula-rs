@@ -366,11 +366,17 @@ int sim_main (void (*main_block) (void));         /* runs the program as the
 
 - **Components.**  Simula's rules for attached, detached, resumed and
   terminated objects, and the operating chain `detach` returns along, are
-  implemented once in the runtime with stack switching beneath them.  Objects
-  of classes that cannot detach run their bodies on the caller's stack.
-- **Line information.**  Instead of cim's `__cline = n` before every statement,
-  a table per function maps code addresses to Simula lines; in the libgccjit
-  backend debug information provides most of it.
+  implemented once in the runtime with stack switching beneath them.  A
+  class may detach when `detach` applies to an object of a class in its
+  prefix chain; objects of other classes run their bodies on the caller's
+  stack, and `resume` or `call` from them suspends the chain they are part
+  of.  The program is one quasi-parallel system, whose main component is
+  whatever runs when no resumed object does.  The stack switching itself is a
+  few dozen lines of assembly per CPU; [porting.md](porting.md) gives the
+  contract.
+- **Line information.**  Each statement stores its line in `sim_line`, and
+  procedures restore their caller's on return, so run-time errors name the
+  line being executed.
 
 ## Calling between C and Simula
 
