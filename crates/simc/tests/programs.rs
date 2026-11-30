@@ -147,6 +147,8 @@ fn simc(dir: &Path, args: &[&str]) -> std::process::Output {
 /// Each directory in tests/modules holds modules, compiled with -c in the
 /// order its `modules` file gives, and a program `main.sim` importing them,
 /// linked with the directory's C files, which must print `main.expected`.
+/// Without `main.sim`, the program is the C files, linked with the modules'
+/// objects.
 #[test]
 fn modules_match_cim() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/modules");
@@ -178,7 +180,13 @@ fn modules_match_cim() {
             .filter(|n| n.ends_with(".c"))
             .collect();
         c_files.sort();
-        let mut args = vec!["main.sim", "-o", "main"];
+        let objects: Vec<String> = order.split_whitespace().map(|m| format!("{}.o", m)).collect();
+        let mut args = vec!["-o", "main"];
+        if case.join("main.sim").exists() {
+            args.insert(0, "main.sim");
+        } else {
+            args.extend(objects.iter().map(String::as_str));
+        }
         args.extend(c_files.iter().map(String::as_str));
         let out = simc(&dir, &args);
         if !out.status.success() {

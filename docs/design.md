@@ -172,7 +172,7 @@ Module
   frames        [FrameLayout]        -- heap-allocated block/procedure frames
   functions     [Function]
   constants     [TextLiteral, RealConst, ...]
-  exports       [Export]             -- procedures and classes visible to C
+  exports       [ExportFn]           -- the C functions for what a module exports
 
 Type  = Int | Real | Bool | Char | Text | Ref(ClassId) | Closure(Sig)
       | Label | Array(Type, dims) | FramePtr(FrameId) | Void
@@ -418,19 +418,25 @@ int sim_main (void (*main_block) (void));         /* runs the program as the
 
 ## Calling between C and Simula
 
-An `export` marker on a procedure or class makes the compiler generate a header
-with C types:
+An `export` marker on a top-level procedure or class of a module makes the
+compiler write a header with C types, and a C function for each export that
+converts C's values to Simula's and calls the compiled code:
 
 ```c
 /* bank.h -- generated */
-sim_int    bank__count_customers (void);
-void       bank__on_event (sim_int kind, sim_text what);
-sim_handle bank__new_customer (sim_real arrived);   /* objects as handles */
+long       bank_count_customers (void);
+void       bank_report (const char *title);          /* texts as C strings */
+sim_handle bank_customer_new (double arrived);        /* objects as handles */
+double     bank_customer_waited (sim_handle self);    /* procedure attributes */
 ```
 
-Exported procedures are plain C functions running on the current stack.  A
-procedure value passed to C is a `sim_closure`, and the generated header has
-typed call helpers for each exported procedure signature.
+The names have one underscore where the compiled code's have two, so they
+cannot clash with them.  A handle is an entry in a list the collector marks,
+so an object C holds stays alive until `sim_handle_free`.  Exported
+procedures are plain C functions running on the current stack, which
+`sim_start` records as the main stack's top for the collector, as `sim_main`
+does for a Simula program; Simula code reached from C may detach and resume
+objects, whose stacks are their own.
 
 C calls back into Simula through procedure parameters of external C
 procedures, with cim's `cim-callback.h`: the closure C receives is of a

@@ -52,6 +52,44 @@ pub struct Module {
     pub main: Option<FuncId>,
     /// C functions called through external C procedures.
     pub c_functions: Vec<CFunction>,
+    /// Functions C programs call: the module's exports.
+    pub exports: Vec<ExportFn>,
+}
+
+/// A C function standing for an exported procedure, constructor or
+/// procedure attribute, converting between C's values and Simula's.
+#[derive(Debug, Clone)]
+pub struct ExportFn {
+    pub name: String,
+    pub call: ExportCall,
+    /// Parameters as C passes them; a procedure attribute's object first.
+    pub params: Vec<(String, ExportTy)>,
+    pub result: ExportTy,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExportCall {
+    /// A procedure at the module's top level, without environment.
+    Proc(FuncId),
+    /// A class's constructor, giving a handle to the new object.
+    New(FuncId),
+    /// A procedure attribute, called with the object, of struct `st`.
+    Method { f: FuncId, st: StructId },
+    /// A virtual procedure, bound by the object's class.
+    Virtual { slot: u32, params: Vec<Ty>, result: Ty },
+}
+
+/// A value as C passes it: `long`, `double`, `bool`, `char`, a C string for
+/// a text, a `sim_handle` for an object of the struct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportTy {
+    Void,
+    Long,
+    Double,
+    Bool,
+    Char,
+    Text,
+    Handle(StructId),
 }
 
 /// A C function an external C procedure stands for, with the C types cim's

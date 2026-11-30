@@ -19,6 +19,9 @@ pub struct Program {
 #[derive(Clone, Debug)]
 pub struct Module {
     pub decls: Vec<Decl>,
+    /// For each declaration, whether it is marked `export`: made callable
+    /// from C, through a generated header.
+    pub exported: Vec<bool>,
 }
 
 /// What a source file holds.

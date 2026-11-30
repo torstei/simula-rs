@@ -54,6 +54,14 @@ struct cim_callback_s
 };
 extern struct cim_callback_s *sim_callbacks;
 
+/* The objects C holds handles to.  */
+struct sim_handle_s
+{
+  sim_object *obj;
+  struct sim_handle_s *prev, *next;
+};
+extern struct sim_handle_s *sim_handles;
+
 /* Releases the stack of a component that will never run again.  */
 void sim_release_stack (sim_ctx *c);
 

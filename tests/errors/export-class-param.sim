@@ -1,0 +1,3 @@
+! error on line 2: 'c' cannot be exported: C cannot pass 'l', of type label;
+export class c(l); label l;
+   ;

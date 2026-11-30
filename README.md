@@ -119,6 +119,51 @@ it uses stays alive while the callback exists.  C files given to `simc` are
 compiled against simc's headers; `simc --write-headers DIR` writes them out
 for C code built separately.
 
+### Calling Simula from C
+
+A module marks the classes and procedures C programs may use with `export`,
+which is not part of Simula; `simc -c` then also writes a header, next to the
+object file, declaring a C function for each:
+
+```simula
+export class account(owner, balance); text owner; real balance;
+begin
+   procedure deposit(amount); real amount; balance := balance + amount;
+end;
+```
+
+```c
+#include "bank.h"
+
+int
+main (int argc, char **argv)
+{
+  sim_start (argc, argv);                  /* first: the runtime, sysin, sysout */
+  sim_handle a = bank_account_new ("Ada", 100.0);
+  bank_account_deposit (a, 25.5);
+  sim_handle_free (a);
+  sim_stop ();                             /* last: writes what is left in sysout */
+  return 0;
+}
+```
+
+An exported procedure is `MODULE_PROC`; an exported class gets a constructor
+`MODULE_CLASS_new`, taking the parameters of its prefixes and its own, and
+`MODULE_CLASS_PROC` for each procedure attribute declared in it and each of
+its virtual procedures, bound by the object's class, taking the object first.
+Integers, reals, booleans and characters are `long`, `double`, `bool` and
+`char`; a text goes in as a C string, copied, and comes out as a new C string
+the caller frees, `NULL` for notext; an object is a `sim_handle`, `NULL` for
+none, which keeps it alive until `sim_handle_free`.  Parameters by name, and
+of other types, cannot be exported.  The program is linked with
+`simc -o prog main.c bank.o`.  Calls must come from the thread that called
+`sim_start`; the Simula code they reach may use coroutines.
+
+`sim_start` and `sim_stop` are only for a C program with its own `main`, and
+`sim_start` is called once.  C code called from a Simula program, through an
+external C procedure or a callback, is already inside a running program: it
+calls exported functions directly.
+
 Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
 the number of command-line words, the program's name included, and the
 address of the C argument vector.

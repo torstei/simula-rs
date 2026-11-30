@@ -55,6 +55,8 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
             is_module: matches!(src, Source::Module(_)),
             sys_start: None,
             sys_stop: None,
+            exports: Vec::new(),
+            export_methods: Vec::new(),
             main: 0,
             main_body: Vec::new(),
             arrays: Vec::new(),
@@ -95,6 +97,7 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
             if is_env {
                 c.system_files(scope);
             }
+            c.exports(scope, m);
             c.check_bodies(&work);
             return if c.diags.is_empty() { Ok(c.hir) } else { Err(c.diags) };
         }
@@ -457,6 +460,93 @@ impl Checker<'_> {
         };
         self.hir.sys_start = proc_named(self, "simenv__start");
         self.hir.sys_stop = proc_named(self, "simenv__stop");
+    }
+
+    /// Records what a module exports, checking that C can pass what its
+    /// procedures take and give.
+    fn exports(&mut self, scope: ScopeId, m: &ast::Module) {
+        for (d, &export) in m.decls.iter().zip(&m.exported) {
+            if !export {
+                continue;
+            }
+            let (id, e) = match &d.kind {
+                ast::DeclKind::Proc(p) => match self.hir.scopes[scope].names.get(&p.name.name) {
+                    Some(Binding::Proc(id)) => (&p.name, Export::Proc(*id)),
+                    _ => continue,
+                },
+                ast::DeclKind::Class(c) => match self.hir.scopes[scope].names.get(&c.name.name) {
+                    Some(Binding::Class(id)) => (&c.name, Export::Class(*id)),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let problem = match e {
+                Export::Proc(p) => self.unexportable(&self.hir.procs[p].params, self.hir.procs[p].result),
+                Export::Class(c) => {
+                    let params: Vec<VarId> = self.hir.chain(c).iter().flat_map(|&k| self.hir.classes[k].params.clone()).collect();
+                    self.unexportable(&params, Ty::Void)
+                }
+            };
+            match problem {
+                Some(why) => self.error(id.span, format!("'{}' cannot be exported: {}", id.name, why)),
+                None => {
+                    self.hir.exports.push(e);
+                    if let Export::Class(c) = e {
+                        self.export_methods(c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The procedure attributes of class `c` C can call, exported with it:
+    /// those declared at its level, and its virtual procedures, which are
+    /// called through the object's class.
+    fn export_methods(&mut self, c: ClassId) {
+        let cscope = self.hir.classes[c].scope;
+        for &v in &self.hir.classes[c].virtuals.clone() {
+            let virt = &self.hir.virtuals[v];
+            if self.unexportable(&virt.params.clone(), virt.result).is_none() {
+                self.hir.export_methods.push((c, Method::Virtual(v)));
+            }
+        }
+        for p in 0..self.hir.procs.len() {
+            let pr = &self.hir.procs[p];
+            if pr.parent != cscope || pr.external.is_some() {
+                continue;
+            }
+            // A match of a virtual of this class is exported as the virtual.
+            if pr.virt.is_some_and(|v| self.hir.virtuals[v].class == c) {
+                continue;
+            }
+            if self.unexportable(&pr.params.clone(), pr.result).is_none() {
+                let m = match pr.virt {
+                    Some(v) => Method::Virtual(v),
+                    None => Method::Proc(p),
+                };
+                self.hir.export_methods.push((c, m));
+            }
+        }
+    }
+
+    /// Why C cannot call something with these parameters and type, if it
+    /// cannot: it can pass integers, reals, booleans, characters, texts and
+    /// references, by value or by reference.
+    fn unexportable(&self, params: &[VarId], result: Ty) -> Option<String> {
+        let ok = |t: Ty| matches!(t, Ty::Int | Ty::Real | Ty::Bool | Ty::Char | Ty::Text | Ty::Ref(Some(_)));
+        if result != Ty::Void && !ok(result) {
+            return Some(format!("C cannot take a result of type {}", self.ty_name(result)));
+        }
+        for &p in params {
+            let v = &self.hir.vars[p];
+            if !ok(v.ty) {
+                return Some(format!("C cannot pass '{}', of type {}", v.name, self.ty_name(v.ty)));
+            }
+            if v.kind == VarKind::Param(ParamMode::Name) {
+                return Some(format!("C cannot pass '{}' by name", v.name));
+            }
+        }
+        None
     }
 
     /// Notes the environment's infile and printfile, declared in `scope`,

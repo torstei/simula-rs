@@ -29,7 +29,12 @@ directories given with
 A procedure declared
 .B external C procedure
 calls a C function, linked from an object or C file given on the command
-line.
+line.  A module's classes and procedures marked
+.B export
+are callable from C: compiling the module also writes \fImodule\fB.h\fR next
+to the object file, declaring them, and a C program including it is linked
+with
+.BR "simc \-o \fIprog\fB \fImain\fB.c \fImodule\fB.o" .
 .SH OPTIONS
 .TP
 .BI \-o " file"

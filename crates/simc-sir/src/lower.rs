@@ -30,6 +30,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
             texts: Vec::new(),
             main: None,
             c_functions: Vec::new(),
+            exports: Vec::new(),
         },
         captured: HashSet::new(),
         has_nested: HashSet::new(),
@@ -47,6 +48,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
     l.analyse();
     l.layout();
     l.declare_functions();
+    l.declare_exports();
     l.lower_all();
     l.m
 }
@@ -436,6 +438,76 @@ impl<'h> Lowerer<'h> {
         }
         if !self.hir.is_module {
             self.m.main = Some(self.placeholder(format!("{}_main", m), FuncKind::Main, 1));
+        }
+    }
+
+    /// The functions C programs call for what the module exports: named
+    /// `MODULE_PROC`, `MODULE_CLASS_new` and `MODULE_CLASS_PROC`.
+    fn declare_exports(&mut self) {
+        let m = self.m.name.clone();
+        let ety = |l: &Self, t: hir::Ty| match t {
+            hir::Ty::Void => ExportTy::Void,
+            hir::Ty::Int => ExportTy::Long,
+            hir::Ty::Real => ExportTy::Double,
+            hir::Ty::Bool => ExportTy::Bool,
+            hir::Ty::Char => ExportTy::Char,
+            hir::Ty::Text => ExportTy::Text,
+            hir::Ty::Ref(Some(c)) => ExportTy::Handle(l.unit_struct[&l.hir.classes[c].scope]),
+            _ => unreachable!("the checker allows only these"),
+        };
+        let params = |l: &Self, vs: &[VarId]| -> Vec<(String, ExportTy)> {
+            vs.iter().map(|&v| (l.hir.vars[v].name.clone(), ety(l, l.hir.vars[v].ty))).collect()
+        };
+        for e in self.hir.exports.clone() {
+            match e {
+                hir::Export::Proc(p) => {
+                    let pr = &self.hir.procs[p];
+                    self.m.exports.push(ExportFn {
+                        name: format!("{}_{}", m, pr.name),
+                        call: ExportCall::Proc(self.proc_func[p]),
+                        params: params(self, &pr.params),
+                        result: ety(self, pr.result),
+                    });
+                }
+                hir::Export::Class(c) => {
+                    let cl = &self.hir.classes[c];
+                    let st = self.unit_struct[&cl.scope];
+                    let chain: Vec<VarId> = self.hir.chain(c).iter().flat_map(|&k| self.hir.classes[k].params.clone()).collect();
+                    self.m.exports.push(ExportFn {
+                        name: format!("{}_{}_new", m, cl.name),
+                        call: ExportCall::New(self.m.classes[c].ctor),
+                        params: params(self, &chain),
+                        result: ExportTy::Handle(st),
+                    });
+                    let methods: Vec<hir::Method> =
+                        self.hir.export_methods.iter().filter(|(k, _)| *k == c).map(|(_, m)| *m).collect();
+                    for method in methods {
+                        let (name, call, ps, result) = match method {
+                            hir::Method::Proc(p) => {
+                                let pr = &self.hir.procs[p];
+                                (pr.name.clone(), ExportCall::Method { f: self.proc_func[p], st }, pr.params.clone(), pr.result)
+                            }
+                            hir::Method::Virtual(v) => {
+                                let vr = &self.hir.virtuals[v];
+                                let call = ExportCall::Virtual {
+                                    slot: vr.slot,
+                                    params: vr.params.iter().map(|&p| self.var_ty(p)).collect(),
+                                    result: self.sir_ty(vr.result),
+                                };
+                                (vr.name.clone(), call, vr.params.clone(), vr.result)
+                            }
+                        };
+                        let mut all = vec![("self".to_string(), ExportTy::Handle(st))];
+                        all.extend(params(self, &ps));
+                        self.m.exports.push(ExportFn {
+                            name: format!("{}_{}_{}", m, cl.name, name),
+                            call,
+                            params: all,
+                            result: ety(self, result),
+                        });
+                    }
+                }
+            }
         }
     }
 
