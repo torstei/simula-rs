@@ -84,6 +84,9 @@ pub enum ScopeKind {
     Block,
     Proc(ProcId),
     Class(ClassId),
+    /// The statement of an `inspect` clause, where the attributes of
+    /// `class` are visible and denote those of the object in `var`.
+    Connect { class: ClassId, var: VarId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

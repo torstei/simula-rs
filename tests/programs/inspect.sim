@@ -1,0 +1,80 @@
+begin
+   class Account (owner); text owner;
+   begin
+      real balance;
+      procedure deposit (x); real x; balance := balance + x;
+   end;
+
+   Account class Savings (rate); real rate;
+   begin
+      procedure addinterest; deposit (balance * rate);
+   end;
+
+   Account class Checking;
+   begin
+      integer cheques;
+   end;
+
+   ref (Account) a, b, c;
+   real balance;
+
+   procedure describe (x); ref (Account) x;
+   begin
+      inspect x
+         when Savings do begin
+            outtext (owner); outtext (" saves at "); outfix (rate, 2, 5)
+         end
+         when Checking do begin
+            outtext (owner); outtext (" wrote "); outint (cheques, 0);
+            outtext (" cheques")
+         end
+         when Account do outtext ("plain account")
+         otherwise outtext ("no account");
+      outimage
+   end;
+
+   a :- new Savings ("ann", 0.1);
+   b :- new Checking ("bob");
+   c :- new Account ("cy");
+
+   balance := -1;
+   inspect a do
+   begin
+      deposit (100);
+      ! The connected attribute hides the outer variable;
+      outfix (balance, 2, 8);
+   end;
+   outfix (balance, 2, 8); outimage;
+
+   inspect a qua Savings do
+   begin
+      addinterest;
+      outfix (balance, 2, 8); outimage;
+   end;
+
+   inspect b qua Checking do cheques := cheques + 3;
+
+   describe (a);
+   describe (b);
+   describe (c);
+   describe (none);
+
+   c :- none;
+   inspect c do outtext ("never") otherwise outtext ("none here");
+   outimage;
+
+   ! The object is evaluated once;
+   begin
+      integer calls;
+      ref (Account) procedure pick;
+      begin
+         calls := calls + 1;
+         pick :- a
+      end;
+      inspect pick do
+      begin
+         deposit (1); deposit (1)
+      end;
+      outint (calls, 2); outfix (a.balance, 2, 8); outimage
+   end;
+end

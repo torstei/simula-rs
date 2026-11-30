@@ -73,7 +73,7 @@ impl Checker {
     fn new_scope(&mut self, kind: ScopeKind, parent: Option<ScopeId>, own_unit: bool) -> ScopeId {
         let id = self.hir.scopes.len();
         let (unit, func) = match kind {
-            ScopeKind::Block => {
+            ScopeKind::Block | ScopeKind::Connect { .. } => {
                 let p = &self.hir.scopes[parent.unwrap()];
                 (if own_unit { id } else { p.unit }, p.func)
             }
@@ -512,6 +512,11 @@ impl Checker {
                         return Some((b, id));
                     }
                 }
+                ScopeKind::Connect { class, .. } => {
+                    if let Some(b) = self.lookup_attr(class, name) {
+                        return Some((b, id));
+                    }
+                }
                 ScopeKind::System => return Builtin::global(name).map(|b| (Binding::Builtin(b), id)),
                 _ => {}
             }
@@ -659,9 +664,70 @@ impl Checker {
             }
             ast::StmtKind::Labeled { label, .. } => return err(label.span, "labels are not supported yet"),
             ast::StmtKind::Goto(_) => return err(span, "goto is not supported yet"),
-            ast::StmtKind::Inspect { .. } => return err(span, "inspect is not supported yet"),
+            ast::StmtKind::Inspect { obj, do_, whens, otherwise } => {
+                return self.inspect(scope, obj, do_.as_deref(), whens, otherwise.as_deref(), span, out)
+            }
         };
         out.push(Stmt { kind, span });
+        Ok(())
+    }
+
+    /// `inspect`, as an assignment of the object to a hidden variable and
+    /// tests of it, each clause's statement in a connection scope.
+    #[allow(clippy::too_many_arguments)]
+    fn inspect(
+        &mut self,
+        scope: ScopeId,
+        obj: &ast::Expr,
+        do_: Option<&ast::Stmt>,
+        whens: &[ast::WhenClause],
+        otherwise: Option<&ast::Stmt>,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> CResult<()> {
+        let o = self.ref_expr(scope, obj)?;
+        let Ty::Ref(Some(stat)) = o.ty else {
+            return err(o.span, "cannot inspect none");
+        };
+        let id = ast::Ident { name: "inspect".into(), span };
+        let var = self.new_var(scope, &id, VarKind::Local, false);
+        self.hir.vars[var].ty = o.ty;
+        let via = self.hir.unit(scope);
+        let var_e = Self::mk(ExprKind::Var { var, via }, o.ty, span);
+        out.push(Stmt { kind: StmtKind::Assign { targets: vec![var_e.clone()], op: AssignOp::Ref, value: o }, span });
+
+        let clause = |c: &mut Self, class: ClassId, body: &ast::Stmt| {
+            let cs = c.new_scope(ScopeKind::Connect { class, var }, Some(scope), false);
+            c.stmts(cs, body)
+        };
+        let mut els = match otherwise {
+            Some(s) => self.stmts(scope, s),
+            None => Vec::new(),
+        };
+        if let Some(d) = do_ {
+            let then = clause(self, stat, d);
+            let cond = Self::mk(
+                ExprKind::Binary { op: BinOp::RefNe, lhs: Box::new(var_e), rhs: Box::new(Self::mk(ExprKind::None, Ty::Ref(None), span)) },
+                Ty::Bool,
+                span,
+            );
+            out.push(Stmt { kind: StmtKind::If { cond, then, els }, span });
+            return Ok(());
+        }
+        // The clauses are tried in order, so build the chain from the end.
+        let mut tests = Vec::new();
+        for w in whens {
+            let (c, _) = self.lookup_class(scope, &w.class)?;
+            if !self.hir.is_subclass(c, stat) && !self.hir.is_subclass(stat, c) {
+                return err(w.class.span, format!("{} can never be in {}", self.ty_name(var_e.ty), w.class.name));
+            }
+            tests.push((c, clause(self, c, &w.body), w.class.span));
+        }
+        for (c, then, wspan) in tests.into_iter().rev() {
+            let cond = Self::mk(ExprKind::In { obj: Box::new(var_e.clone()), class: c }, Ty::Bool, wspan);
+            els = vec![Stmt { kind: StmtKind::If { cond, then, els }, span: wspan }];
+        }
+        out.extend(els);
         Ok(())
     }
 
@@ -859,6 +925,9 @@ impl Checker {
             A::Dot { obj, attr } => self.dot(scope, obj, attr, &[], span)?,
             A::Qua { obj, class } => {
                 let o = self.ref_expr(scope, obj)?;
+                if matches!(o.kind, ExprKind::None) {
+                    return err(span, "'none' cannot be qualified");
+                }
                 let (c, _) = self.lookup_class(scope, class)?;
                 if let Ty::Ref(Some(s)) = o.ty {
                     if !self.hir.is_subclass(s, c) && !self.hir.is_subclass(c, s) {
@@ -1053,6 +1122,9 @@ impl Checker {
             return err(id.span, format!("'{}' is not declared", id.name));
         };
         let via = self.hir.unit(found);
+        if let ScopeKind::Connect { class, var } = self.hir.scopes[found].kind {
+            return self.connected(scope, b, class, var, via, args, id, span);
+        }
         match b {
             Binding::Var(v) => {
                 let x = Self::mk(ExprKind::Var { var: v, via }, self.hir.vars[v].ty, span);
@@ -1061,6 +1133,39 @@ impl Checker {
             Binding::Proc(_) | Binding::Virtual(_) => self.call(scope, b, None, via, args, span),
             Binding::Builtin(f) => self.builtin(scope, f, None, args, span, &id.name),
             Binding::Class(_) => err(id.span, format!("'{}' is a class; use 'new {}'", id.name, id.name)),
+        }
+    }
+
+    /// An attribute of the object inspected in a connection scope.
+    #[allow(clippy::too_many_arguments)]
+    fn connected(
+        &mut self,
+        scope: ScopeId,
+        b: Binding,
+        class: ClassId,
+        var: VarId,
+        via: ScopeId,
+        args: &[ast::Expr],
+        id: &ast::Ident,
+        span: Span,
+    ) -> CResult<Expr> {
+        let vt = self.hir.vars[var].ty;
+        let mut obj = Self::mk(ExprKind::Var { var, via }, vt, span);
+        if let Ty::Ref(Some(stat)) = vt {
+            if stat != class && !self.hir.is_subclass(stat, class) {
+                obj = Self::mk(ExprKind::Qua { obj: Box::new(obj), class }, Ty::Ref(Some(class)), span);
+            }
+        }
+        match b {
+            Binding::Var(v) => {
+                let x = Self::mk(ExprKind::Field { obj: Box::new(obj), var: v }, self.hir.vars[v].ty, span);
+                self.subscripts(scope, x, args, &id.name)
+            }
+            Binding::Proc(_) | Binding::Virtual(_) => {
+                let via = self.hir.unit(scope);
+                self.call(scope, b, Some(obj), via, args, span)
+            }
+            _ => err(id.span, format!("'{}' cannot be used through inspect", id.name)),
         }
     }
 
