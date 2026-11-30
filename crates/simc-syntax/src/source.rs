@@ -17,10 +17,13 @@ impl Span {
     }
 }
 
-/// A source file held as Latin-1 bytes, Simula's character set.
+/// A source file held as Latin-1 bytes, Simula's character set.  Its
+/// spans start at `base`, so that spans of different files can be told
+/// apart.
 pub struct SourceFile {
     pub name: String,
     pub text: Vec<u8>,
+    pub base: u32,
     line_starts: Vec<usize>,
 }
 
@@ -38,7 +41,17 @@ impl SourceFile {
                 line_starts.push(i + 1);
             }
         }
-        SourceFile { name: name.into(), text, line_starts }
+        SourceFile { name: name.into(), text, base: 0, line_starts }
+    }
+
+    /// A source file whose spans start at `base`.
+    pub fn with_base(name: impl Into<String>, raw: Vec<u8>, base: u32) -> SourceFile {
+        SourceFile { base, ..SourceFile::new(name, raw) }
+    }
+
+    /// Whether a span offset lies in this file.
+    pub fn contains(&self, offset: u32) -> bool {
+        offset >= self.base && ((offset - self.base) as usize) <= self.text.len()
     }
 
     pub fn read(path: &Path) -> std::io::Result<SourceFile> {
@@ -47,7 +60,7 @@ impl SourceFile {
 
     /// One-based line and column of a byte offset.
     pub fn line_col(&self, offset: u32) -> (u32, u32) {
-        let offset = offset as usize;
+        let offset = (offset - self.base) as usize;
         let line = match self.line_starts.binary_search(&offset) {
             Ok(i) => i,
             Err(i) => i - 1,

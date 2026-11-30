@@ -79,7 +79,7 @@ pub struct Token {
 }
 
 pub fn lex(file: &SourceFile) -> Result<Vec<Token>, Diagnostics> {
-    let mut lx = Lexer { src: &file.text, pos: 0, out: Vec::new(), diags: Diagnostics::default() };
+    let mut lx = Lexer { src: &file.text, base: file.base as usize, pos: 0, out: Vec::new(), diags: Diagnostics::default() };
     lx.run();
     if lx.diags.is_empty() {
         Ok(lx.out)
@@ -90,6 +90,7 @@ pub fn lex(file: &SourceFile) -> Result<Vec<Token>, Diagnostics> {
 
 struct Lexer<'a> {
     src: &'a [u8],
+    base: usize,
     pos: usize,
     out: Vec<Token>,
     diags: Diagnostics,
@@ -109,11 +110,11 @@ impl<'a> Lexer<'a> {
     }
 
     fn push(&mut self, tok: Tok, start: usize) {
-        self.out.push(Token { tok, span: Span::new(start, self.pos) });
+        self.out.push(Token { tok, span: Span::new(self.base + start, self.base + self.pos) });
     }
 
     fn error(&mut self, start: usize, msg: impl Into<String>) {
-        self.diags.push(Diagnostic::error(Span::new(start, self.pos.max(start + 1)), msg));
+        self.diags.push(Diagnostic::error(Span::new(self.base + start, self.base + self.pos.max(start + 1)), msg));
     }
 
     fn skip_space(&mut self) {

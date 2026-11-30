@@ -380,12 +380,12 @@ impl<'h> Lowerer<'h> {
     fn declare_functions(&mut self) {
         let m = self.m.name.clone();
         for p in &self.hir.procs {
-            let line = self.file.line(p.span.lo);
+            let line = self.src_line(p.span);
             let f = self.placeholder(format!("{}__{}", m, p.c_name), FuncKind::Proc, line);
             self.proc_func.push(f);
         }
         for (i, c) in self.hir.classes.iter().enumerate() {
-            let line = self.file.line(c.span.lo);
+            let line = self.src_line(c.span);
             let body = self.placeholder(
                 format!("{}_body__{}", m, c.c_name),
                 FuncKind::ClassBody { class: i, level: c.depth },
@@ -409,7 +409,7 @@ impl<'h> Lowerer<'h> {
             self.m.classes[i].vtable = vtable;
         }
         for sw in &self.hir.switches {
-            let line = self.file.line(sw.span.lo);
+            let line = self.src_line(sw.span);
             let f = self.placeholder(format!("{}_switch__{}", m, sw.c_name), FuncKind::Proc, line);
             self.switch_func.push(f);
         }
@@ -739,9 +739,21 @@ impl<'h> Lowerer<'h> {
 
     // ---- Statements --------------------------------------------------
 
+    /// The line of a span in the program's source, or 0 for the system
+    /// classes, whose code keeps the line of the statement using it.
+    fn src_line(&self, span: simc_syntax::Span) -> u32 {
+        if self.file.contains(span.lo) {
+            self.file.line(span.lo)
+        } else {
+            0
+        }
+    }
+
     fn line(&self, fx: &mut Fx, span: simc_syntax::Span) {
-        let line = self.file.line(span.lo);
-        fx.emit(Stmt::Line(line));
+        let line = self.src_line(span);
+        if line != 0 {
+            fx.emit(Stmt::Line(line));
+        }
     }
 
     fn stmts(&mut self, fx: &mut Fx, ss: &[hir::Stmt]) {
@@ -1245,7 +1257,7 @@ impl<'h> Lowerer<'h> {
     /// (op 0) or to assign `v` to it (op 1, or 2 for a text value).
     fn thunk(&mut self, e: &hir::Expr, get: &hir::Expr, target: Option<&hir::Expr>, via: ScopeId) -> FuncId {
         let name = format!("{}_thunk{}", self.m.name, self.m.functions.len());
-        let id = self.placeholder(name, FuncKind::Proc, self.file.line(e.span.lo));
+        let id = self.placeholder(name, FuncKind::Proc, self.src_line(e.span));
         let mut fx = self.new_fx(id, via);
         let ty = self.sir_ty(e.ty);
         fx.f.env = Some(Ty::Opaque);

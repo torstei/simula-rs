@@ -48,7 +48,15 @@ impl Diagnostics {
     }
 
     pub fn render(&self, file: &SourceFile) -> String {
-        self.0.iter().map(|d| d.render(file)).collect()
+        self.render_in(&[file])
+    }
+
+    /// Renders each diagnostic against the file its span lies in.
+    pub fn render_in(&self, files: &[&SourceFile]) -> String {
+        self.0
+            .iter()
+            .map(|d| d.render(files.iter().find(|f| f.contains(d.span.lo)).copied().unwrap_or(files[0])))
+            .collect()
     }
 }
 

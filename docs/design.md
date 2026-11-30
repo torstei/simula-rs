@@ -118,9 +118,12 @@ offending text.
 
 `libsimrt`, a small C library with the interface in `simrt.h` below.  It is
 written in C rather than Rust so it is easy to embed in C programs and has no
-Rust runtime to carry.  SIMSET and SIMULATION are written in Simula and
-compiled like any other module; file I/O, `sysin`/`sysout` and the text
-procedures are in C.
+Rust runtime to carry.  SIMSET and SIMULATION are written in Simula
+(`runtime/library.sim`) and declared in a block enclosing any program that
+names them, so their prefixed blocks may stand at any depth; their code
+carries no line numbers of its own, so a run-time error in it names the
+program's line that called it.  Activation statements call a procedure of
+SIMULATION.  File I/O, `sysin`/`sysout` and the text procedures are in C.
 
 ## The intermediate form (SIR)
 

@@ -11,18 +11,35 @@ use simc_syntax::ast::{self, AssignOp, BinOp, Mode, ParamSpec, TypeSpec, UnOp};
 use simc_syntax::{Diagnostic, Diagnostics, Span};
 use std::collections::{HashMap, HashSet};
 
-pub fn check(prog: &ast::Program) -> Result<Hir, Diagnostics> {
+/// The procedure of SIMULATION that activation statements call.
+const ACTIVATE: &str = "simulation__activate";
+
+/// Checks a program.  The declarations of `library`, the system classes,
+/// enclose it when given.
+pub fn check(prog: &ast::Program, library: Option<&ast::Program>) -> Result<Hir, Diagnostics> {
     let mut c = Checker {
         hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), virtuals: Vec::new(), labels: Vec::new(), switches: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
         diags: Diagnostics::default(),
         unit_names: HashMap::new(),
         global_names: HashSet::new(),
         virtual_sig_known: HashSet::new(),
+        library: library.is_some(),
     };
     let system = c.new_scope(ScopeKind::System, None, false);
     let main = c.new_scope(ScopeKind::Main, Some(system), false);
     c.hir.main = main;
-    let body = if prog.block.prefix.is_some() {
+    let body = if let Some(lib) = library {
+        // The system classes are declared in the outermost block, the
+        // program a block inside it.
+        let mut work = Work::default();
+        c.declare(main, &lib.block.decls, &mut work);
+        c.resolve(work.var_types.as_slice(), &work);
+        c.check_bodies(&work);
+        let stmt = ast::Stmt { kind: ast::StmtKind::Block(prog.block.clone()), span: prog.block.span };
+        let mut out = Vec::new();
+        c.stmt(main, &stmt, &mut out);
+        out
+    } else if prog.block.prefix.is_some() {
         let mut out = Vec::new();
         if let Err(d) = c.prefixed_block(main, &prog.block, &mut out) {
             c.diags.push(d);
@@ -49,6 +66,8 @@ struct Checker {
     /// Virtuals whose parameters are settled, by an `is` clause or by the
     /// first matching declaration.
     virtual_sig_known: HashSet<VirtId>,
+    /// Whether the system classes are declared, in the main scope.
+    library: bool,
 }
 
 /// What pass 1 created and passes 2 and 3 must finish.
@@ -300,8 +319,12 @@ impl Checker {
     }
 
     fn resolve(&mut self, var_types: &[(VarId, &TypeSpec)], work: &Work) {
-        // Prefixes first, since types may name attributes of prefixes.
-        for (id, cd, _) in &work.classes {
+        // Prefixes first, since types may name attributes of prefixes; an
+        // enclosing class before the classes in its body, which may take
+        // their prefixes from its own prefix's attributes.
+        let mut in_order: Vec<_> = work.classes.iter().collect();
+        in_order.sort_by_key(|(id, _, _)| *id);
+        for (id, cd, _) in in_order {
             if let Some(p) = &cd.prefix {
                 let parent = self.hir.classes[*id].parent;
                 match self.lookup(parent, &p.name) {
@@ -716,6 +739,34 @@ impl Checker {
                 return self.stmt_inner(scope, stmt, out);
             }
             ast::StmtKind::Goto(target) => StmtKind::Goto(self.label_expr(scope, target)?),
+            ast::StmtKind::Activate { reactivate, obj, how } => {
+                // A call of SIMULATION's activation procedure: (reactivate,
+                // process, code, time, other process, prior), the code being
+                // 0 direct, 1 at, 2 delay, 3 before, 4 after.
+                let lit = |kind| ast::Expr { kind, span };
+                let none = lit(ast::ExprKind::None);
+                let zero = lit(ast::ExprKind::Int(0));
+                let (code, time, other, prior) = match how {
+                    ast::Activation::Direct => (0, zero, none, false),
+                    ast::Activation::At { time, prior } => (1, time.clone(), none, *prior),
+                    ast::Activation::Delay { time, prior } => (2, time.clone(), none, *prior),
+                    ast::Activation::Before(y) => (3, zero, y.clone(), false),
+                    ast::Activation::After(y) => (4, zero, y.clone(), false),
+                };
+                let args = [
+                    lit(ast::ExprKind::Bool(*reactivate)),
+                    obj.clone(),
+                    lit(ast::ExprKind::Int(code)),
+                    time,
+                    other,
+                    lit(ast::ExprKind::Bool(prior)),
+                ];
+                let id = ast::Ident { name: ACTIVATE.into(), span };
+                if self.lookup(scope, ACTIVATE).is_none() {
+                    return err(span, "an activation statement must be inside a block prefixed by SIMULATION");
+                }
+                StmtKind::Expr(self.name(scope, &id, &args, span)?)
+            }
             ast::StmtKind::Inspect { obj, do_, whens, otherwise } => {
                 return self.inspect(scope, obj, do_.as_deref(), whens, otherwise.as_deref(), span, out)
             }
@@ -729,7 +780,8 @@ impl Checker {
     fn prefixed_block(&mut self, scope: ScopeId, b: &ast::Block, out: &mut Vec<Stmt>) -> CResult<()> {
         let (p, args) = b.prefix.as_ref().unwrap();
         let (pc, found) = self.lookup_class(scope, p)?;
-        if self.hir.unit(found) != self.hir.unit(scope) {
+        let system_class = self.library && found == self.hir.main;
+        if self.hir.unit(found) != self.hir.unit(scope) && !system_class {
             return err(p.span, format!("'{}' is not declared in the same block, so it cannot prefix this block", p.name));
         }
         let id = self.hir.classes.len();

@@ -1,0 +1,8 @@
+  1  2  3  4  5    5
+  1  2  4  5    4
+ 10  3 20    3
+  5  1  2  4    4
+first has no pred
+prev reaches the head
+    0
+a empty, b not

@@ -1,0 +1,15 @@
+begin
+   integer n;
+   Simulation begin
+      Process class P;
+      begin
+         hold(1)
+      end;
+      ref(P) x;
+      x :- new P;
+      n := 1;
+      outtext("before"); outimage;
+      outfix(x.evtime, 2, 6); outimage;
+      outtext("not reached"); outimage
+   end
+end

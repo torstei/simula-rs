@@ -1,0 +1,98 @@
+Simulation begin
+   ref(Head) queue;
+   ref(Server) srv;
+   real busy, busysince, load;
+   integer served;
+
+   procedure report(t); text t;
+   begin
+      outfix(time, 2, 7); outtext("  "); outtext(t); outimage
+   end;
+
+   Process class Customer(id, work); integer id; real work;
+   begin
+      report("arrive");
+      into(queue);
+      if srv.idle then activate srv;
+      passivate;
+      report("leave");
+      served := served + 1
+   end;
+
+   Process class Server;
+   begin
+      ref(Customer) c;
+      while true do
+      begin
+         if queue.empty then
+         begin
+            report("server idle");
+            passivate
+         end;
+         c :- queue.first;
+         c.out;
+         accum(busy, busysince, load, 1);
+         hold(c.work);
+         accum(busy, busysince, load, -1);
+         activate c
+      end
+   end;
+
+   Process class Ticker(n); integer n;
+   begin
+      integer i;
+      for i := 1 step 1 until n do
+      begin
+         report("tick");
+         hold(2.5)
+      end
+   end;
+
+   ref(Ticker) tk;
+   ref(Process) p, q;
+
+   queue :- new Head;
+   srv :- new Server;
+   activate new Customer(1, 3.0);
+   activate new Customer(2, 1.5) delay 1;
+   activate new Customer(3, 2.0) at 2;
+   tk :- new Ticker(3);
+   activate tk delay 0.5;
+   hold(4);
+   report("main at 4");
+   outint(queue.cardinal, 3); outimage;
+   p :- new Customer(4, 0.5);
+   activate p at time + 10;
+   q :- new Customer(5, 0.5);
+   activate q before p;
+   outfix(q.evtime, 2, 7); outfix(p.evtime, 2, 7); outimage;
+   if q.nextev == p then outtext("q then p") else outtext("wrong order");
+   outimage;
+   reactivate q delay 1 prior;
+   outfix(q.evtime, 2, 7); outimage;
+   cancel(p);
+   if p.idle then outtext("p cancelled"); outimage;
+   reactivate p after q;
+   hold(20);
+   report("main at 24");
+   outint(served, 3); outimage;
+   accum(busy, busysince, load, 0);
+   outfix(busy, 2, 8); outimage;
+   if tk.terminated then outtext("ticker terminated"); outimage;
+   begin
+      ref(Head) h;
+      ref(Link) l;
+      integer k;
+      h :- new Head;
+      for k := 1 step 1 until 4 do new Link.into(h);
+      outint(h.cardinal, 3);
+      l :- h.first.suc;
+      l.out;
+      l.precede(h.first);
+      outint(h.cardinal, 3);
+      h.clear;
+      outint(h.cardinal, 3);
+      if h.empty then outtext(" empty");
+      outimage
+   end
+end
