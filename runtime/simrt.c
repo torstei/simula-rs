@@ -1,4 +1,7 @@
-/* simrt.c -- run-time system for compiled Simula.  */
+/* simrt.c -- run-time system for compiled Simula.
+   Copyright (C) 2026 Torstein Tauno Svendsen
+   SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
+   See EXCEPTION in this directory.  */
 
 #include "simrt.h"
 

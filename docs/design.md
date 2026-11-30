@@ -456,13 +456,16 @@ LLVM tools become worth the dependency.
 Step 4 and getting `goto` right in every case are the hard parts; the rest is
 well-trodden compiler work.
 
+## Licences
+
+The compiler is GPL-2.0-or-later.  The runtime is GPL-2.0-or-later with the
+libgcc linking exception (`runtime/EXCEPTION`), and the C that simc generates
+is not covered by the GPL, so compiled programs can carry any licence.
+
 ## Open questions
 
 - **Stack switching**: hand-written assembly for x86-64 and ARM64 (about 30
   lines each) or a small library such as minicoro.
-- **Licences**: GPL-2.0-or-later for the compiler fits the rest of the work;
-  the runtime could use a licence that lets compiled programs choose their
-  own (LGPL, or GPL with a runtime exception, as GCC's libraries do).
 - **Name**: `simula-rs` is a working name.
 
 ## Prior art
