@@ -33,6 +33,12 @@ Useful options:
 | `-g`, `-O LEVEL` | passed to the C compiler |
 | `--keep-c` | keep the generated C next to the executable |
 
+### Texts and characters
+
+Texts are bytes, as in cim: UTF-8 in the source stays UTF-8 in the program's
+texts and output, a `character` is a byte, and `length` counts bytes.
+Unlike cim, simc accepts any UTF-8 in text constants.
+
 ### Modules
 
 A module is a file of class and procedure declarations, compiled separately

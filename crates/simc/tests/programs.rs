@@ -58,9 +58,10 @@ fn programs_match_cim() {
             .map(|t| t.lines().map(String::from).collect())
             .unwrap_or_default();
         let run = runner(&exe).args(&args).stdin(stdin).output().unwrap();
-        let expected = std::fs::read_to_string(src.with_extension("expected")).unwrap_or_default();
-        let actual = String::from_utf8_lossy(&run.stdout);
-        if actual != expected {
+        // Bytes: a text cut in the middle of a UTF-8 character is not UTF-8.
+        let expected = std::fs::read(src.with_extension("expected")).unwrap_or_default();
+        if run.stdout != expected {
+            let (expected, actual) = (String::from_utf8_lossy(&expected), String::from_utf8_lossy(&run.stdout));
             failures.push(format!("{}: output differs\n--- expected\n{}--- actual\n{}", name, expected, actual));
         }
         let stderr = String::from_utf8_lossy(&run.stderr);
@@ -184,9 +185,9 @@ fn modules_match_cim() {
             continue;
         }
         let run = runner(&dir.join("main")).current_dir(&dir).output().unwrap();
-        let expected = std::fs::read_to_string(case.join("main.expected")).unwrap_or_default();
-        let actual = String::from_utf8_lossy(&run.stdout);
-        if actual != expected || !run.status.success() {
+        let expected = std::fs::read(case.join("main.expected")).unwrap_or_default();
+        if run.stdout != expected || !run.status.success() {
+            let (expected, actual) = (String::from_utf8_lossy(&expected), String::from_utf8_lossy(&run.stdout));
             failures.push(format!("{}: output differs\n--- expected\n{}--- actual\n{}{}", name, expected, actual, String::from_utf8_lossy(&run.stderr)));
         }
     }
