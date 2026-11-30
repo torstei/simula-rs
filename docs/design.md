@@ -194,14 +194,19 @@ Terminator
 What lowering decides, so neither backend has to:
 
 - **Frame placement**, by escape analysis.
-- **Call by name**: each `name` argument becomes a `MakeClosure` of a generated
-  thunk; a thunk for a simple variable returns its address, so assignment
-  through a name parameter is a load and a store.
+- **Call by name**: each `name` argument becomes a generated thunk paired with
+  the caller's frame.  The thunk gets the actual parameter's value or assigns
+  to it, converting between the formal's type and the actual's, so the callee
+  needs no knowledge of the actual.
 - **`inner` and prefixed blocks**: `New` calls the first level's body; each
   level calls `Inner` where the source has `inner`, or at its end.
 - **Virtual procedures**: `CallVirtual` with a slot number.
-- **Non-local jumps**: labels reached from inner procedures or objects become
-  unwind points; other jumps stay `Jump`.
+- **Non-local jumps**: a jump to a label of the same function stays `Jump`,
+  popping the unwind records of blocks it leaves.  A block activation whose
+  labels are reached from other functions -- inner procedures, class bodies,
+  switches, label parameters -- becomes an unwind point; it keeps its
+  variables in its frame so that they survive the `longjmp`.  A switch is a
+  function from the subscript to a label value.
 - **Coroutine operations**: `detach`, `resume(x)` and `call(x)` become runtime
   calls; `may_detach` tells `New` whether the object gets its own stack.
 
@@ -327,13 +332,16 @@ void *sim_array_elem (sim_array *a, const sim_int *index);  /* checked */
 /* ---- Procedures as values, and call by name -------------------------- */
 
 typedef struct { void *fn; void *env; } sim_closure;
+typedef struct { void (*fn) (void); void *env; } sim_name;  /* T fn (env, op, T) */
 
 /* ---- Non-local jumps -------------------------------------------------- */
 
-typedef struct sim_unwind sim_unwind;     /* wraps a jmp_buf */
-void sim_unwind_push (sim_unwind *u, void *frame, const int *labels);
+typedef struct { void *frame; int index; } sim_label;
+typedef struct sim_unwind sim_unwind;     /* frame, jmp_buf, previous */
+void sim_unwind_push (sim_unwind *u, void *frame);
 void sim_unwind_pop (sim_unwind *u);
-_Noreturn void sim_goto (void *frame, int label);
+_Noreturn void sim_goto (sim_label l);    /* longjmp to l.frame's record */
+int sim_label_index (void);               /* after the longjmp: which label */
 
 /* ---- Memory ---------------------------------------------------------- */
 

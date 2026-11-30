@@ -52,6 +52,8 @@ fn ty(m: &Module, t: Ty) -> String {
         Ty::Array => "Array".into(),
         Ty::Label => "Label".into(),
         Ty::Unwind => "Unwind".into(),
+        Ty::Name => "Name".into(),
+        Ty::Opaque => "Opaque".into(),
         Ty::Void => "Void".into(),
     }
 }
@@ -185,6 +187,8 @@ impl Printer<'_> {
             }
             Value::Cond(c, t, e) => format!("(if {} then {} else {})", self.val(c), self.val(t), self.val(e)),
             Value::Label { frame, index } => format!("Label({}, {})", self.val(frame), index),
+            Value::MakeName { f, env } => format!("Name({}, {})", self.m.functions[*f].name, self.val(env)),
+            Value::CallName { name, op, arg, .. } => format!("CallName {} ({}, {})", self.val(name), op, self.val(arg)),
         }
     }
 }

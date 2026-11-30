@@ -347,6 +347,9 @@ impl Checker {
         for &(v, prm) in &work.params {
             let scope = self.hir.vars[v].scope;
             match self.param(scope, prm) {
+                Ok((_, ParamMode::Name)) if matches!(self.hir.scopes[scope].kind, ScopeKind::Class(_)) => {
+                    self.error(prm.name.span, "a class parameter cannot be called by name");
+                }
                 Ok((ty, mode)) => {
                     self.hir.vars[v].ty = ty;
                     self.hir.vars[v].kind = VarKind::Param(mode);
@@ -471,11 +474,11 @@ impl Checker {
             ParamSpec::Simple(ts) => self.type_spec(scope, ts)?,
             ParamSpec::Array(ts) => self.array_type(scope, ts.as_ref())?,
             ParamSpec::Proc(..) => return err(p.name.span, "procedure parameters are not supported yet"),
-            ParamSpec::Label => return err(p.name.span, "label parameters are not supported yet"),
+            ParamSpec::Label => Ty::Label,
             ParamSpec::Switch => return err(p.name.span, "switch parameters are not supported yet"),
         };
         let mode = match p.mode {
-            Mode::Name => return err(p.name.span, "name parameters are not supported yet"),
+            Mode::Name => ParamMode::Name,
             Mode::Value => {
                 if ty.is_ref() {
                     return err(p.name.span, "a reference parameter cannot be called by value");
@@ -929,7 +932,8 @@ impl Checker {
         let x = self.expr(scope, e)?;
         match x.kind {
             _ if matches!(x.ty, Ty::Array(_)) => err(e.span, "an array cannot be assigned to"),
-            ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } => Ok(x),
+            _ if x.ty == Ty::Label => err(e.span, "a label cannot be assigned to"),
+            ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::NameParam { .. } => Ok(x),
             _ => err(e.span, "this cannot be assigned to"),
         }
     }
@@ -1172,7 +1176,24 @@ impl Checker {
         let mut out = Vec::new();
         for (&p, a) in params.iter().zip(args) {
             let x = self.expr(scope, a)?;
-            out.push(self.coerce(x, self.hir.vars[p].ty)?);
+            let (ty, kind) = (self.hir.vars[p].ty, self.hir.vars[p].kind);
+            if kind != VarKind::Param(ParamMode::Name) {
+                out.push(self.coerce(x, ty)?);
+                continue;
+            }
+            let assignable = matches!(
+                x.kind,
+                ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::NameParam { .. }
+            ) && !matches!(x.ty, Ty::Array(_) | Ty::Label);
+            let target = if assignable {
+                self.check_assignable(ty, x.ty, x.span)?;
+                Some(Box::new(x.clone()))
+            } else {
+                None
+            };
+            let span = x.span;
+            let get = Box::new(self.coerce(x, ty)?);
+            out.push(Self::mk(ExprKind::Thunk { get, target, via: self.hir.unit(scope) }, ty, span));
         }
         Ok(out)
     }
@@ -1188,7 +1209,12 @@ impl Checker {
         }
         match b {
             Binding::Var(v) => {
-                let x = Self::mk(ExprKind::Var { var: v, via }, self.hir.vars[v].ty, span);
+                let kind = if self.hir.vars[v].kind == VarKind::Param(ParamMode::Name) {
+                    ExprKind::NameParam { var: v, via }
+                } else {
+                    ExprKind::Var { var: v, via }
+                };
+                let x = Self::mk(kind, self.hir.vars[v].ty, span);
                 self.subscripts(scope, x, args, &id.name)
             }
             Binding::Proc(_) | Binding::Virtual(_) => self.call(scope, b, None, via, args, span),

@@ -182,7 +182,7 @@ impl<'h> Lowerer<'h> {
                 self.has_nested.insert(self.hir.parent_unit(s).unwrap());
             }
         }
-        let mut uses = Uses { hir: self.hir, vars: Vec::new(), nonlocal: HashSet::new() };
+        let mut uses = Uses { hir: self.hir, vars: Vec::new(), nonlocal: HashSet::new(), thunk_units: Vec::new() };
         uses.stmts(&self.hir.main_body, self.hir.main);
         for p in &self.hir.procs {
             uses.stmts(&p.body, p.scope);
@@ -203,7 +203,8 @@ impl<'h> Lowerer<'h> {
                 uses.expr(e, ELSEWHERE);
             }
         }
-        let Uses { vars, nonlocal, .. } = uses;
+        let Uses { vars, nonlocal, thunk_units, .. } = uses;
+        self.has_nested.extend(thunk_units);
         for (var, from) in vars {
             let vu = self.hir.vars[var].unit;
             if self.hir.scopes[vu].func != from && !matches!(self.hir.scopes[vu].kind, ScopeKind::Class(_)) {
@@ -243,6 +244,16 @@ impl<'h> Lowerer<'h> {
             hir::Ty::Array(_) => Ty::Array,
             hir::Ty::Label => Ty::Label,
             hir::Ty::Void => Ty::Void,
+        }
+    }
+
+    /// The SIR type of a variable's storage: a thunk for a name parameter.
+    fn var_ty(&self, v: VarId) -> Ty {
+        let var = &self.hir.vars[v];
+        if var.kind == VarKind::Param(hir::ParamMode::Name) {
+            Ty::Name
+        } else {
+            self.sir_ty(var.ty)
         }
     }
 
@@ -301,7 +312,7 @@ impl<'h> Lowerer<'h> {
             for (v, var) in self.hir.vars.iter().enumerate() {
                 if var.unit == u && self.captured.contains(&v) {
                     self.var_field.insert(v, fields.len());
-                    fields.push((var.c_name.clone(), FieldKind::Value(self.sir_ty(var.ty))));
+                    fields.push((var.c_name.clone(), FieldKind::Value(self.var_ty(v))));
                 }
             }
             self.m.structs[st].fields = fields;
@@ -460,7 +471,7 @@ impl<'h> Lowerer<'h> {
         }
         for (i, &p) in params.iter().enumerate() {
             let var = &self.hir.vars[p];
-            fx.f.params.push((var.c_name.clone(), self.sir_ty(var.ty)));
+            fx.f.params.push((var.c_name.clone(), self.var_ty(p)));
             if self.captured.contains(&p) {
                 let place = self.unit_var_place(fx, p);
                 fx.emit(Stmt::Assign(place, Value::Use(Place::Param(i))));
@@ -826,18 +837,9 @@ impl<'h> Lowerer<'h> {
             }
         }
         for (v, var) in self.hir.vars.iter().enumerate() {
-            if var.scope == scope {
+            if var.scope == scope && var.ty != hir::Ty::Void {
                 let place = self.var_place(fx, v, var.unit);
-                let zero = match var.ty {
-                    hir::Ty::Int => Value::Int(0),
-                    hir::Ty::Real => Value::Real(0.0),
-                    hir::Ty::Bool => Value::Bool(false),
-                    hir::Ty::Char => Value::Char(0),
-                    hir::Ty::Text => Value::Notext,
-                    hir::Ty::Ref(_) | hir::Ty::Array(_) => Value::Null,
-                    hir::Ty::Label | hir::Ty::Void => continue,
-                };
-                fx.emit(Stmt::Assign(place, zero));
+                fx.emit(Stmt::Assign(place, self.zero(var.ty)));
             }
         }
         self.make_arrays(fx, scope);
@@ -899,6 +901,14 @@ impl<'h> Lowerer<'h> {
 
     /// Stores `v` (of HIR type `from`) into `target`.
     fn store(&mut self, fx: &mut Fx, target: &hir::Expr, op: AssignOp, v: Value, from: hir::Ty) {
+        if let hir::ExprKind::NameParam { var, via } = target.kind {
+            let name = Value::Use(self.var_place(fx, var, via));
+            let v = self.convert(v, from, target.ty);
+            let code = if op == AssignOp::Value && target.ty == hir::Ty::Text { 2 } else { 1 };
+            let call = Value::CallName { name: Box::new(name), ty: self.sir_ty(target.ty), op: code, arg: Box::new(v) };
+            fx.emit(Stmt::Eval(call));
+            return;
+        }
         let p = self.place(fx, target);
         let v = self.convert(v, from, target.ty);
         if op == AssignOp::Value && target.ty == hir::Ty::Text {
@@ -985,7 +995,7 @@ impl<'h> Lowerer<'h> {
                     fx.terminate(Term::Jump(test));
                     fx.switch_to(test);
                     let ty = self.sir_ty(var.ty);
-                    let cur = Value::Use(self.place(fx, var));
+                    let cur = self.expr(fx, var);
                     let u = self.expr(fx, until);
                     // With a constant step the test is a plain comparison;
                     // otherwise (v - until) * sign(step) <= 0, the step
@@ -1009,10 +1019,10 @@ impl<'h> Lowerer<'h> {
                     fx.terminate(Term::Jump(body_b));
                     fx.switch_to(cont);
                     self.line(fx, s.span);
-                    let p = self.place(fx, var);
+                    let cur = self.expr(fx, var);
                     let stv = self.expr(fx, step);
-                    let sum = Value::Binop(BinOp::Add, Box::new(Value::Use(p.clone())), Box::new(stv));
-                    fx.emit(Stmt::Assign(p, sum));
+                    let sum = Value::Binop(BinOp::Add, Box::new(cur), Box::new(stv));
+                    self.store(fx, var, AssignOp::Value, sum, var.ty);
                     fx.terminate(Term::Jump(test));
                 }
             }
@@ -1038,10 +1048,17 @@ impl<'h> Lowerer<'h> {
             (hir::Ty::Real, hir::Ty::Int) => rt("sim_round", vec![v]),
             (hir::Ty::Ref(_), hir::Ty::Ref(_)) => {
                 if matches!(v, Value::Null) {
-                    v
-                } else {
-                    Value::Cast(self.sir_ty(to), Box::new(v))
+                    return v;
                 }
+                // Narrowing happens only where a name parameter assigns
+                // to its actual; elsewhere the checker inserts `qua`.
+                let v = match (from, to) {
+                    (hir::Ty::Ref(Some(a)), hir::Ty::Ref(Some(b))) if !self.hir.is_subclass(a, b) => {
+                        rt("sim_qua", vec![v, Value::ClassDesc(b)])
+                    }
+                    _ => v,
+                };
+                Value::Cast(self.sir_ty(to), Box::new(v))
             }
             _ => v,
         }
@@ -1100,7 +1117,7 @@ impl<'h> Lowerer<'h> {
                     None => self.unit_ptr(fx, *via),
                 };
                 let o = fx.spill(Value::Cast(Ty::Object, Box::new(o)), Ty::Object);
-                let params: Vec<Ty> = v.params.iter().map(|&p| self.sir_ty(self.hir.vars[p].ty)).collect();
+                let params: Vec<Ty> = v.params.iter().map(|&p| self.var_ty(p)).collect();
                 let result = self.sir_ty(v.result);
                 let slot = v.slot;
                 let vparams = v.params.clone();
@@ -1175,6 +1192,17 @@ impl<'h> Lowerer<'h> {
                 Value::use_local(tmp)
             }
             E::Builtin { f, args } => self.builtin(fx, *f, args, e.ty),
+            E::NameParam { var, via } => {
+                let name = Value::Use(self.var_place(fx, *var, *via));
+                let ty = self.sir_ty(e.ty);
+                let zero = self.zero(e.ty);
+                Value::CallName { name: Box::new(name), ty, op: 0, arg: Box::new(zero) }
+            }
+            E::Thunk { get, target, via } => {
+                let f = self.thunk(e, get, target.as_deref(), *via);
+                let env = self.unit_ptr(fx, *via);
+                Value::MakeName { f, env: Box::new(Value::Cast(Ty::Opaque, Box::new(env))) }
+            }
             E::Label { label, via } => {
                 Value::Label { frame: Box::new(self.unit_ptr(fx, *via)), index: self.label_index[label] }
             }
@@ -1185,6 +1213,66 @@ impl<'h> Lowerer<'h> {
                 let i = self.expr(fx, index);
                 Value::Call { f: self.switch_func[*switch], env: Some(Box::new(env)), args: vec![i] }
             }
+        }
+    }
+
+    /// A thunk for the actual of a name parameter: `T f(void *env, sim_int
+    /// op, T v)`, evaluating the actual in the unit `via` to get its value
+    /// (op 0) or to assign `v` to it (op 1, or 2 for a text value).
+    fn thunk(&mut self, e: &hir::Expr, get: &hir::Expr, target: Option<&hir::Expr>, via: ScopeId) -> FuncId {
+        let name = format!("{}_thunk{}", self.m.name, self.m.functions.len());
+        let id = self.placeholder(name, FuncKind::Proc, self.file.line(e.span.lo));
+        let mut fx = self.new_fx(id, via);
+        let ty = self.sir_ty(e.ty);
+        fx.f.env = Some(Ty::Opaque);
+        fx.f.params = vec![("_op".into(), Ty::Int), ("_v".into(), ty)];
+        fx.f.result = ty;
+        let own = self.cast_ptr(Value::Use(Place::Env), self.unit_struct[&via]);
+        fx.parent = self.hir.parent_unit(via).map(|_| self.outer_of(own.clone(), via));
+        fx.own = Some(own);
+        let op = Value::Use(Place::Param(0));
+        let v = Value::Use(Place::Param(1));
+        let (bget, bset) = (fx.new_block(), fx.new_block());
+        fx.terminate(Term::Branch(Value::Binop(BinOp::Eq, Box::new(op.clone()), Box::new(Value::Int(0))), bget, bset));
+        fx.switch_to(bget);
+        let g = self.expr(&mut fx, get);
+        fx.terminate(Term::Return(Some(g)));
+        fx.switch_to(bset);
+        match target {
+            Some(t) if e.ty == hir::Ty::Text => {
+                let (bval, bref) = (fx.new_block(), fx.new_block());
+                fx.terminate(Term::Branch(Value::Binop(BinOp::Eq, Box::new(op), Box::new(Value::Int(2))), bval, bref));
+                fx.switch_to(bval);
+                self.store(&mut fx, t, AssignOp::Value, v.clone(), e.ty);
+                fx.terminate(Term::Return(Some(v.clone())));
+                fx.switch_to(bref);
+                self.store(&mut fx, t, AssignOp::Ref, v.clone(), e.ty);
+            }
+            Some(t) => {
+                let aop = if e.ty.is_ref() { AssignOp::Ref } else { AssignOp::Value };
+                self.store(&mut fx, t, aop, v.clone(), e.ty);
+            }
+            None => {
+                fx.emit(Stmt::Eval(rt("sim_name_assign_error", vec![])));
+                fx.terminate(Term::Unreachable);
+            }
+        }
+        fx.terminate(Term::Return(Some(v)));
+        self.m.functions[id] = fx.f;
+        id
+    }
+
+    /// The initial value of a variable of the type.
+    fn zero(&self, t: hir::Ty) -> Value {
+        match t {
+            hir::Ty::Int => Value::Int(0),
+            hir::Ty::Real => Value::Real(0.0),
+            hir::Ty::Bool => Value::Bool(false),
+            hir::Ty::Char => Value::Char(0),
+            hir::Ty::Text => Value::Notext,
+            hir::Ty::Ref(_) | hir::Ty::Array(_) => Value::Null,
+            hir::Ty::Label => Value::Label { frame: Box::new(Value::Null), index: 0 },
+            hir::Ty::Void => unreachable!("no value of type void"),
         }
     }
 
@@ -1411,7 +1499,7 @@ fn step_sign(e: &hir::Expr) -> Option<i32> {
     }
 }
 
-/// A function other than any unit's own: a switch.
+/// A function other than any unit's own: a switch or a thunk.
 const ELSEWHERE: ScopeId = usize::MAX;
 
 /// Variable uses, each with the function (named by its unit) using it, and
@@ -1420,6 +1508,8 @@ struct Uses<'h> {
     hir: &'h Hir,
     vars: Vec<(VarId, ScopeId)>,
     nonlocal: HashSet<hir::LabelId>,
+    /// The units that thunks take as environment.
+    thunk_units: Vec<ScopeId>,
 }
 
 impl Uses<'_> {
@@ -1508,6 +1598,14 @@ impl Uses<'_> {
                 self.nonlocal.insert(*label);
             }
             E::SwitchElem { index, .. } => self.expr(index, func),
+            E::NameParam { var, .. } => self.vars.push((*var, func)),
+            E::Thunk { get, target, via } => {
+                self.thunk_units.push(*via);
+                self.expr(get, ELSEWHERE);
+                if let Some(t) = target {
+                    self.expr(t, ELSEWHERE);
+                }
+            }
             _ => {}
         }
     }

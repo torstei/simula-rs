@@ -87,6 +87,8 @@ impl<'a> Emitter<'a> {
             Ty::Array => "sim_array *".into(),
             Ty::Label => "sim_label".into(),
             Ty::Unwind => "sim_unwind".into(),
+            Ty::Name => "sim_name".into(),
+            Ty::Opaque => "void *".into(),
             Ty::Void => "void".into(),
         }
     }
@@ -116,8 +118,8 @@ impl<'a> Emitter<'a> {
             Ty::Real => "0.0",
             Ty::Bool => "false",
             Ty::Text => "SIM_NOTEXT",
-            Ty::Ptr(_) | Ty::Object | Ty::Array => "NULL",
-            Ty::Frame(_) | Ty::Label | Ty::Unwind => "{ 0 }",
+            Ty::Ptr(_) | Ty::Object | Ty::Array | Ty::Opaque => "NULL",
+            Ty::Frame(_) | Ty::Label | Ty::Unwind | Ty::Name => "{ 0 }",
             Ty::Void => "",
         }
     }
@@ -283,6 +285,7 @@ impl<'a> Emitter<'a> {
                 FieldKind::Outer(_) | FieldKind::Value(Ty::Ptr(_) | Ty::Object | Ty::Array) => out.push(path),
                 FieldKind::Value(Ty::Text) => out.push(format!("{}.obj", path)),
                 FieldKind::Value(Ty::Label) => out.push(format!("{}.frame", path)),
+                FieldKind::Value(Ty::Name) => out.push(format!("{}.env", path)),
                 _ => {}
             }
         }
@@ -518,6 +521,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             Value::Cast(t, _) => Some(*t),
             Value::Call { f, .. } => Some(self.m().functions[*f].result),
             Value::CallVirtual { result, .. } => Some(*result),
+            Value::CallName { ty, .. } => Some(*ty),
             Value::Runtime { name: "sim_chk" | "sim_qua", .. } => Some(Ty::Object),
             _ => None,
         }
@@ -668,6 +672,14 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 paren(format!("{} ? {} : {}", self.val(c, true), self.val(t, true), self.val(e, true)))
             }
             Value::Label { frame, index } => format!("(sim_label) {{ (void *) {}, {} }}", self.val(frame, true), index),
+            Value::MakeName { f, env } => {
+                format!("(sim_name) {{ (void (*) (void)) {}, {} }}", self.m().functions[*f].name, self.val(env, false))
+            }
+            Value::CallName { name, ty, op, arg } => {
+                let t = self.e.ty(*ty);
+                let n = self.val(name, true);
+                format!("(({} (*) (void *, sim_int, {})) {}.fn) ({}.env, {}, {})", t, t, n, n, op, self.val(arg, false))
+            }
         }
     }
 }

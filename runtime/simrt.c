@@ -969,6 +969,15 @@ sim_switch_index (sim_int i, sim_int n)
   return i - 1;
 }
 
+/* ---- Name parameters ------------------------------------------------- */
+
+void
+sim_name_assign_error (void)
+{
+  sim_error ("assignment to a name parameter whose actual parameter "
+	     "is not a variable");
+}
+
 /* ---- Starting up ------------------------------------------------------- */
 
 void

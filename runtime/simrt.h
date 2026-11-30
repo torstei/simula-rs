@@ -210,6 +210,19 @@ int sim_label_index (void);
 /* The zero-based element of a switch of n elements, checked.  */
 sim_int sim_switch_index (sim_int i, sim_int n);
 
+/* ---- Name parameters ------------------------------------------------- */
+
+/* A name parameter: a thunk `T fn (void *env, sim_int op, T v)` that gets
+   the actual parameter's value (op 0) or assigns v to it (op 1, or 2 for a
+   text value assignment), evaluated in env.  */
+typedef struct
+{
+  void (*fn) (void);
+  void *env;
+} sim_name;
+
+_Noreturn void sim_name_assign_error (void);
+
 /* ---- Memory ---------------------------------------------------------- */
 
 void *sim_alloc (size_t size, const uint32_t *ref_offsets);	/* zeroed */

@@ -1,0 +1,127 @@
+begin
+   integer i, j, calls;
+   real r;
+   integer array a(1:5);
+   real array m(1:3, 1:3);
+   text t;
+   ref(Node) head;
+
+   class Node(val); integer val;
+   begin
+      ref(Node) next;
+   end;
+
+   ! Jensen's device: the term is evaluated afresh for each value of k;
+   real procedure sum(k, lo, hi, term); name k, term; integer k, lo, hi; real term;
+   begin
+      real s;
+      k := lo;
+      while k <= hi do
+      begin
+         s := s + term;
+         k := k + 1
+      end;
+      sum := s
+   end;
+
+   procedure swap(x, y); name x, y; integer x, y;
+   begin
+      integer tmp;
+      tmp := x; x := y; y := tmp
+   end;
+
+   procedure inc(x); name x; real x;
+   x := x + 1.6;
+
+   integer procedure count;
+   begin
+      calls := calls + 1;
+      count := calls
+   end;
+
+   procedure twice(x); name x; integer x;
+   begin
+      outint(x, 4); outint(x, 4); outimage
+   end;
+
+   procedure passon(x); name x; integer x;
+   begin
+      twice(x);
+      x := 99
+   end;
+
+   procedure settext(s); name s; text s;
+   begin
+      s :- copy("new text");
+      s := "NEW"
+   end;
+
+   procedure fill(b, n); name b; integer array b; integer n;
+   begin
+      integer k;
+      for k := 1 step 1 until n do b(k) := k * k
+   end;
+
+   procedure link(p, v); name p; ref(Node) p; integer v;
+   begin
+      ref(Node) x;
+      x :- new Node(v);
+      x.next :- p;
+      p :- x
+   end;
+
+   procedure jump(l, b); label l; boolean b;
+   begin
+      if b then goto l;
+      outtext("no jump"); outimage
+   end;
+
+   procedure jumpname(l); name l; label l;
+   goto l;
+
+   for i := 1 step 1 until 5 do a(i) := i;
+   outfix(sum(i, 1, 5, a(i)), 1, 6); outimage;
+   outfix(sum(i, 1, 4, i * i), 1, 6); outimage;
+   for i := 1 step 1 until 3 do
+      for j := 1 step 1 until 3 do
+         m(i, j) := i * 10 + j;
+   outfix(sum(i, 1, 3, sum(j, 1, 3, m(i, j))), 1, 8); outimage;
+
+   i := 3; j := 7;
+   swap(i, j);
+   outint(i, 3); outint(j, 3); outimage;
+
+   r := 1.0;
+   inc(r);
+   outfix(r, 2, 6); outimage;
+
+   twice(count);
+   j := 5;
+   passon(j);
+   outint(j, 4); outimage;
+
+   settext(t);
+   outtext(t); outimage;
+
+   fill(a, 5);
+   for i := 1 step 1 until 5 do outint(a(i), 4);
+   outimage;
+
+   link(head, 1); link(head, 2); link(head, 3);
+   while head =/= none do
+   begin
+      outint(head.val, 3);
+      head :- head.next
+   end;
+   outimage;
+
+   jump(here, false);
+   jump(here, true);
+   outtext("not reached"); outimage;
+here:
+   outtext("here"); outimage;
+   jumpname(if i > 100 then here else there);
+   outtext("not reached"); outimage;
+there:
+   outtext("there"); outimage
+end

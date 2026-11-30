@@ -132,6 +132,8 @@ pub enum VarKind {
 pub enum ParamMode {
     Value,
     Ref,
+    /// The actual parameter is evaluated afresh at each use of the formal.
+    Name,
 }
 
 #[derive(Debug)]
@@ -339,6 +341,12 @@ pub enum ExprKind {
     /// A variable reached lexically; `via` is the unit through which it was
     /// found (a subclass's unit for an attribute of a prefix).
     Var { var: VarId, via: ScopeId },
+    /// A name parameter, used or assigned through its thunk.
+    NameParam { var: VarId, via: ScopeId },
+    /// The actual parameter for a name parameter of type `ty`: `get` is
+    /// the actual converted to that type, `target` the actual itself when
+    /// it can be assigned to.  The environment is the unit `via`.
+    Thunk { get: Box<Expr>, target: Option<Box<Expr>>, via: ScopeId },
     /// `obj.var`, a remote attribute.
     Field { obj: Box<Expr>, var: VarId },
     /// An array element; the subscripts are integers.
@@ -376,9 +384,11 @@ impl Expr {
     /// operands before it must be evaluated first.
     pub fn has_effects(&self) -> bool {
         match &self.kind {
-            ExprKind::Call { .. } | ExprKind::VirtualCall { .. } | ExprKind::New { .. } | ExprKind::SwitchElem { .. } => {
-                true
-            }
+            ExprKind::Call { .. }
+            | ExprKind::VirtualCall { .. }
+            | ExprKind::New { .. }
+            | ExprKind::SwitchElem { .. }
+            | ExprKind::NameParam { .. } => true,
             ExprKind::Builtin { f, args } => !f.is_pure() || args.iter().any(|a| a.has_effects()),
             ExprKind::Field { obj, .. } | ExprKind::Convert(obj) => obj.has_effects(),
             ExprKind::Index { array, index } => array.has_effects() || index.iter().any(|i| i.has_effects()),
