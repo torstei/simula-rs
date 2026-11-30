@@ -18,12 +18,26 @@
 
 static const char *program_name = "simula";
 
+const char *sim_source;
+uint32_t sim_line;
+
+/* Starts a diagnostic of the given kind, naming the source line being
+   executed when there is one.  */
+static void
+report (const char *kind)
+{
+  fflush (stdout);
+  if (sim_source && sim_line)
+    fprintf (stderr, "%s:%" PRIu32 ": %s: ", sim_source, sim_line, kind);
+  else
+    fprintf (stderr, "%s: %s: ", program_name, kind);
+}
+
 void
 sim_error (const char *fmt, ...)
 {
   va_list ap;
-  fflush (stdout);
-  fprintf (stderr, "%s: run-time error: ", program_name);
+  report ("run-time error");
   va_start (ap, fmt);
   vfprintf (stderr, fmt, ap);
   va_end (ap);
@@ -35,8 +49,7 @@ void
 sim_warning (const char *fmt, ...)
 {
   va_list ap;
-  fflush (stdout);
-  fprintf (stderr, "%s: warning: ", program_name);
+  report ("warning");
   va_start (ap, fmt);
   vfprintf (stderr, fmt, ap);
   va_end (ap);
@@ -46,8 +59,7 @@ sim_warning (const char *fmt, ...)
 void
 sim_user_error (sim_text t)
 {
-  fflush (stdout);
-  fprintf (stderr, "%s: error: ", program_name);
+  report ("error");
   if (t.obj)
     fwrite (t.obj->chars + t.start, 1, t.length, stderr);
   fputc ('\n', stderr);
