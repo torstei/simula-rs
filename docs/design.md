@@ -423,7 +423,15 @@ sim_handle bank__new_customer (sim_real arrived);   /* objects as handles */
 
 Exported procedures are plain C functions running on the current stack.  A
 procedure value passed to C is a `sim_closure`, and the generated header has
-typed call helpers for each exported procedure signature.  Simula is
+typed call helpers for each exported procedure signature.
+
+C calls back into Simula through procedure parameters of external C
+procedures, with cim's `cim-callback.h`: the closure C receives is of a
+generated adapter that takes its parameters from the array `cim_call` fills
+from its format string, so C needs no knowledge of Simula's calling
+convention.  A `cim_callback` keeps its procedure's environment alive for the
+collector, and the frames enclosing a procedure passed to C are put on the
+heap, since C may call it after the call has returned.  Simula is
 single-threaded: callbacks arriving on other threads must be handed over to
 the Simula thread.
 

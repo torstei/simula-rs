@@ -585,10 +585,16 @@ impl Checker<'_> {
             let ok = match var.ty {
                 Ty::Int | Ty::Real | Ty::Bool | Ty::Char | Ty::Text => true,
                 Ty::Array(e) => matches!(e, Elem::Int | Elem::Real | Elem::Bool | Elem::Char),
+                Ty::Proc(sig) => self.callable_from_c(sig),
                 _ => false,
             };
             if !ok {
-                return err(var.span, format!("an external C procedure cannot take a parameter of type {}", self.ty_name(var.ty)));
+                let what = if matches!(var.ty, Ty::Proc(_)) {
+                    "a procedure whose parameters and type are not integer, real, boolean, character or text, by value or reference".to_string()
+                } else {
+                    format!("a parameter of type {}", self.ty_name(var.ty))
+                };
+                return err(var.span, format!("an external C procedure cannot take {}", what));
             }
             if var.kind == VarKind::Param(ParamMode::Name) {
                 self.hir.vars[v].kind = VarKind::Param(ParamMode::Ref);
@@ -717,6 +723,19 @@ impl Checker<'_> {
             Some(h) => format!("'{}' is hidden by class {} and cannot be used here", name, self.hir.classes[h].name),
             None => format!("'{}' is protected in class {} and cannot be used here", name, self.hir.classes[level].name),
         }
+    }
+
+    /// Whether C can call a procedure of the signature through
+    /// cim-callback.h: simple values and texts, not by name.
+    fn callable_from_c(&self, sig: SigId) -> bool {
+        let simple = |t: Ty| matches!(t, Ty::Int | Ty::Real | Ty::Bool | Ty::Char | Ty::Text);
+        let s = &self.hir.sigs[sig];
+        !s.switch
+            && (s.result == Ty::Void || simple(s.result))
+            && s.params.iter().all(|&p| {
+                let v = &self.hir.vars[p];
+                simple(v.ty) && v.kind != VarKind::Param(ParamMode::Name)
+            })
     }
 
     /// The result type and, with an `is` clause, the parameters of a
@@ -921,14 +940,42 @@ impl Checker<'_> {
     /// of signature `sig`: its parameters must be those specified, and its
     /// type too, except that any procedure may stand for an untyped one.
     fn proc_actual(&mut self, scope: ScopeId, e: &ast::Expr, sig: SigId) -> CResult<Expr> {
-        let ast::ExprKind::Name(id) = &e.kind else {
-            return err(e.span, "expected a procedure identifier");
+        // The procedure, the unit it is found through, and for a procedure
+        // attribute reached remotely or by inspect, the object.
+        let (id, b, found, obj) = match &e.kind {
+            ast::ExprKind::Name(id) => {
+                let Some((b, found)) = self.lookup(scope, &id.name) else {
+                    return err(id.span, format!("'{}' is not declared", id.name));
+                };
+                let obj = match self.hir.scopes[found].kind {
+                    ScopeKind::Connect { class, var } => {
+                        let vt = self.hir.vars[var].ty;
+                        let mut o = Self::mk(ExprKind::Var { var, via: self.hir.unit(found) }, vt, e.span);
+                        if let Ty::Ref(Some(stat)) = vt {
+                            if !self.hir.is_subclass(stat, class) {
+                                o = Self::mk(ExprKind::Qua { obj: Box::new(o), class }, Ty::Ref(Some(class)), e.span);
+                            }
+                        }
+                        Some(Box::new(o))
+                    }
+                    _ => None,
+                };
+                (id, b, found, obj)
+            }
+            ast::ExprKind::Dot { obj, attr } => {
+                let o = self.ref_expr(scope, obj)?;
+                let Ty::Ref(Some(c)) = o.ty else {
+                    return err(obj.span, "remote access through none");
+                };
+                let Some(b) = self.lookup_attr(c, &attr.name, Some(scope)) else {
+                    return err(attr.span, format!("class {} has no attribute '{}'", self.hir.classes[c].name, attr.name));
+                };
+                (attr, b, scope, Some(Box::new(o)))
+            }
+            _ => return err(e.span, "expected a procedure identifier"),
         };
-        let Some((b, found)) = self.lookup(scope, &id.name) else {
-            return err(id.span, format!("'{}' is not declared", id.name));
-        };
-        if matches!(self.hir.scopes[found].kind, ScopeKind::Connect { .. }) {
-            return err(id.span, "a procedure attribute of an inspected object cannot be passed as a parameter");
+        if obj.is_some() && !matches!(b, Binding::Proc(_) | Binding::Virtual(_)) {
+            return err(id.span, format!("'{}' is not a procedure attribute", id.name));
         }
         let via = self.hir.unit(found);
         let want_switch = self.hir.sigs[sig].switch;
@@ -945,7 +992,8 @@ impl Checker<'_> {
             if self.hir.switches[switch].scope != found {
                 return err(id.span, "switches of a prefix are not supported yet");
             }
-            return Ok(Self::mk(ExprKind::ProcValue { actual: ProcActual::Switch { switch, via }, adapt: false }, Ty::Proc(sig), e.span));
+            let actual = ProcActual::Switch { switch, via };
+            return Ok(Self::mk(ExprKind::ProcValue { actual, adapt: false, obj: None }, Ty::Proc(sig), e.span));
         }
         let (actual, params, result) = match b {
             Binding::Proc(p) if self.hir.procs[p].external.is_some() => {
@@ -985,7 +1033,7 @@ impl Checker<'_> {
         if !adapt && !widening && !self.same_ty(result, want_result) {
             return err(id.span, format!("'{}' does not have the type specified", id.name));
         }
-        Ok(Self::mk(ExprKind::ProcValue { actual, adapt }, Ty::Proc(sig), e.span))
+        Ok(Self::mk(ExprKind::ProcValue { actual, adapt, obj }, Ty::Proc(sig), e.span))
     }
 
     fn check_bodies(&mut self, work: &Work) {

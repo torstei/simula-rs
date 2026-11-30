@@ -182,6 +182,17 @@ impl<'h> Lowerer<'h> {
                 u = self.hir.parent_unit(k);
             }
         }
+        // A procedure passed to C may be called after the call returns, so
+        // the frames around it go on the heap.
+        let mut to_c = Vec::new();
+        to_c_units(self.hir, &mut to_c);
+        for u in to_c {
+            let mut u = Some(u);
+            while let Some(k) = u {
+                self.heap_units.insert(k);
+                u = self.hir.parent_unit(k);
+            }
+        }
         for (s, sc) in self.hir.scopes.iter().enumerate() {
             if sc.kind == ScopeKind::Block && sc.unit == s {
                 self.has_nested.insert(self.hir.parent_unit(s).unwrap());
@@ -1341,9 +1352,9 @@ impl<'h> Lowerer<'h> {
                 let args = self.args(fx, &sparams, args);
                 Value::CallClosure { closure: Box::new(closure), params, result, args }
             }
-            E::ProcValue { actual, adapt } => {
+            E::ProcValue { actual, adapt, obj } => {
                 let hir::Ty::Proc(sig) = e.ty else { unreachable!() };
-                self.proc_value(fx, *actual, *adapt, sig)
+                self.proc_value(fx, *actual, *adapt, obj.as_deref(), sig)
             }
             E::Label { label, via } => {
                 Value::Label { frame: Box::new(self.unit_ptr(fx, *via)), index: self.label_index[label] }
@@ -1419,12 +1430,18 @@ impl<'h> Lowerer<'h> {
         let mut params = Vec::new();
         let mut vals = Vec::new();
         let mut writeback = Vec::new();
-        let refs: Vec<&hir::Expr> = args.iter().collect();
-        let operands = self.operands(fx, &refs);
-        for ((&v, a), val) in p.params.iter().zip(args).zip(operands) {
+        // Procedures become callback closures instead.
+        let refs: Vec<&hir::Expr> = args.iter().filter(|a| !matches!(a.ty, hir::Ty::Proc(_))).collect();
+        let mut operands = self.operands(fx, &refs).into_iter();
+        for (&v, a) in p.params.iter().zip(args) {
+            let val = if matches!(a.ty, hir::Ty::Proc(_)) { Value::Null } else { operands.next().unwrap() };
             let var = &self.hir.vars[v];
             let by_ref = var.kind == VarKind::Param(hir::ParamMode::Ref);
             let (ct, x) = match var.ty {
+                hir::Ty::Proc(sig) => {
+                    let hir::ExprKind::ProcValue { actual, obj, .. } = &a.kind else { unreachable!() };
+                    (CType::Closure, self.callback_closure(fx, *actual, obj.as_deref(), sig))
+                }
                 hir::Ty::Text if by_ref => (CType::Ptr(CBase::Char), rt("sim_text_chars", vec![val])),
                 hir::Ty::Text => (CType::Ptr(CBase::Char), rt("sim_text_cstr", vec![val])),
                 hir::Ty::Array(_) => {
@@ -1510,17 +1527,22 @@ impl<'h> Lowerer<'h> {
     /// A procedure as a closure.  With `adapt`, a typed procedure stands
     /// for an untyped formal of signature `sig`, and an adapter function
     /// calls it and drops the result.
-    fn proc_value(&mut self, fx: &mut Fx, actual: hir::ProcActual, adapt: bool, sig: hir::SigId) -> Value {
+    fn proc_value(
+        &mut self,
+        fx: &mut Fx,
+        actual: hir::ProcActual,
+        adapt: bool,
+        obj: Option<&hir::Expr>,
+        sig: hir::SigId,
+    ) -> Value {
         match actual {
-            hir::ProcActual::Decl { proc, via } => {
-                let parent_unit = self.hir.unit(self.hir.procs[proc].parent);
-                let env = self.env_for(fx, via, parent_unit);
+            hir::ProcActual::Decl { proc, .. } => {
+                let env = self.actual_env(fx, actual, obj);
                 let f = if adapt { self.adapter(actual, sig) } else { self.proc_func[proc] };
                 Value::MakeClosure { f, env: Box::new(env) }
             }
-            hir::ProcActual::Virtual { virt, via } => {
-                let o = self.unit_ptr(fx, via);
-                let o = fx.spill(Value::Cast(Ty::Object, Box::new(o)), Ty::Object);
+            hir::ProcActual::Virtual { virt, .. } => {
+                let o = self.actual_env(fx, actual, obj);
                 if adapt {
                     Value::MakeClosure { f: self.adapter(actual, sig), env: Box::new(o) }
                 } else {
@@ -1545,6 +1567,32 @@ impl<'h> Lowerer<'h> {
         }
     }
 
+    /// The environment of a declared or virtual procedure as a closure:
+    /// its enclosing frame or object, or the object it is reached through.
+    /// A virtual procedure's object is stable, for binding the slot.
+    fn actual_env(&mut self, fx: &mut Fx, actual: hir::ProcActual, obj: Option<&hir::Expr>) -> Value {
+        match actual {
+            hir::ProcActual::Decl { proc, via } => {
+                let parent_unit = self.hir.unit(self.hir.procs[proc].parent);
+                match obj {
+                    Some(o) => {
+                        let v = self.expr(fx, o);
+                        self.cast_ptr(rt("sim_chk", vec![v]), self.unit_struct[&parent_unit])
+                    }
+                    None => self.env_for(fx, via, parent_unit),
+                }
+            }
+            hir::ProcActual::Virtual { via, .. } => {
+                let o = match obj {
+                    Some(o) => self.expr(fx, o),
+                    None => self.unit_ptr(fx, via),
+                };
+                fx.spill(Value::Cast(Ty::Object, Box::new(o)), Ty::Object)
+            }
+            _ => unreachable!("only declared and virtual procedures have an environment of their own"),
+        }
+    }
+
     /// `void f(void *env, ...)` calling the typed procedure `actual` with
     /// the parameters of the untyped signature `sig` and dropping its
     /// result.  For a formal procedure passed on, env holds its closure.
@@ -1558,8 +1606,19 @@ impl<'h> Lowerer<'h> {
             fx.f.params.push((format!("_p{}", i), self.var_ty(p)));
         }
         let args: Vec<Value> = (0..params.len()).map(|i| Value::Use(Place::Param(i))).collect();
+        let call = self.call_actual(&mut fx, actual, args);
+        fx.emit(Stmt::Eval(call));
+        fx.terminate(Term::Return(None));
+        self.m.functions[id] = fx.f;
+        id
+    }
+
+    /// A call of the procedure `actual`, from an adapter whose environment
+    /// is the closure's: the procedure's enclosing frame or object, or for
+    /// a formal procedure passed on its closure, boxed.
+    fn call_actual(&mut self, fx: &mut Fx, actual: hir::ProcActual, args: Vec<Value>) -> Value {
         let env = Value::Use(Place::Env);
-        let call = match actual {
+        match actual {
             hir::ProcActual::Decl { proc, .. } => {
                 let pu = self.hir.unit(self.hir.procs[proc].parent);
                 let env = if self.is_module_unit(pu) { Value::Null } else { self.cast_ptr(env, self.unit_struct[&pu]) };
@@ -1588,11 +1647,41 @@ impl<'h> Lowerer<'h> {
                     args,
                 }
             }
+        }
+    }
+
+    /// The closure C gets for a procedure: a callback adapter, `void
+    /// f(void *env, sim_callarg *args, sim_callarg *result)`, which takes
+    /// the parameters of `sig` from the array cim_call fills, calls the
+    /// procedure and stores its result; with the procedure's environment.
+    fn callback_closure(&mut self, fx: &mut Fx, actual: hir::ProcActual, obj: Option<&hir::Expr>, sig: hir::SigId) -> Value {
+        let env = match actual {
+            hir::ProcActual::Formal { var, via } => rt("sim_closure_box", vec![Value::Use(self.var_place(fx, var, via))]),
+            _ => self.actual_env(fx, actual, obj),
         };
-        fx.emit(Stmt::Eval(call));
-        fx.terminate(Term::Return(None));
-        self.m.functions[id] = fx.f;
-        id
+        let name = format!("{}_callback{}", self.m.name, self.m.functions.len());
+        let id = self.placeholder(name, FuncKind::Proc, 0);
+        let mut afx = self.new_fx(id, self.hir.main);
+        afx.f.env = Some(Ty::Opaque);
+        afx.f.params = vec![("_args".into(), Ty::Opaque), ("_result".into(), Ty::Opaque)];
+        let sig = &self.hir.sigs[sig];
+        let result = sig.result;
+        let args = sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| rt(callarg("sim_callarg", self.hir.vars[p].ty), vec![Value::Use(Place::Param(0)), Value::Int(i as i64)]))
+            .collect();
+        let call = self.call_actual(&mut afx, actual, args);
+        let stmt = if result == hir::Ty::Void {
+            call
+        } else {
+            rt(callarg("sim_callresult", result), vec![Value::Use(Place::Param(1)), call])
+        };
+        afx.emit(Stmt::Eval(stmt));
+        afx.terminate(Term::Return(None));
+        self.m.functions[id] = afx.f;
+        Value::MakeClosure { f: id, env: Box::new(env) }
     }
 
     /// The initial value of a variable of the type.
@@ -1826,6 +1915,111 @@ impl<'h> Lowerer<'h> {
     }
 }
 
+/// The name of the runtime function reading (`sim_callarg_*`) or writing
+/// (`sim_callresult_*`) a value of the type in cim_call's argument array.
+fn callarg(base: &str, t: hir::Ty) -> &'static str {
+    let names: [&'static str; 5] = match base {
+        "sim_callarg" => ["sim_callarg_int", "sim_callarg_real", "sim_callarg_bool", "sim_callarg_char", "sim_callarg_text"],
+        _ => ["sim_callresult_int", "sim_callresult_real", "sim_callresult_bool", "sim_callresult_char", "sim_callresult_text"],
+    };
+    match t {
+        hir::Ty::Int => names[0],
+        hir::Ty::Real => names[1],
+        hir::Ty::Bool => names[2],
+        hir::Ty::Char => names[3],
+        _ => names[4],
+    }
+}
+
+/// The units declaring procedures that are passed to external C
+/// procedures.
+fn to_c_units(hir: &Hir, out: &mut Vec<ScopeId>) {
+    fn expr(hir: &Hir, e: &hir::Expr, out: &mut Vec<ScopeId>) {
+        use hir::ExprKind as E;
+        if let E::Call { proc, args, .. } = &e.kind {
+            if hir.procs[*proc].external.is_some() {
+                for a in args {
+                    if let E::ProcValue { actual: hir::ProcActual::Decl { proc: q, .. }, obj: None, .. } = a.kind {
+                        out.push(hir.unit(hir.procs[q].parent));
+                    }
+                }
+            }
+        }
+        match &e.kind {
+            E::Field { obj, .. } | E::Convert(obj) | E::Unary { expr: obj, .. } => expr(hir, obj, out),
+            E::Qua { obj, .. } | E::Is { obj, .. } | E::In { obj, .. } => expr(hir, obj, out),
+            E::Index { array, index } => {
+                expr(hir, array, out);
+                index.iter().for_each(|i| expr(hir, i, out));
+            }
+            E::Call { obj, args, .. } | E::VirtualCall { obj, args, .. } => {
+                if let Some(o) = obj {
+                    expr(hir, o, out);
+                }
+                args.iter().for_each(|a| expr(hir, a, out));
+            }
+            E::CallFormal { args, .. } | E::New { args, .. } | E::Builtin { args, .. } => {
+                args.iter().for_each(|a| expr(hir, a, out))
+            }
+            E::Binary { lhs, rhs, .. } => {
+                expr(hir, lhs, out);
+                expr(hir, rhs, out);
+            }
+            E::Cond { cond, then, els } => {
+                expr(hir, cond, out);
+                expr(hir, then, out);
+                expr(hir, els, out);
+            }
+            E::Thunk { get, .. } => expr(hir, get, out),
+            E::SwitchElem { index, .. } => expr(hir, index, out),
+            _ => {}
+        }
+    }
+    fn stmts(hir: &Hir, ss: &[hir::Stmt], out: &mut Vec<ScopeId>) {
+        for s in ss {
+            match &s.kind {
+                hir::StmtKind::Assign { targets, value, .. } => {
+                    targets.iter().for_each(|t| expr(hir, t, out));
+                    expr(hir, value, out);
+                }
+                hir::StmtKind::Expr(e) | hir::StmtKind::Goto(e) => expr(hir, e, out),
+                hir::StmtKind::If { cond, then, els } => {
+                    expr(hir, cond, out);
+                    stmts(hir, then, out);
+                    stmts(hir, els, out);
+                }
+                hir::StmtKind::While { cond, body } => {
+                    expr(hir, cond, out);
+                    stmts(hir, body, out);
+                }
+                hir::StmtKind::For { var, elems, body, .. } => {
+                    expr(hir, var, out);
+                    for el in elems {
+                        match el {
+                            hir::ForElem::Expr(e) => expr(hir, e, out),
+                            hir::ForElem::StepUntil { init, step, until } => {
+                                expr(hir, init, out);
+                                expr(hir, step, out);
+                                expr(hir, until, out);
+                            }
+                            hir::ForElem::While { value, cond } => {
+                                expr(hir, value, out);
+                                expr(hir, cond, out);
+                            }
+                        }
+                    }
+                    stmts(hir, body, out);
+                }
+                hir::StmtKind::Block { body, .. } => stmts(hir, body, out),
+                hir::StmtKind::Inner | hir::StmtKind::Label(_) => {}
+            }
+        }
+    }
+    stmts(hir, &hir.main_body, out);
+    hir.procs.iter().for_each(|p| stmts(hir, &p.body, out));
+    hir.classes.iter().for_each(|c| stmts(hir, &c.body, out));
+}
+
 /// The sign of a constant step, if the step is a constant.
 fn step_sign(e: &hir::Expr) -> Option<i32> {
     match &e.kind {
@@ -1949,6 +2143,7 @@ impl Uses<'_> {
                 args.iter().for_each(|a| self.expr(a, func));
             }
             E::ProcValue { actual: hir::ProcActual::Formal { var, .. }, .. } => self.vars.push((*var, func)),
+            E::ProcValue { obj: Some(o), .. } => self.expr(o, func),
             E::Thunk { get, target, via } => {
                 self.thunk_units.push(*via);
                 self.expr(get, ELSEWHERE);

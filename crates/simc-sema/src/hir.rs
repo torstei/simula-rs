@@ -441,8 +441,9 @@ pub enum ExprKind {
     /// A call of the formal procedure `var`.
     CallFormal { var: VarId, via: ScopeId, args: Vec<Expr> },
     /// A procedure as actual parameter for a formal of type `ty`; `adapt`
-    /// when a typed procedure stands for an untyped formal.
-    ProcValue { actual: ProcActual, adapt: bool },
+    /// when a typed procedure stands for an untyped formal.  `obj` is the
+    /// object of a procedure attribute reached remotely or by inspect.
+    ProcValue { actual: ProcActual, adapt: bool, obj: Option<Box<Expr>> },
     /// `s(index)`: the element of a switch, found through `via`.
     SwitchElem { switch: SwitchId, via: ScopeId, index: Box<Expr> },
 }

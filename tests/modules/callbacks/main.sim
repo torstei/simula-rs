@@ -1,0 +1,73 @@
+begin
+   external C procedure on_event is
+      procedure onevent(h);
+         procedure h is procedure h(kind, what, x, odd, c);
+            integer kind; text what; real x; boolean odd; character c;;;
+   external C procedure fire is procedure fire(kind); integer kind;;
+   external C procedure forget is procedure forget;;
+   external C procedure apply_int is
+      integer procedure applyint(f, x);
+         procedure f is integer procedure f(x); integer x;; integer x;;
+   external C procedure apply_real is
+      real procedure applyreal(f, x);
+         procedure f is real procedure f(x); real x;; real x;;
+   external C procedure apply_bool is
+      boolean procedure applybool(f, x);
+         procedure f is boolean procedure f(x); integer x;; integer x;;
+   external C procedure apply_char is
+      character procedure applychar(f, c);
+         procedure f is character procedure f(c); character c;; character c;;
+   external C procedure show_text is
+      procedure showtext(f); procedure f is text procedure f(t); text t;;;
+
+   class Listener(tag); text tag;
+   virtual: procedure note is procedure note(kind, what, x, odd, c);
+               integer kind; text what; real x; boolean odd; character c;;
+   begin
+      integer seen;
+      procedure handle(kind, what, x, odd, c);
+         integer kind; text what; real x; boolean odd; character c;
+      begin
+         seen := seen + 1;
+         outtext(tag); outtext(": "); outint(kind, 2); outchar(' '); outtext(what);
+         outfix(x, 2, 6); outtext(if odd then " odd " else " even "); outchar(c);
+         outimage
+      end;
+      procedure note(kind, what, x, odd, c);
+         integer kind; text what; real x; boolean odd; character c;
+      begin outtext(tag); outtext(" notes"); outint(kind, 2); outimage end;
+   end;
+
+   Listener class Loud;
+   begin
+      procedure note(kind, what, x, odd, c);
+         integer kind; text what; real x; boolean odd; character c;
+      begin outtext(tag); outtext(" NOTES"); outint(kind * 100, 4); outimage end;
+   end;
+
+   integer procedure square(x); integer x; square := x * x;
+   real procedure halve(x); real x; halve := x / 2;
+   boolean procedure even(x); integer x; even := mod(x, 2) = 0;
+   character procedure next(c); character c; next := char(rank(c) + 1);
+   text procedure echo(t); text t;
+   begin
+      outtext("Simula got ["); outtext(t); outtext("]"); outimage;
+      echo :- if t = notext then notext else copy("echo: ") & t
+   end;
+
+   ref(Listener) a;
+   ref(Loud) b;
+   a :- new Listener("a");
+   b :- new Loud("b");
+   onevent(a.handle);
+   inspect b do onevent(note);
+   fire(1);
+   fire(2);
+   outint(a.seen, 3); outimage;
+   forget;
+   fire(3);
+   outint(applyint(square, 12), 5); outfix(applyreal(halve, 5), 2, 6);
+   if applybool(even, 4) and not applybool(even, 5) then outtext(" even ok");
+   outchar(' '); outchar(applychar(next, 'x')); outimage;
+   showtext(echo)
+end

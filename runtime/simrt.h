@@ -261,6 +261,28 @@ typedef struct
   void *env;
 } sim_closure;
 
+/* The arguments and result of a call from C through cim_call: what a
+   callback adapter, f (env, args, result), reads and writes.  */
+typedef union
+{
+  sim_int i;
+  sim_real r;
+  bool b;
+  sim_char c;
+  sim_text t;
+} sim_callarg;
+
+sim_int sim_callarg_int (void *args, sim_int k);
+sim_real sim_callarg_real (void *args, sim_int k);
+bool sim_callarg_bool (void *args, sim_int k);
+sim_char sim_callarg_char (void *args, sim_int k);
+sim_text sim_callarg_text (void *args, sim_int k);
+void sim_callresult_int (void *result, sim_int v);
+void sim_callresult_real (void *result, sim_real v);
+void sim_callresult_bool (void *result, bool v);
+void sim_callresult_char (void *result, sim_char v);
+void sim_callresult_text (void *result, sim_text v);
+
 /* A closure kept on the heap, as the environment of an adapter.  */
 void *sim_closure_box (sim_closure c);
 sim_closure sim_closure_unbox (void *box);

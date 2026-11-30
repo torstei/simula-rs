@@ -4,6 +4,7 @@
    See EXCEPTION in this directory.  */
 
 #include "simrt-int.h"
+#include "cim-callback.h"
 
 #include <inttypes.h>
 #include <stdarg.h>
@@ -1309,6 +1310,155 @@ sim_int
 sim_argv (void)
 {
   return (sim_int) (intptr_t) main_argv;
+}
+
+/* ---- Calls from C ----------------------------------------------------- */
+
+/* The procedure an external C procedure gets for a procedure parameter
+   is a closure of a callback adapter, f (env, args, result), reading its
+   parameters from args and storing its result in result.  */
+typedef void (*callback_fn) (void *env, sim_callarg *args, sim_callarg *result);
+
+struct cim_callback_s *sim_callbacks;
+
+sim_int sim_callarg_int (void *a, sim_int k) { return ((sim_callarg *) a)[k].i; }
+sim_real sim_callarg_real (void *a, sim_int k) { return ((sim_callarg *) a)[k].r; }
+bool sim_callarg_bool (void *a, sim_int k) { return ((sim_callarg *) a)[k].b; }
+sim_char sim_callarg_char (void *a, sim_int k) { return ((sim_callarg *) a)[k].c; }
+sim_text sim_callarg_text (void *a, sim_int k) { return ((sim_callarg *) a)[k].t; }
+void sim_callresult_int (void *r, sim_int v) { ((sim_callarg *) r)->i = v; }
+void sim_callresult_real (void *r, sim_real v) { ((sim_callarg *) r)->r = v; }
+void sim_callresult_bool (void *r, bool v) { ((sim_callarg *) r)->b = v; }
+void sim_callresult_char (void *r, sim_char v) { ((sim_callarg *) r)->c = v; }
+void sim_callresult_text (void *r, sim_text v) { ((sim_callarg *) r)->t = v; }
+
+cim_callback
+cim_callback_new (cim_proc proc)
+{
+  struct cim_callback_s *cb = malloc (sizeof *cb);
+  if (!cb)
+    sim_error ("out of memory");
+  memcpy (&cb->proc, &proc, sizeof cb->proc);
+  cb->prev = NULL;
+  cb->next = sim_callbacks;
+  if (sim_callbacks)
+    sim_callbacks->prev = cb;
+  sim_callbacks = cb;
+  return cb;
+}
+
+void
+cim_callback_free (cim_callback cb)
+{
+  if (!cb)
+    return;
+  if (cb->prev)
+    cb->prev->next = cb->next;
+  else
+    sim_callbacks = cb->next;
+  if (cb->next)
+    cb->next->prev = cb->prev;
+  free (cb);
+}
+
+/* Calls cb with the arguments fmt describes, giving its result.  The
+   arguments live on this stack, where the collector sees their texts.  */
+static sim_callarg
+call_back (cim_callback cb, const char *fmt, va_list ap)
+{
+  size_t n = strlen (fmt);
+  sim_callarg args[n ? n : 1];
+  sim_callarg result;
+  uint32_t line = sim_line;
+  memset (&result, 0, sizeof result);
+  for (size_t k = 0; k < n; k++)
+    switch (fmt[k])
+      {
+      case 'i':
+	args[k].i = va_arg (ap, long);
+	break;
+      case 'r':
+	args[k].r = va_arg (ap, double);
+	break;
+      case 'b':
+	args[k].b = va_arg (ap, int) != 0;
+	break;
+      case 'c':
+	args[k].c = (sim_char) va_arg (ap, int);
+	break;
+      case 't':
+	args[k].t = sim_cstr_text (va_arg (ap, const char *));
+	break;
+      default:
+	sim_error ("cim_call: unknown argument kind '%c' in \"%s\"", fmt[k], fmt);
+      }
+  ((callback_fn) cb->proc.fn) (cb->proc.env, args, &result);
+  sim_line = line;
+  return result;
+}
+
+void
+cim_call (cim_callback cb, const char *fmt, ...)
+{
+  va_list ap;
+  va_start (ap, fmt);
+  call_back (cb, fmt, ap);
+  va_end (ap);
+}
+
+long
+cim_call_int (cim_callback cb, const char *fmt, ...)
+{
+  va_list ap;
+  sim_callarg r;
+  va_start (ap, fmt);
+  r = call_back (cb, fmt, ap);
+  va_end (ap);
+  return r.i;
+}
+
+double
+cim_call_real (cim_callback cb, const char *fmt, ...)
+{
+  va_list ap;
+  sim_callarg r;
+  va_start (ap, fmt);
+  r = call_back (cb, fmt, ap);
+  va_end (ap);
+  return r.r;
+}
+
+int
+cim_call_bool (cim_callback cb, const char *fmt, ...)
+{
+  va_list ap;
+  sim_callarg r;
+  va_start (ap, fmt);
+  r = call_back (cb, fmt, ap);
+  va_end (ap);
+  return r.b;
+}
+
+int
+cim_call_char (cim_callback cb, const char *fmt, ...)
+{
+  va_list ap;
+  sim_callarg r;
+  va_start (ap, fmt);
+  r = call_back (cb, fmt, ap);
+  va_end (ap);
+  return r.c;
+}
+
+char *
+cim_call_text (cim_callback cb, const char *fmt, ...)
+{
+  va_list ap;
+  sim_callarg r;
+  va_start (ap, fmt);
+  r = call_back (cb, fmt, ap);
+  va_end (ap);
+  return r.t.obj ? sim_text_cstr (r.t) : NULL;
 }
 
 /* ---- Starting up ------------------------------------------------------- */

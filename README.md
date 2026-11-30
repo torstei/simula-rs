@@ -26,6 +26,7 @@ Useful options:
 | `-J DIR`, `--interface-dir DIR` | write a module's interface in `DIR` |
 | `--interface-only` | check a module and write only its interface |
 | `-l LIB`, `-L DIR` | passed to the linker, as are object files and C files given |
+| `--write-headers DIR` | write simc's C headers, for C code calling back into Simula |
 | `-S`, `--emit-c` | write the generated C instead of compiling it (`-o -` for stdout) |
 | `--emit-sir` | write the intermediate form |
 | `--no-line` | leave out `#line` directives in the C |
@@ -70,6 +71,15 @@ array as the address of its first element, of a copy when by value; and a
 simple value by reference or by name as a pointer to the variable.  A text
 result is copied from the C string.  The C function is linked from an object
 or C file given to `simc`.
+
+A procedure parameter lets C call back into Simula, through
+`cim-callback.h` as in cim: the C function gets a `cim_proc`, keeps it as a
+`cim_callback` for as long as it needs it, and calls it with `cim_call`, a
+format string giving the arguments' types.  The actual procedure may be a
+procedure attribute of an object, reached remotely or by inspect, and what
+it uses stays alive while the callback exists.  C files given to `simc` are
+compiled against simc's headers; `simc --write-headers DIR` writes them out
+for C code built separately.
 
 Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
 the number of command-line words, the program's name included, and the
