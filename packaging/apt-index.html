@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>simula-rs apt repository</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  pre { background: #f4f4f4; padding: 0.8rem; overflow-x: auto; }
+  @media (prefers-color-scheme: dark) { body { background: #1b1b1b; color: #ddd; } pre { background: #2a2a2a; } a { color: #8ab4f8; } }
+</style>
+</head>
+<body>
+<h1>simula-rs apt repository</h1>
+<p>Debian packages of <code>simc</code>, the Simula 67 compiler of
+<a href="https://github.com/torstei/simula-rs">simula-rs</a>, for amd64 and
+arm64, built on Ubuntu 24.04 (glibc 2.39 or later).</p>
+<pre>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://torstei.github.io/simula-rs/simula-rs.gpg \
+  | sudo tee /etc/apt/keyrings/simula-rs.gpg > /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/simula-rs.gpg] https://torstei.github.io/simula-rs stable main" \
+  | sudo tee /etc/apt/sources.list.d/simula-rs.list
+sudo apt update
+sudo apt install simc</pre>
+<p>The repository is signed with the key in
+<a href="simula-rs.asc">simula-rs.asc</a>, used for nothing else.  The
+packages are also attached to each
+<a href="https://github.com/torstei/simula-rs/releases">release</a>.</p>
+</body>
+</html>
