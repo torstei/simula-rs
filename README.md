@@ -53,6 +53,24 @@ change.  A program is linked with the object files of the modules it
 imports, directly or not.  Importing a module compiled against an older
 version of another is an error, naming the module to compile again.
 
+### Calling C
+
+An external C procedure declares a C function with a Simula heading, as in
+cim:
+
+```simula
+external C procedure count_in is
+   integer procedure countin(t, len, c); text t; integer len; character c;;
+```
+
+Values are passed as cim passes them: integers as `long`, reals as `double`,
+characters and booleans as `char`; a text by value as a new NUL-terminated
+copy, by reference (the default) as the address of its first character; an
+array as the address of its first element, of a copy when by value; and a
+simple value by reference or by name as a pointer to the variable.  A text
+result is copied from the C string.  The C function is linked from an object
+or C file given to `simc`.
+
 Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
 the number of command-line words, the program's name included, and the
 address of the C argument vector.

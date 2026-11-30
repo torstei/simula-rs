@@ -188,6 +188,10 @@ impl Printer<'_> {
             }
             Value::Cond(c, t, e) => format!("(if {} then {} else {})", self.val(c), self.val(t), self.val(e)),
             Value::Label { frame, index } => format!("Label({}, {})", self.val(frame), index),
+            Value::CallC { f, args } => {
+                let a: Vec<String> = args.iter().map(|x| self.val(x)).collect();
+                format!("CallC {} ({})", self.m.c_functions[*f].name, a.join(", "))
+            }
             Value::MakeClosure { f, env } => format!("Closure({}, {})", self.m.functions[*f].name, self.val(env)),
             Value::VirtualClosure { obj, slot } => format!("VirtualClosure({}, [{}])", self.val(obj), slot),
             Value::CallClosure { closure, args, .. } => {

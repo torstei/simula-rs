@@ -1,0 +1,6 @@
+! error on line 4: an external C procedure cannot give a reference;
+begin
+   class c;;
+   external C procedure f is ref(c) procedure f;;
+   f
+end

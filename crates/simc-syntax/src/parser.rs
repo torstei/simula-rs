@@ -50,7 +50,7 @@ impl<'a> Parser<'a> {
                 return Err(self.unexpected("a class or procedure declaration"));
             }
             let d = self.declaration()?;
-            if !matches!(d.kind, DeclKind::Class(_) | DeclKind::Proc(_) | DeclKind::External { .. }) {
+            if !matches!(d.kind, DeclKind::Class(_) | DeclKind::Proc(_) | DeclKind::External { .. } | DeclKind::ExternalC { .. }) {
                 return Err(Diagnostic::error(d.span, "a module declares only classes and procedures"));
             }
             decls.push(d);
@@ -247,6 +247,23 @@ impl<'a> Parser<'a> {
     fn declaration(&mut self) -> PResult<Decl> {
         let start = self.span();
         if self.eat_kw(Kw::External) {
+            if let Tok::Ident(kind) = self.peek().clone() {
+                if kind != "c" {
+                    return Err(Diagnostic::error(self.span(), "C is the only language of external procedures"));
+                }
+                self.bump();
+                self.expect_kw(Kw::Procedure)?;
+                let id = self.ident()?;
+                // C names are case sensitive; take the spelling from the source.
+                let lo = (id.span.lo - self.file.base) as usize;
+                let hi = (id.span.hi - self.file.base) as usize;
+                let name = String::from_utf8_lossy(&self.file.text[lo..hi]).into_owned();
+                self.expect_kw(Kw::Is)?;
+                let pty = if self.starts_type() { Some(self.type_spec()?) } else { None };
+                self.expect_kw(Kw::Procedure)?;
+                let decl = self.proc_decl(start, pty)?;
+                return Ok(Decl { kind: DeclKind::ExternalC { name, decl }, span: start.to(self.prev_span()) });
+            }
             let procedure = if self.eat_kw(Kw::Class) {
                 false
             } else if self.eat_kw(Kw::Procedure) {

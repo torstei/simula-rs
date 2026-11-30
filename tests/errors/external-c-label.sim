@@ -1,0 +1,6 @@
+! error on line 3: an external C procedure cannot take a parameter of type label;
+begin
+   external C procedure f is procedure f(l); label l;;
+   f(done);
+done:
+end

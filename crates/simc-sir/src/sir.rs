@@ -50,6 +50,36 @@ pub struct Module {
     pub texts: Vec<Vec<u8>>,
     /// The main block's function; none when a module is compiled.
     pub main: Option<FuncId>,
+    /// C functions called through external C procedures.
+    pub c_functions: Vec<CFunction>,
+}
+
+/// A C function an external C procedure stands for, with the C types cim's
+/// conventions give its parameters and result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CFunction {
+    pub name: String,
+    pub result: CType,
+    pub params: Vec<CType>,
+}
+
+/// The C types of values passed to and from C: integers as `long`, reals
+/// as `double`, characters and booleans as `char`, and pointers to them;
+/// texts reach C as `char *`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CType {
+    Void,
+    Long,
+    Double,
+    Char,
+    Ptr(CBase),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CBase {
+    Long,
+    Double,
+    Char,
 }
 
 /// Where a function or class descriptor is defined.
@@ -239,6 +269,8 @@ pub enum Value {
     /// The procedure bound to a virtual slot of the object `obj`, a stable
     /// value, with the object as environment.
     VirtualClosure { obj: Box<Value>, slot: u32 },
+    /// A call of the C function `c_functions[f]`.
+    CallC { f: usize, args: Vec<Value> },
     /// A call through the closure `closure`, a stable value.
     CallClosure { closure: Box<Value>, params: Vec<Ty>, result: Ty, args: Vec<Value> },
     /// A label value: the frame or object of the label's block and the

@@ -4,7 +4,7 @@
 # a run-time error.  Programs whose first line says their expected output is
 # written by hand are skipped.  Also regenerates main.expected in each
 # directory of tests/modules, compiling its modules in the order its modules
-# file gives.  Run from anywhere; needs cim on PATH.
+# file gives and linking its C files.  Run from anywhere; needs cim on PATH.
 set -e
 tests=$(cd "$(dirname "$0")" && pwd)
 dir="$tests/programs"
@@ -63,6 +63,13 @@ for case in "$tests"/modules/*/; do
     build="$work/modules-$name"
     mkdir "$build"
     cp "$case"*.sim "$build/"
+    objects=
+    for c in "$case"*.c; do
+        [ -f "$c" ] || continue
+        o="$build/$(basename "$c" .c).o"
+        cc -c "$c" -o "$o"
+        objects="$objects $o"
+    done
     for m in $(cat "$case/modules"); do
         if ! (cd "$build" && cim -q -c "$m.sim" >/dev/null 2>&1); then
             echo "cim failed on module $m of $name" >&2
@@ -70,7 +77,7 @@ for case in "$tests"/modules/*/; do
             exit 1
         fi
     done
-    if ! (cd "$build" && cim -q main.sim >/dev/null 2>&1); then
+    if ! (cd "$build" && cim -q main.sim $objects >/dev/null 2>&1); then
         echo "cim failed on main.sim of $name" >&2
         (cd "$build" && cim main.sim) >&2 || true
         exit 1

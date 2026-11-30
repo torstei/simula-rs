@@ -29,6 +29,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
             functions: Vec::new(),
             texts: Vec::new(),
             main: None,
+            c_functions: Vec::new(),
         },
         captured: HashSet::new(),
         has_nested: HashSet::new(),
@@ -536,8 +537,9 @@ impl<'h> Lowerer<'h> {
                 fx.parent = (!self.is_module_unit(parent_unit)).then_some(Value::Use(Place::Env));
             }
             fx.f.result = self.sir_ty(p.result);
-            if self.hir.imported(p.scope) {
+            if self.hir.imported(p.scope) || p.external.is_some() {
                 fx.f.params = p.params.iter().map(|&v| (self.hir.vars[v].c_name.clone(), self.var_ty(v))).collect();
+                fx.f.linkage = Linkage::Import;
                 self.m.functions[id] = fx.f;
                 continue;
             }
@@ -1221,6 +1223,7 @@ impl<'h> Lowerer<'h> {
             E::None => Value::Null,
             E::Notext => Value::Notext,
             E::Var { .. } | E::Field { .. } | E::Index { .. } => Value::Use(self.place(fx, e)),
+            E::Call { proc, args, .. } if self.hir.procs[*proc].external.is_some() => self.call_c(fx, *proc, args),
             E::Call { proc, obj, via, args } => {
                 let p = &self.hir.procs[*proc];
                 let parent_unit = self.hir.unit(p.parent);
@@ -1399,6 +1402,109 @@ impl<'h> Lowerer<'h> {
         fx.terminate(Term::Return(Some(v)));
         self.m.functions[id] = fx.f;
         id
+    }
+
+    /// A call of an external C procedure, passing values as cim does: a
+    /// text by value as a new NUL-terminated copy and by reference as the
+    /// address of its first character, an array as the address of its
+    /// first element (of a copy, by value), a simple value by reference as
+    /// a pointer to it; a text result is copied from the C string.
+    fn call_c(&mut self, fx: &mut Fx, proc: hir::ProcId, args: &[hir::Expr]) -> Value {
+        let p = &self.hir.procs[proc];
+        let base = |t: hir::Ty| match t {
+            hir::Ty::Int | hir::Ty::Array(hir::Elem::Int) => CBase::Long,
+            hir::Ty::Real | hir::Ty::Array(hir::Elem::Real) => CBase::Double,
+            _ => CBase::Char,
+        };
+        let mut params = Vec::new();
+        let mut vals = Vec::new();
+        let mut writeback = Vec::new();
+        let refs: Vec<&hir::Expr> = args.iter().collect();
+        let operands = self.operands(fx, &refs);
+        for ((&v, a), val) in p.params.iter().zip(args).zip(operands) {
+            let var = &self.hir.vars[v];
+            let by_ref = var.kind == VarKind::Param(hir::ParamMode::Ref);
+            let (ct, x) = match var.ty {
+                hir::Ty::Text if by_ref => (CType::Ptr(CBase::Char), rt("sim_text_chars", vec![val])),
+                hir::Ty::Text => (CType::Ptr(CBase::Char), rt("sim_text_cstr", vec![val])),
+                hir::Ty::Array(_) => {
+                    let f = if by_ref { "sim_array_elems" } else { "sim_array_elems_copy" };
+                    (CType::Ptr(base(var.ty)), rt(f, vec![val]))
+                }
+                t if by_ref => {
+                    // The address of the variable, or of a temporary that is
+                    // stored back where the actual cannot be addressed.
+                    let place = match &a.kind {
+                        hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. } => {
+                            match val {
+                                Value::Use(p) => p,
+                                other => {
+                                    let tmp = fx.temp(self.sir_ty(t));
+                                    fx.emit(Stmt::Assign(Place::Local(tmp), other));
+                                    Place::Local(tmp)
+                                }
+                            }
+                        }
+                        _ => {
+                            let tmp = fx.temp(self.sir_ty(t));
+                            fx.emit(Stmt::Assign(Place::Local(tmp), val));
+                            if matches!(a.kind, hir::ExprKind::NameParam { .. }) {
+                                writeback.push((a, Value::use_local(tmp)));
+                            }
+                            Place::Local(tmp)
+                        }
+                    };
+                    (CType::Ptr(base(t)), Value::AddrOf(place))
+                }
+                t => {
+                    let ct = match base(t) {
+                        CBase::Long => CType::Long,
+                        CBase::Double => CType::Double,
+                        CBase::Char => CType::Char,
+                    };
+                    (ct, val)
+                }
+            };
+            params.push(ct);
+            vals.push(x);
+        }
+        let result = match p.result {
+            hir::Ty::Void => CType::Void,
+            hir::Ty::Int => CType::Long,
+            hir::Ty::Real => CType::Double,
+            hir::Ty::Text => CType::Ptr(CBase::Char),
+            _ => CType::Char,
+        };
+        let cf = CFunction { name: p.external.clone().unwrap(), result, params };
+        let f = match self.m.c_functions.iter().position(|c| *c == cf) {
+            Some(i) => i,
+            None => {
+                self.m.c_functions.push(cf);
+                self.m.c_functions.len() - 1
+            }
+        };
+        let call = Value::CallC { f, args: vals };
+        let ty = p.result;
+        let v = match ty {
+            hir::Ty::Void | hir::Ty::Int | hir::Ty::Real => call,
+            hir::Ty::Text => rt("sim_cstr_text", vec![call]),
+            hir::Ty::Bool => Value::Binop(BinOp::Ne, Box::new(call), Box::new(Value::Int(0))),
+            _ => Value::Cast(Ty::Char, Box::new(call)),
+        };
+        if writeback.is_empty() {
+            return v;
+        }
+        // The call first, then the values C left in the temporaries.
+        let v = if ty == hir::Ty::Void {
+            fx.emit(Stmt::Eval(v));
+            Value::Int(0)
+        } else {
+            fx.spill(v, self.sir_ty(ty))
+        };
+        for (a, t) in writeback {
+            self.store(fx, a, AssignOp::Value, t, a.ty);
+        }
+        v
     }
 
     /// A procedure as a closure.  With `adapt`, a typed procedure stands

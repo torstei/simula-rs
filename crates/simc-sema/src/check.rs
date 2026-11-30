@@ -296,7 +296,12 @@ impl Checker<'_> {
                     self.bind(scope, name, Binding::Switch(id));
                     work.switches.push((id, targets));
                 }
-                ast::DeclKind::Proc(p) => {
+                ast::DeclKind::Proc(_) | ast::DeclKind::ExternalC { .. } => {
+                    let (p, external) = match &d.kind {
+                        ast::DeclKind::Proc(p) => (p, None),
+                        ast::DeclKind::ExternalC { name, decl } => (decl, Some(name.clone())),
+                        _ => unreachable!(),
+                    };
                     let id = self.hir.procs.len();
                     let c_name = self.global_name(scope, &p.name.name);
                     let pscope = self.new_scope(ScopeKind::Proc(id), Some(scope), false);
@@ -310,6 +315,7 @@ impl Checker<'_> {
                         parent: scope,
                         body: Vec::new(),
                         virt: None,
+                        external,
                         span: p.span,
                     });
                     self.bind(scope, &p.name, Binding::Proc(id));
@@ -558,10 +564,37 @@ impl Checker<'_> {
             }
         }
         for &(id, p) in &work.procs {
-            if let Err(d) = self.match_virtual(id, p) {
+            let r = if self.hir.procs[id].external.is_some() { self.external_c(id, p) } else { self.match_virtual(id, p) };
+            if let Err(d) = r {
                 self.diags.push(d);
             }
         }
+    }
+
+    /// Checks what an external C procedure may take and give, following
+    /// cim: no references, labels, switches or procedures; arrays of
+    /// simple types only.  A simple parameter by name or by reference is
+    /// passed as a pointer to the variable.
+    fn external_c(&mut self, id: ProcId, p: &ast::ProcDecl) -> CResult<()> {
+        let result = self.hir.procs[id].result;
+        if matches!(result, Ty::Ref(_)) {
+            return err(p.name.span, "an external C procedure cannot give a reference");
+        }
+        for &v in &self.hir.procs[id].params.clone() {
+            let var = &self.hir.vars[v];
+            let ok = match var.ty {
+                Ty::Int | Ty::Real | Ty::Bool | Ty::Char | Ty::Text => true,
+                Ty::Array(e) => matches!(e, Elem::Int | Elem::Real | Elem::Bool | Elem::Char),
+                _ => false,
+            };
+            if !ok {
+                return err(var.span, format!("an external C procedure cannot take a parameter of type {}", self.ty_name(var.ty)));
+            }
+            if var.kind == VarKind::Param(ParamMode::Name) {
+                self.hir.vars[v].kind = VarKind::Param(ParamMode::Ref);
+            }
+        }
+        Ok(())
     }
 
     /// Records the protection parts.  `protected` and `hidden` name
@@ -915,6 +948,9 @@ impl Checker<'_> {
             return Ok(Self::mk(ExprKind::ProcValue { actual: ProcActual::Switch { switch, via }, adapt: false }, Ty::Proc(sig), e.span));
         }
         let (actual, params, result) = match b {
+            Binding::Proc(p) if self.hir.procs[p].external.is_some() => {
+                return err(id.span, "an external C procedure cannot be passed as a parameter")
+            }
             Binding::Proc(p) => {
                 let pr = &self.hir.procs[p];
                 let actual = match pr.virt {
@@ -982,6 +1018,9 @@ impl Checker<'_> {
             self.hir.switches[id].elems = out;
         }
         for &(id, p) in &work.procs {
+            if self.hir.procs[id].external.is_some() {
+                continue;
+            }
             let pscope = self.hir.procs[id].scope;
             self.declare_labels(pscope, std::iter::once(&*p.body));
             let mut body = Vec::new();

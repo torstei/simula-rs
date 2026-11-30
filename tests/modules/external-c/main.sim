@@ -1,0 +1,45 @@
+begin
+   external class cwrap;
+   external C procedure add3 is integer procedure add3(a, b, c); integer a, b, c;;
+   external C procedure scale is real procedure scale(x, k); real x; integer k;;
+   external C procedure shout is character procedure shout(c); character c;;
+   external C procedure both is boolean procedure both(a, b); boolean a, b;;
+   external C procedure clen is integer procedure clen(s); value s; text s;;
+   external C procedure count_in is integer procedure countin(t, len, c); text t; integer len; character c;;
+   external C procedure upcase_in_place is procedure upcaseinplace(t, len); text t; integer len;;
+   external C procedure greeting is text procedure greeting(k); integer k;;
+   external C procedure sum_array is integer procedure sumarray(a, n); integer array a; integer n;;
+   external C procedure double_array is procedure doublearray(a, n); real array a; integer n;;
+   external C procedure swap_longs is procedure swaplongs(x, y); name x, y; integer x, y;;
+   external C procedure set_real is procedure setreal(x, v); name x; real x, v;;
+   external C procedure say is procedure say(s); value s; text s;;
+
+   integer array ia(1:4);
+   real array ra(0:2);
+   integer i, j;
+   real r;
+   text t;
+
+   outint(add3(1, 2, 3), 4); outfix(scale(1.5, 4), 2, 7); outchar(shout('q'));
+   if both(true, true) and not both(true, false) then outtext(" both ok");
+   outimage;
+   outint(clen("hello"), 3); outimage;
+   t :- copy("a banana");
+   outint(countin(t, t.length, 'a'), 3); outimage;
+   upcaseinplace(t.sub(3, 6), 6);
+   outtext(t); outimage;
+   outtext(greeting(7)); outimage;
+   for i := 1 step 1 until 4 do ia(i) := i * 10;
+   outint(sumarray(ia, 4), 5); outimage;
+   for i := 0 step 1 until 2 do ra(i) := i + 0.5;
+   doublearray(ra, 3);
+   outfix(ra(0) + ra(1) + ra(2), 2, 7); outimage;
+   i := 3; j := 8;
+   swaplongs(i, j);
+   outint(i, 3); outint(j, 3); outimage;
+   setreal(r, 2.25);
+   outfix(r, 2, 6); outimage;
+   outfix(cscale(1.25, 3), 2, 6); outfix(new cwrap.twice(4.5), 2, 6);
+   outint(new cwrap.vowels("seventeen bananas"), 3); outimage;
+   say("from Simula")
+end
