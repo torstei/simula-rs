@@ -63,6 +63,9 @@ options:
   -S, --emit-c   write the generated C and stop
   --emit-sir     write the intermediate form and stop
   --no-line      leave out #line directives
+  --backend B    generate code through C (c, the default) or libgccjit
+                 (gccjit, when simc is built with it); $SIMC_BACKEND sets
+                 the default
   --cc CC        C compiler to use (default: $CC, or cc)
   -g             pass -g to the C compiler
   -O LEVEL       optimisation level for the C compiler (default: 1)
@@ -86,6 +89,7 @@ struct Opts {
     debug: bool,
     opt: String,
     keep_c: bool,
+    gccjit: bool,
 }
 
 fn parse_args() -> Result<Opts, String> {
@@ -105,11 +109,14 @@ fn parse_args() -> Result<Opts, String> {
         debug: false,
         opt: "1".into(),
         keep_c: false,
+        gccjit: false,
     };
+    let mut backend = std::env::var("SIMC_BACKEND").unwrap_or_default();
     while let Some(a) = args.next() {
         match a.as_str() {
             "-o" => o.output = Some(args.next().ok_or("-o needs a file name")?.into()),
             "-c" => o.compile_only = true,
+            "--backend" => backend = args.next().ok_or("--backend needs c or gccjit")?,
             "--interface-only" => o.interface_only = true,
             "--write-headers" => {
                 let dir = PathBuf::from(args.next().ok_or("--write-headers needs a directory")?);
@@ -160,6 +167,12 @@ fn parse_args() -> Result<Opts, String> {
     if o.input.is_none() && o.link.is_empty() {
         return Err("no source file given".into());
     }
+    o.gccjit = match backend.as_str() {
+        "" | "c" => false,
+        "gccjit" if cfg!(feature = "gccjit") => true,
+        "gccjit" => return Err("this simc is built without the libgccjit backend".into()),
+        b => return Err(format!("no backend {}; there are c and gccjit", b)),
+    };
     Ok(o)
 }
 
@@ -238,22 +251,41 @@ fn run_cc(o: &Opts, mut cmd: Command) -> Result<(), String> {
     }
 }
 
-/// The environment module, compiled to C.
-fn environment_c() -> Result<String, String> {
+/// The environment module, lowered.
+fn environment_sir() -> Result<simc_sir::Module, String> {
     let file = simc_syntax::SourceFile::new("environment.sim", ENVIRONMENT_SOURCE.as_bytes().to_vec());
     let unit = simc_syntax::parse_unit(&file).map_err(|d| d.render(&file))?;
     let simc_syntax::ast::Unit::Module(m) = unit else { unreachable!("the environment is a module") };
     let mut loader = FileLoader::new(Vec::new());
     let hir = simc_sema::check(simc_sema::Source::Module(&m), ENVIRONMENT, None, &mut loader).map_err(|d| d.render(&file))?;
-    let sir = simc_sir::lower(&hir, ENVIRONMENT, &file);
-    Ok(simc_backend_c::emit(&sir, &simc_backend_c::Options { line_directives: false }))
+    Ok(simc_sir::lower(&hir, ENVIRONMENT, &file))
+}
+
+/// Compiles a module to an object file through libgccjit.
+#[cfg(feature = "gccjit")]
+fn gccjit_object(o: &Opts, sir: &simc_sir::Module, object: &Path) -> Result<(), String> {
+    let opts = simc_backend_gccjit::Options { opt_level: o.opt.parse().unwrap_or(2), debug: o.debug };
+    simc_backend_gccjit::compile(sir, &opts, object)
+}
+
+#[cfg(not(feature = "gccjit"))]
+fn gccjit_object(_: &Opts, _: &simc_sir::Module, _: &Path) -> Result<(), String> {
+    unreachable!("the option is refused without the feature")
 }
 
 /// Links `inputs` with the runtime and the environment into an executable.
 fn link(o: &Opts, scratch: &Scratch, inputs: &[PathBuf], output: &Path) -> Result<(), String> {
     let rt = scratch.runtime();
-    let env = rt.join("simenv.c");
-    std::fs::write(&env, environment_c()?).map_err(|e| e.to_string())?;
+    let env_sir = environment_sir()?;
+    let env = if o.gccjit {
+        let env = rt.join("simenv.o");
+        gccjit_object(o, &env_sir, &env)?;
+        env
+    } else {
+        let env = rt.join("simenv.c");
+        std::fs::write(&env, simc_backend_c::emit(&env_sir, &simc_backend_c::Options { line_directives: false })).map_err(|e| e.to_string())?;
+        env
+    };
     let mut cmd = cc_command(o, scratch);
     cmd.arg("-o").arg(output).args(inputs).arg(&env).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
     cmd.args(&o.link).arg("-lm");
@@ -330,6 +362,16 @@ fn run() -> Result<(), String> {
     }
 
     let scratch = Scratch::new()?;
+    if o.gccjit {
+        if compile_only {
+            return gccjit_object(&o, &sir, &output);
+        }
+        let obj = scratch.dir.join(format!("{}.o", module));
+        gccjit_object(&o, &sir, &obj)?;
+        let mut inputs = vec![obj];
+        inputs.extend(loader.objects.iter().cloned());
+        return link(&o, &scratch, &inputs, &output);
+    }
     let c_path = scratch.dir.join(format!("{}.c", module));
     std::fs::write(&c_path, &c).map_err(|e| e.to_string())?;
     if o.keep_c {

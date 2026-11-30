@@ -34,3 +34,27 @@ jobs:
         env:
           CC: aarch64-linux-gnu-gcc
           SIMC_TEST_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+
+  # The libgccjit backend, run natively on each architecture, since
+  # libgccjit generates code for the machine it runs on.
+  gccjit:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      CC: gcc-14
+      SIMC_BACKEND: gccjit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y gcc-14 libgccjit-14-dev
+      - run: cargo clippy --workspace --all-targets --features simc/gccjit -- -D warnings
+      - run: cargo test -p simc-backend-gccjit -p simc --features simc/gccjit
+      - name: cargo test, collecting before every allocation
+        run: cargo test -p simc --features simc/gccjit
+        env:
+          SIMULA_GC_STRESS: 1

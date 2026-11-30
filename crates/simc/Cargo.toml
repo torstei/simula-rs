@@ -9,3 +9,8 @@ simc-syntax = { path = "../simc-syntax" }
 simc-sema = { path = "../simc-sema" }
 simc-sir = { path = "../simc-sir" }
 simc-backend-c = { path = "../simc-backend-c" }
+simc-backend-gccjit = { path = "../simc-backend-gccjit", optional = true }
+
+[features]
+# The libgccjit backend, selected with --backend gccjit.
+gccjit = ["dep:simc-backend-gccjit"]

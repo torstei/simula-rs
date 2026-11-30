@@ -5,6 +5,16 @@ members = [
     "crates/simc-sema",
     "crates/simc-sir",
     "crates/simc-backend-c",
+    "crates/simc-backend-gccjit",
+    "crates/simc",
+]
+# The libgccjit backend needs libgccjit's development files, so it is built
+# only when asked for: with the gccjit feature of simc, or by name.
+default-members = [
+    "crates/simc-syntax",
+    "crates/simc-sema",
+    "crates/simc-sir",
+    "crates/simc-backend-c",
     "crates/simc",
 ]
 
