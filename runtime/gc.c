@@ -319,6 +319,7 @@ scan (header *h)
 	mark (c->ctx.owner);
 	mark (c->rp);
 	mark (c->ret);
+	mark (c->sys);
 	/* The running context's stack is scanned from the current stack
 	   pointer instead.  */
 	if (&c->ctx != sim_cur && c->ctx.stack)
@@ -352,8 +353,8 @@ mark_roots (void)
       mark_range (sim_main_ctx.sp, sim_main_stack_top);
       mark (sim_cur);
     }
-  mark (sim_operating);
-  mark (sim_main_rp);
+  mark (sim_program_system.operating);
+  mark (sim_program_system.main_rp);
   mark (sim_goto_target.frame);
   mark (sim_sysin ());
   mark (sim_sysout ());

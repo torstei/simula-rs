@@ -59,6 +59,21 @@ Because C frames live on the same stack as the Simula frames around them, a C
 library calling back into Simula is a plain function call, and if the callback
 resumes another component, the C frames beneath it are suspended with the rest.
 
+Each system head -- the program, a block declaring classes, a prefixed block
+-- has a record of its quasi-parallel system: the resumed object operating
+and where its main component continues.  A block keeps it in its frame, a
+prefixed block in its object's header, both made on first use.  An object
+belongs to the system of the block that directly contains its class
+declaration, which the constructor passes on: a block's frame is known to be
+a head, while an object of a class such as SIMULATION is one only when it is
+a prefixed block, which the class descriptor says.  So a process whose body
+runs a simulation of its own stays resumed in the outer system while the
+inner one runs inside it.  An object local to a procedure body or another
+class object is an independent component, in no system: it may be called,
+and resuming it is an error.  The classes of a separately compiled module
+belong to the program's system wherever the external declaration stands,
+since they have no static link to it.
+
 ### Frames on the heap only when needed
 
 Escape analysis puts a frame on the heap when something can outlive the call:

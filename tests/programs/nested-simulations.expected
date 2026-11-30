@@ -1,0 +1,15 @@
+outer 1 starts at   0.0
+  sub 1 of outer 1 at   0.0
+  sub 2 of outer 1 at   0.5
+  sub 1 of outer 1 done at   1.0
+  sub 2 of outer 1 done at   1.5
+  inner simulation of outer 1 ends at   5.0
+outer 2 starts at   1.0
+  sub 1 of outer 2 at   0.0
+  sub 2 of outer 2 at   0.5
+  sub 1 of outer 2 done at   1.0
+  sub 2 of outer 2 done at   1.5
+  inner simulation of outer 2 ends at   5.0
+outer 1 ends at   2.0
+outer 2 ends at   3.0
+main ends at  10.0

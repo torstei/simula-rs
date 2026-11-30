@@ -194,7 +194,7 @@ struct Types {
     /// sim_unwind, as bytes: only the runtime and setjmp look inside.
     unwind: *mut gcc_jit_type,
     /// sim_class: name, prefix, depth, chain, size, ref_offsets, vtable,
-    /// bodies, may_detach.
+    /// bodies, may_detach, block.
     class: RtStruct,
 }
 
@@ -267,6 +267,7 @@ impl<'a> Gen<'a> {
                 ("vtable", void_ptr),
                 ("bodies", void_ptr),
                 ("may_detach", bool_),
+                ("block", bool_),
             ],
         );
         let ty = Types {
@@ -427,7 +428,7 @@ impl<'a> Gen<'a> {
                     let l = self.struct_layout(*p);
                     (l.size, l.align)
                 }
-                FieldKind::Outer(_) => (8, 8),
+                FieldKind::Outer(_) | FieldKind::System => (8, 8),
                 FieldKind::Value(t) => self.ty_layout(*t),
             })
             .collect();
@@ -446,7 +447,7 @@ impl<'a> Gen<'a> {
             let off = base + l.offsets[i];
             match k {
                 FieldKind::Prefix(p) => self.ref_offsets(*p, off, out),
-                FieldKind::Outer(_) | FieldKind::Value(Ty::Ptr(_) | Ty::Object | Ty::Array) => out.push(off as u32),
+                FieldKind::Outer(_) | FieldKind::System | FieldKind::Value(Ty::Ptr(_) | Ty::Object | Ty::Array) => out.push(off as u32),
                 FieldKind::Value(Ty::Text) => out.push((off + probe::TEXT_OBJ) as u32),
                 FieldKind::Value(Ty::Label) => out.push((off + probe::LABEL_FRAME) as u32),
                 FieldKind::Value(Ty::Name) => out.push((off + probe::NAME_ENV) as u32),
@@ -549,7 +550,7 @@ impl<'a> Gen<'a> {
                     FieldKind::Header => self.ty.object.t,
                     FieldKind::Prefix(p) => self.structs[*p],
                     FieldKind::Outer(Some(p)) => gcc_jit_type_get_pointer(self.structs[*p]),
-                    FieldKind::Outer(None) => self.ty.void_ptr,
+                    FieldKind::Outer(None) | FieldKind::System => self.ty.void_ptr,
                     FieldKind::Value(t) => self.ty(*t).0,
                 };
                 fs.push(gcc_jit_context_new_field(self.ctx, null_mut(), t, cs(name).as_ptr()));
@@ -755,6 +756,7 @@ impl<'a> Gen<'a> {
                     vtable_v,
                     bodies_v,
                     gcc_jit_context_new_rvalue_from_int(self.ctx, self.ty.bool_, c.may_detach as c_int),
+                    gcc_jit_context_new_rvalue_from_int(self.ctx, self.ty.bool_, c.block as c_int),
                 ],
             );
             gcc_jit_global_set_initializer_rvalue(self.class_descs[i], init);
@@ -1160,7 +1162,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     FieldKind::Header => (self.g.ty.object.t, K::Agg),
                     FieldKind::Prefix(p) => (self.g.structs[*p], K::Agg),
                     FieldKind::Outer(Some(s)) => (gcc_jit_type_get_pointer(self.g.structs[*s]), K::Ptr),
-                    FieldKind::Outer(None) => (self.g.ty.void_ptr, K::Ptr),
+                    FieldKind::Outer(None) | FieldKind::System => (self.g.ty.void_ptr, K::Ptr),
                     FieldKind::Value(t) => self.g.ty(*t),
                 };
                 let lv = gcc_jit_rvalue_dereference_field(b.rv, self.loc, self.g.fields[*st][*field]);
@@ -1558,7 +1560,7 @@ mod tests {
         let pair = layout(&[p, p]);
         assert_eq!((pair.size, pair.align, pair.offsets[1]), (probe::NAME_SIZE, probe::NAME_ALIGN, probe::NAME_ENV));
         assert_eq!((pair.size, pair.align, pair.offsets[1]), (probe::CLOSURE_SIZE, probe::CLOSURE_ALIGN, probe::CLOSURE_ENV));
-        let class = layout(&[p, p, u32_, p, u32_, p, p, p, (1, 1)]);
-        assert_eq!((class.size, class.offsets[8]), (probe::CLASS_SIZE, probe::CLASS_MAY_DETACH));
+        let class = layout(&[p, p, u32_, p, u32_, p, p, p, (1, 1), (1, 1)]);
+        assert_eq!((class.size, class.offsets[8], class.offsets[9]), (probe::CLASS_SIZE, probe::CLASS_MAY_DETACH, probe::CLASS_BLOCK));
     }
 }

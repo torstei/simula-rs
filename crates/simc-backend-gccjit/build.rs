@@ -128,7 +128,7 @@ fn ty(t: &str, func: &str) -> String {
         "sim_name" => "Name",
         "sim_text *" => "TextPtr",
         "sim_handle" | "void *" | "const void *" | "sim_object *" | "sim_array *" | "const sim_array *" | "const sim_class *"
-        | "const sim_int *" | "const uint32_t *" | "sim_unwind *" | "char *" | "const char *" | "char **" => "VoidPtr",
+        | "const sim_int *" | "const uint32_t *" | "sim_unwind *" | "char *" | "const char *" | "char **" | "void **" => "VoidPtr",
         _ => panic!("simrt.h: {}: no libgccjit type for '{}'", func, t),
     };
     format!("RtTy::{}", r)
@@ -159,6 +159,7 @@ fn probe(cc: &str, runtime: &Path, out: &Path) -> String {
         ("UNWIND_JB", "offsetof (sim_unwind, jb)"),
         ("CLASS_SIZE", "sizeof (sim_class)"),
         ("CLASS_MAY_DETACH", "offsetof (sim_class, may_detach)"),
+        ("CLASS_BLOCK", "offsetof (sim_class, block)"),
     ];
     let mut c = String::from("#include \"simrt.h\"\n#include <stddef.h>\n#include <stdio.h>\nint main (void)\n{\n");
     for (name, expr) in items {

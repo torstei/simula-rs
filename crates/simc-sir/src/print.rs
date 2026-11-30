@@ -65,6 +65,7 @@ fn field_kind(m: &Module, k: &FieldKind) -> String {
         FieldKind::Prefix(s) => format!("Prefix({})", m.structs[*s].name),
         FieldKind::Outer(Some(s)) => format!("Outer({})", m.structs[*s].name),
         FieldKind::Outer(None) => "Outer".into(),
+        FieldKind::System => "System".into(),
         FieldKind::Value(t) => ty(m, *t),
     }
 }

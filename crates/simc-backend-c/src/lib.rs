@@ -329,7 +329,7 @@ impl<'a> Emitter<'a> {
                     FieldKind::Header => format!("  sim_object {};", name),
                     FieldKind::Prefix(p) => format!("  struct {} {};", m.structs[*p].name, name),
                     FieldKind::Outer(Some(p)) => format!("  struct {} *{};", m.structs[*p].name, name),
-                    FieldKind::Outer(None) => format!("  void *{};", name),
+                    FieldKind::Outer(None) | FieldKind::System => format!("  void *{};", name),
                     FieldKind::Value(t) => format!("  {};", self.decl(*t, &c_ident(name))),
                 };
                 self.w(&line);
@@ -446,7 +446,7 @@ impl<'a> Emitter<'a> {
             let storage = if c.linkage == Linkage::Local { "static " } else { "" };
             self.w(&format!("{}const sim_class {} =", storage, c.desc));
             self.w(&format!(
-                "  {{ {}, {}, {}, {}, sizeof (struct {}), {}, {}, {}, {} }};",
+                "  {{ {}, {}, {}, {}, sizeof (struct {}), {}, {}, {}, {}, {} }};",
                 c_string(c.name.as_bytes()),
                 prefix,
                 c.depth,
@@ -455,7 +455,8 @@ impl<'a> Emitter<'a> {
                 refs_name,
                 vtable,
                 bodies_name,
-                c.may_detach
+                c.may_detach,
+                c.block
             ));
             self.w("");
         }
@@ -468,7 +469,7 @@ impl<'a> Emitter<'a> {
             let path = format!("{}{}", prefix, c_ident(name));
             match kind {
                 FieldKind::Prefix(p) => self.ref_paths(*p, format!("{}.", path), out),
-                FieldKind::Outer(_) | FieldKind::Value(Ty::Ptr(_) | Ty::Object | Ty::Array) => out.push(path),
+                FieldKind::Outer(_) | FieldKind::System | FieldKind::Value(Ty::Ptr(_) | Ty::Object | Ty::Array) => out.push(path),
                 FieldKind::Value(Ty::Text) => out.push(format!("{}.obj", path)),
                 FieldKind::Value(Ty::Label) => out.push(format!("{}.frame", path)),
                 FieldKind::Value(Ty::Name | Ty::Closure) => out.push(format!("{}.env", path)),
@@ -698,6 +699,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             Place::Elem { ty, .. } => Some(*ty),
             Place::Field { st, field, .. } => match &self.m().structs[*st].fields[*field].1 {
                 FieldKind::Outer(Some(s)) => Some(Ty::Ptr(*s)),
+                FieldKind::System => Some(Ty::Opaque),
                 FieldKind::Value(t) => Some(*t),
                 _ => None,
             },

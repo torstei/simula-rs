@@ -142,6 +142,9 @@ pub enum FieldKind {
     Prefix(StructId),
     /// A static link: the frame or object the declaration is nested in.
     Outer(Option<StructId>),
+    /// The quasi-parallel system a block declaring classes heads, a
+    /// `void *` the runtime makes on first use.
+    System,
     Value(Ty),
 }
 
@@ -169,6 +172,8 @@ pub struct ClassLayout {
     /// The procedure bound to each virtual slot, if any.
     pub vtable: Vec<Option<FuncId>>,
     pub may_detach: bool,
+    /// A prefixed block, whose object heads a quasi-parallel system.
+    pub block: bool,
     pub linkage: Linkage,
 }
 

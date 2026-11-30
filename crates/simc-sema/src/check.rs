@@ -59,6 +59,7 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
             export_methods: Vec::new(),
             main: 0,
             main_body: Vec::new(),
+            program: 0,
             arrays: Vec::new(),
         },
         diags: Diagnostics::default(),
@@ -104,6 +105,7 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
     };
     let main = c.new_scope(ScopeKind::Main, Some(top), false);
     c.hir.main = main;
+    c.hir.program = main;
     c.hir.modules[0].scope = main;
     let body = if let Some(lib) = library {
         // The system classes are declared in the outermost block, the
@@ -114,7 +116,13 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
         c.check_bodies(&work);
         let stmt = ast::Stmt { kind: ast::StmtKind::Block(prog.block.clone()), span: prog.block.span };
         let mut out = Vec::new();
+        let first = c.hir.scopes.len();
         c.stmt(main, &stmt, &mut out);
+        let program = (first..c.hir.scopes.len())
+            .find(|&s| c.hir.scopes[s].parent == Some(main) && c.hir.scopes[s].kind == ScopeKind::Block);
+        if let Some(s) = program {
+            c.hir.program = s;
+        }
         out
     } else if prog.block.prefix.is_some() {
         let mut out = Vec::new();
@@ -346,6 +354,7 @@ impl Checker<'_> {
                         scope: pscope,
                         parent: scope,
                         body: Vec::new(),
+                        body_scope: None,
                         virt: None,
                         external,
                         span: p.span,
@@ -1217,7 +1226,13 @@ impl Checker<'_> {
             let pscope = self.hir.procs[id].scope;
             self.declare_labels(pscope, std::iter::once(&*p.body));
             let mut body = Vec::new();
+            let first = self.hir.scopes.len();
             self.stmt(pscope, &p.body, &mut body);
+            if let ast::StmtKind::Block(b) = &p.body.kind {
+                if b.prefix.is_none() && !b.decls.is_empty() {
+                    self.hir.procs[id].body_scope = Some(first);
+                }
+            }
             self.hir.procs[id].body = body;
         }
         for (id, _, stmts) in &work.classes {

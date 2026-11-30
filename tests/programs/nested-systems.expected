@@ -1,0 +1,16 @@
+x resumed
+l resumed
+back in the block after l1
+l resumed
+back in the block after l2
+p of the prefixed block resumed
+back in the body of the prefixed block
+p of the prefixed block ends
+back in the statements of the prefixed block
+x generates a co
+co runs
+back in the program
+x ends
+back in the program again
+l of p resumed
+back in the block in p
