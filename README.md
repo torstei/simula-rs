@@ -4,3 +4,48 @@ A compiler for Simula 67, written in Rust, producing native code through C or
 libgccjit, with calling Simula from C designed in from the start.
 
 See [docs/design.md](docs/design.md) for the design.
+
+## Building and running
+
+```sh
+cargo build --release
+target/release/simc hello.sim        # produces ./hello
+./hello
+```
+
+`simc` needs a C compiler (`cc`, or `$CC`, or `--cc`).  The runtime in
+`runtime/` is built into `simc` and compiled together with each program.
+
+Useful options:
+
+| option | effect |
+|---|---|
+| `-o FILE` | name of the executable |
+| `-S`, `--emit-c` | write the generated C instead of compiling it (`-o -` for stdout) |
+| `--emit-sir` | write the intermediate form |
+| `--no-line` | leave out `#line` directives in the C |
+| `-g`, `-O LEVEL` | passed to the C compiler |
+| `--keep-c` | keep the generated C next to the executable |
+
+## Layout
+
+| path | contents |
+|---|---|
+| `crates/simc-syntax` | lexer, parser, AST, source positions and diagnostics |
+| `crates/simc-sema` | name resolution and type checking into the HIR |
+| `crates/simc-sir` | the intermediate form, the lowering into it, and its dump |
+| `crates/simc-backend-c` | C generation from SIR |
+| `crates/simc` | the driver |
+| `runtime/` | `libsimrt`: `simrt.h` and `simrt.c` |
+| `tests/programs` | Simula programs with the output cim gives for them |
+
+## Testing
+
+```sh
+cargo test
+```
+
+compiles every program in `tests/programs` with `simc`, runs it, and compares
+its output with the `.expected` file beside it.  Those files come from cim, the
+reference implementation; `tests/update-expected.sh` regenerates them (it needs
+`cim` on `PATH`).  A program reads `NAME.input` on standard input if present.

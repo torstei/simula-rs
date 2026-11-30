@@ -1,0 +1,1137 @@
+//! Lowering from the checked HIR to SIR.
+//!
+//! Decisions made here, so that no backend has to:
+//! - which units (main block, procedures) need a frame struct, and whether
+//!   it lives on the stack or the heap;
+//! - which variables live in a frame (those used by nested procedures or
+//!   classes) and which are plain C locals;
+//! - how each non-local access walks the static links;
+//! - evaluation order: operands are spilled to temporaries where a later
+//!   operand could have effects, since C leaves the order unspecified.
+
+use crate::sir::{self, *};
+use simc_sema::builtins::Builtin;
+use simc_sema::hir::{self, ClassId, Hir, ScopeId, ScopeKind, VarId, VarKind};
+use simc_syntax::ast::{self, AssignOp};
+use simc_syntax::SourceFile;
+use std::collections::{HashMap, HashSet};
+
+pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
+    let mut l = Lowerer {
+        hir,
+        file,
+        m: Module {
+            name: module.to_string(),
+            source: file.name.clone(),
+            structs: Vec::new(),
+            classes: Vec::new(),
+            functions: Vec::new(),
+            texts: Vec::new(),
+            main: 0,
+        },
+        captured: HashSet::new(),
+        has_nested: HashSet::new(),
+        has_nested_class: HashSet::new(),
+        unit_struct: HashMap::new(),
+        frame_mode: HashMap::new(),
+        var_field: HashMap::new(),
+        proc_func: Vec::new(),
+        text_pool: HashMap::new(),
+    };
+    l.analyse();
+    l.layout();
+    l.declare_functions();
+    l.lower_all();
+    l.m
+}
+
+struct Lowerer<'h> {
+    hir: &'h Hir,
+    file: &'h SourceFile,
+    m: Module,
+    /// Variables of a procedure or the main block used from a nested unit.
+    captured: HashSet<VarId>,
+    /// Units with nested procedures or classes, which need a frame.
+    has_nested: HashSet<ScopeId>,
+    has_nested_class: HashSet<ScopeId>,
+    /// The frame struct of a procedure or main block, or a class's struct.
+    unit_struct: HashMap<ScopeId, StructId>,
+    frame_mode: HashMap<ScopeId, FrameMode>,
+    /// Field index of a variable in its unit's struct.
+    var_field: HashMap<VarId, usize>,
+    proc_func: Vec<FuncId>,
+    text_pool: HashMap<Vec<u8>, usize>,
+}
+
+/// Per-function lowering state.
+struct Fx {
+    f: Function,
+    cur: BlockId,
+    unit: ScopeId,
+    /// Variables of this unit that live in C locals or parameters.
+    var_place: HashMap<VarId, Place>,
+    temps: HashSet<LocalId>,
+    /// Pointer to this unit's own frame or object.
+    own: Option<Value>,
+    /// Pointer to the enclosing unit's frame or object.
+    parent: Option<Value>,
+    /// For a class body: the `sim_object *` parameter.
+    obj: Option<Value>,
+}
+
+impl Fx {
+    fn block(&mut self) -> &mut sir::Block {
+        &mut self.f.blocks[self.cur]
+    }
+
+    fn emit(&mut self, s: Stmt) {
+        if self.f.blocks[self.cur].term.is_none() {
+            self.block().stmts.push(s);
+        }
+    }
+
+    fn new_block(&mut self) -> BlockId {
+        self.f.blocks.push(sir::Block::default());
+        self.f.blocks.len() - 1
+    }
+
+    fn terminate(&mut self, t: Term) {
+        if self.f.blocks[self.cur].term.is_none() {
+            self.block().term = Some(t);
+        }
+    }
+
+    fn switch_to(&mut self, b: BlockId) {
+        self.cur = b;
+    }
+
+    fn local(&mut self, name: impl Into<String>, ty: Ty) -> LocalId {
+        self.f.locals.push(Local { name: name.into(), ty });
+        self.f.locals.len() - 1
+    }
+
+    fn temp(&mut self, ty: Ty) -> LocalId {
+        let n = self.temps.len() + 1;
+        let l = self.local(format!("_t{}", n), ty);
+        self.temps.insert(l);
+        l
+    }
+
+    fn is_stable(&self, v: &Value) -> bool {
+        v.is_stable() || matches!(v, Value::Use(Place::Local(l)) if self.temps.contains(l))
+    }
+
+    fn spill(&mut self, v: Value, ty: Ty) -> Value {
+        if self.is_stable(&v) {
+            return v;
+        }
+        let t = self.temp(ty);
+        self.emit(Stmt::Assign(Place::Local(t), v));
+        Value::use_local(t)
+    }
+}
+
+fn rt(name: &'static str, args: Vec<Value>) -> Value {
+    Value::Runtime { name, args }
+}
+
+impl<'h> Lowerer<'h> {
+    // ---- Analysis ----------------------------------------------------
+
+    fn analyse(&mut self) {
+        for p in &self.hir.procs {
+            self.has_nested.insert(self.hir.unit(p.parent));
+        }
+        for c in &self.hir.classes {
+            let u = self.hir.unit(c.parent);
+            self.has_nested.insert(u);
+            self.has_nested_class.insert(u);
+        }
+        let mut uses = Vec::new();
+        collect_stmts(&self.hir.main_body, self.hir.main, &mut uses);
+        for p in &self.hir.procs {
+            collect_stmts(&p.body, p.scope, &mut uses);
+        }
+        for c in &self.hir.classes {
+            collect_stmts(&c.body, c.scope, &mut uses);
+        }
+        for (var, from) in uses {
+            let vu = self.hir.vars[var].unit;
+            if vu != from && !matches!(self.hir.scopes[vu].kind, ScopeKind::Class(_)) {
+                self.captured.insert(var);
+            }
+        }
+    }
+
+    fn sir_ty(&self, t: hir::Ty) -> Ty {
+        match t {
+            hir::Ty::Int => Ty::Int,
+            hir::Ty::Real => Ty::Real,
+            hir::Ty::Bool => Ty::Bool,
+            hir::Ty::Char => Ty::Char,
+            hir::Ty::Text => Ty::Text,
+            hir::Ty::Ref(Some(c)) => Ty::Ptr(self.unit_struct[&self.hir.classes[c].scope]),
+            hir::Ty::Ref(None) => Ty::Object,
+            hir::Ty::Void => Ty::Void,
+        }
+    }
+
+    fn unit_name(&self, u: ScopeId) -> String {
+        match self.hir.scopes[u].kind {
+            ScopeKind::Proc(p) => self.hir.procs[p].c_name.clone(),
+            ScopeKind::Class(c) => self.hir.classes[c].c_name.clone(),
+            _ => "main".to_string(),
+        }
+    }
+
+    /// Allocates the frame and class structs.
+    fn layout(&mut self) {
+        let m = self.m.name.clone();
+        // Ids first, since fields refer to other structs.
+        for (i, c) in self.hir.classes.iter().enumerate() {
+            let id = self.m.structs.len();
+            self.m.structs.push(StructDef { name: format!("{}__{}", m, c.c_name), class: Some(i), fields: Vec::new() });
+            self.unit_struct.insert(c.scope, id);
+        }
+        let mut frame_units: Vec<ScopeId> = (0..self.hir.scopes.len())
+            .filter(|&s| matches!(self.hir.scopes[s].kind, ScopeKind::Main | ScopeKind::Proc(_)))
+            .collect();
+        frame_units.retain(|u| self.has_nested.contains(u));
+        for &u in &frame_units {
+            let id = self.m.structs.len();
+            let name = format!("{}_frame__{}", m, self.unit_name(u));
+            self.m.structs.push(StructDef { name, class: None, fields: Vec::new() });
+            self.unit_struct.insert(u, id);
+            // The main block outlives every object, so its frame may stay
+            // on the stack.
+            let heap = self.has_nested_class.contains(&u) && self.hir.scopes[u].kind != ScopeKind::Main;
+            self.frame_mode.insert(u, if heap { FrameMode::Heap(id) } else { FrameMode::Stack(id) });
+        }
+        // Fields.
+        for u in frame_units {
+            let st = self.unit_struct[&u];
+            let outer = self.hir.parent_unit(u).map(|p| self.unit_struct[&p]);
+            let mut fields = vec![("_outer".to_string(), FieldKind::Outer(outer))];
+            for (v, var) in self.hir.vars.iter().enumerate() {
+                if var.unit == u && self.captured.contains(&v) {
+                    self.var_field.insert(v, fields.len());
+                    fields.push((var.c_name.clone(), FieldKind::Value(self.sir_ty(var.ty))));
+                }
+            }
+            self.m.structs[st].fields = fields;
+        }
+        for c in &self.hir.classes {
+            let st = self.unit_struct[&c.scope];
+            let first = match c.prefix {
+                Some(p) => ("_p".to_string(), FieldKind::Prefix(self.unit_struct[&self.hir.classes[p].scope])),
+                None => ("_h".to_string(), FieldKind::Header),
+            };
+            let mut fields = vec![first];
+            for (v, var) in self.hir.vars.iter().enumerate() {
+                if var.unit == c.scope {
+                    self.var_field.insert(v, fields.len());
+                    fields.push((var.c_name.clone(), FieldKind::Value(self.sir_ty(var.ty))));
+                }
+            }
+            self.m.structs[st].fields = fields;
+            self.m.classes.push(ClassLayout {
+                name: c.name.clone(),
+                desc: format!("{}_class__{}", m, c.c_name),
+                st,
+                prefix: c.prefix,
+                depth: c.depth,
+                body: 0,
+                ctor: 0,
+                may_detach: false,
+            });
+        }
+    }
+
+    fn placeholder(&mut self, name: String, kind: FuncKind, line: u32) -> FuncId {
+        self.m.functions.push(Function {
+            name,
+            kind,
+            env: None,
+            params: Vec::new(),
+            result: Ty::Void,
+            locals: Vec::new(),
+            frame: FrameMode::None,
+            self_local: None,
+            blocks: Vec::new(),
+            line,
+        });
+        self.m.functions.len() - 1
+    }
+
+    fn declare_functions(&mut self) {
+        let m = self.m.name.clone();
+        for p in &self.hir.procs {
+            let line = self.file.line(p.span.lo);
+            let f = self.placeholder(format!("{}__{}", m, p.c_name), FuncKind::Proc, line);
+            self.proc_func.push(f);
+        }
+        for (i, c) in self.hir.classes.iter().enumerate() {
+            let line = self.file.line(c.span.lo);
+            let body = self.placeholder(
+                format!("{}_body__{}", m, c.c_name),
+                FuncKind::ClassBody { class: i, level: c.depth },
+                line,
+            );
+            let ctor = self.placeholder(format!("{}_new__{}", m, c.c_name), FuncKind::Ctor(i), line);
+            self.m.classes[i].body = body;
+            self.m.classes[i].ctor = ctor;
+        }
+        self.m.main = self.placeholder(format!("{}_main", m), FuncKind::Main, 1);
+    }
+
+    fn text_const(&mut self, t: &[u8]) -> usize {
+        if let Some(&i) = self.text_pool.get(t) {
+            return i;
+        }
+        let i = self.m.texts.len();
+        self.m.texts.push(t.to_vec());
+        self.text_pool.insert(t.to_vec(), i);
+        i
+    }
+
+    // ---- Functions ---------------------------------------------------
+
+    fn new_fx(&self, id: FuncId, unit: ScopeId) -> Fx {
+        let old = &self.m.functions[id];
+        let f = Function {
+            name: old.name.clone(),
+            kind: old.kind,
+            env: None,
+            params: Vec::new(),
+            result: Ty::Void,
+            locals: Vec::new(),
+            frame: FrameMode::None,
+            self_local: None,
+            blocks: vec![sir::Block::default()],
+            line: old.line,
+        };
+        Fx { f, cur: 0, unit, var_place: HashMap::new(), temps: HashSet::new(), own: None, parent: None, obj: None }
+    }
+
+    fn finish(&mut self, id: FuncId, mut fx: Fx, ret: Option<Value>) {
+        fx.terminate(Term::Return(ret));
+        // Blocks left open after a jump elsewhere are unreachable.
+        for b in &mut fx.f.blocks {
+            if b.term.is_none() {
+                b.term = Some(Term::Return(None));
+            }
+        }
+        self.m.functions[id] = fx.f;
+    }
+
+    /// Sets up a procedure or main block's frame and variable places.
+    fn enter_unit(&self, fx: &mut Fx, params: &[VarId]) {
+        let u = fx.unit;
+        let mode = self.frame_mode.get(&u).copied().unwrap_or(FrameMode::None);
+        fx.f.frame = mode;
+        if let FrameMode::Stack(st) | FrameMode::Heap(st) = mode {
+            let l = fx.local("_frame", Ty::Ptr(st));
+            fx.f.self_local = Some(l);
+            fx.own = Some(Value::use_local(l));
+            if fx.parent.is_some() {
+                fx.emit(Stmt::Assign(
+                    Place::Field { base: Box::new(Value::use_local(l)), st, field: 0 },
+                    Value::Use(Place::Env),
+                ));
+            }
+        }
+        for (i, &p) in params.iter().enumerate() {
+            let var = &self.hir.vars[p];
+            fx.f.params.push((var.c_name.clone(), self.sir_ty(var.ty)));
+            if self.captured.contains(&p) {
+                let place = self.unit_var_place(fx, p);
+                fx.emit(Stmt::Assign(place, Value::Use(Place::Param(i))));
+            } else {
+                fx.var_place.insert(p, Place::Param(i));
+            }
+        }
+        for (v, var) in self.hir.vars.iter().enumerate() {
+            if var.unit == u && !matches!(var.kind, VarKind::Param(_)) && !self.captured.contains(&v) {
+                let l = fx.local(var.c_name.clone(), self.sir_ty(var.ty));
+                fx.var_place.insert(v, Place::Local(l));
+            }
+        }
+    }
+
+    fn lower_all(&mut self) {
+        // Main block.
+        let mut fx = self.new_fx(self.m.main, self.hir.main);
+        self.enter_unit(&mut fx, &[]);
+        self.stmts(&mut fx, &self.hir.main_body);
+        self.finish(self.m.main, fx, None);
+
+        for (i, p) in self.hir.procs.iter().enumerate() {
+            let id = self.proc_func[i];
+            let mut fx = self.new_fx(id, p.scope);
+            let parent_unit = self.hir.unit(p.parent);
+            fx.f.env = Some(Ty::Ptr(self.unit_struct[&parent_unit]));
+            fx.parent = Some(Value::Use(Place::Env));
+            fx.f.result = self.sir_ty(p.result);
+            self.enter_unit(&mut fx, &p.params);
+            self.stmts(&mut fx, &p.body);
+            let ret = p.result_var.map(|rv| Value::Use(self.var_place(&mut fx, rv, p.scope)));
+            self.finish(id, fx, ret);
+        }
+
+        for (i, c) in self.hir.classes.iter().enumerate() {
+            self.lower_class_body(i, c);
+            self.lower_ctor(i, c);
+        }
+    }
+
+    fn lower_class_body(&mut self, i: ClassId, c: &hir::Class) {
+        let id = self.m.classes[i].body;
+        let st = self.unit_struct[&c.scope];
+        let mut fx = self.new_fx(id, c.scope);
+        fx.f.params.push(("_obj".into(), Ty::Object));
+        let obj = Value::Use(Place::Param(0));
+        let s = fx.local("_self", Ty::Ptr(st));
+        fx.emit(Stmt::Assign(Place::Local(s), Value::Cast(Ty::Ptr(st), Box::new(obj.clone()))));
+        fx.f.self_local = Some(s);
+        fx.own = Some(Value::use_local(s));
+        let outer = self.unit_struct.get(&self.hir.unit(c.parent)).copied();
+        fx.parent = Some(Value::Use(Place::ObjOuter { base: Box::new(obj.clone()), outer }));
+        fx.obj = Some(obj.clone());
+        self.stmts(&mut fx, &c.body);
+        if !c.has_inner {
+            fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(c.depth as i64)])));
+        }
+        self.finish(id, fx, None);
+    }
+
+    fn lower_ctor(&mut self, i: ClassId, c: &hir::Class) {
+        let id = self.m.classes[i].ctor;
+        let st = self.unit_struct[&c.scope];
+        let mut fx = self.new_fx(id, c.scope);
+        let parent_unit = self.hir.unit(c.parent);
+        fx.f.env = Some(Ty::Ptr(self.unit_struct[&parent_unit]));
+        fx.f.result = Ty::Ptr(st);
+        let o = fx.local("_o", Ty::Ptr(st));
+        fx.emit(Stmt::Assign(
+            Place::Local(o),
+            Value::Cast(Ty::Ptr(st), Box::new(rt("sim_new", vec![Value::ClassDesc(i)]))),
+        ));
+        let as_obj = Value::Cast(Ty::Object, Box::new(Value::use_local(o)));
+        fx.emit(Stmt::Assign(
+            Place::ObjOuter { base: Box::new(as_obj.clone()), outer: Some(self.unit_struct[&parent_unit]) },
+            Value::Use(Place::Env),
+        ));
+        let mut pi = 0;
+        for k in self.hir.chain(i) {
+            let kc = &self.hir.classes[k];
+            let kst = self.unit_struct[&kc.scope];
+            for &p in &kc.params {
+                let var = &self.hir.vars[p];
+                fx.f.params.push((var.c_name.clone(), self.sir_ty(var.ty)));
+                fx.emit(Stmt::Assign(
+                    Place::Field { base: Box::new(Value::use_local(o)), st: kst, field: self.var_field[&p] },
+                    Value::Use(Place::Param(pi)),
+                ));
+                pi += 1;
+            }
+        }
+        fx.emit(Stmt::Eval(rt("sim_run_bodies", vec![as_obj])));
+        self.finish(id, fx, Some(Value::use_local(o)));
+    }
+
+    // ---- Static links ------------------------------------------------
+
+    fn outer_of(&self, p: Value, u: ScopeId) -> Value {
+        match self.hir.scopes[u].kind {
+            ScopeKind::Class(_) => {
+                let outer = self.hir.parent_unit(u).and_then(|pu| self.unit_struct.get(&pu).copied());
+                Value::Use(Place::ObjOuter { base: Box::new(Value::Cast(Ty::Object, Box::new(p))), outer })
+            }
+            _ => Value::Use(Place::Field { base: Box::new(p), st: self.unit_struct[&u], field: 0 }),
+        }
+    }
+
+    /// Whether unit `u` is unit `target`, or an object of a class that has
+    /// `target`'s class as prefix (its object serves as both).
+    fn unit_matches(&self, u: ScopeId, target: ScopeId) -> bool {
+        if u == target {
+            return true;
+        }
+        match (self.hir.scopes[u].kind, self.hir.scopes[target].kind) {
+            (ScopeKind::Class(a), ScopeKind::Class(b)) => self.hir.is_subclass(a, b),
+            _ => false,
+        }
+    }
+
+    /// Follows static links from `p`, a pointer to unit `from`'s frame,
+    /// out to unit `to`.
+    fn walk(&self, mut p: Value, mut from: ScopeId, to: ScopeId) -> Value {
+        while !self.unit_matches(from, to) {
+            p = self.outer_of(p, from);
+            from = self.hir.parent_unit(from).expect("static link walk past the main block");
+        }
+        p
+    }
+
+    /// A pointer to unit `target`'s frame or object, from the current unit.
+    fn unit_ptr(&self, fx: &Fx, target: ScopeId) -> Value {
+        if self.unit_matches(fx.unit, target) {
+            return fx.own.clone().expect("unit without frame");
+        }
+        let from = self.hir.parent_unit(fx.unit).expect("no enclosing unit");
+        self.walk(fx.parent.clone().expect("no static link"), from, target)
+    }
+
+    fn cast_ptr(&self, v: Value, st: StructId) -> Value {
+        Value::Cast(Ty::Ptr(st), Box::new(v))
+    }
+
+    /// The place of a variable of the current unit.
+    fn unit_var_place(&self, fx: &Fx, v: VarId) -> Place {
+        if let Some(p) = fx.var_place.get(&v) {
+            return p.clone();
+        }
+        let st = self.unit_struct[&self.hir.vars[v].unit];
+        Place::Field { base: Box::new(fx.own.clone().unwrap()), st, field: self.var_field[&v] }
+    }
+
+    fn var_place(&self, fx: &mut Fx, v: VarId, via: ScopeId) -> Place {
+        let vu = self.hir.vars[v].unit;
+        if via == fx.unit && vu == fx.unit {
+            return self.unit_var_place(fx, v);
+        }
+        let base = self.unit_ptr(fx, via);
+        Place::Field { base: Box::new(base), st: self.unit_struct[&vu], field: self.var_field[&v] }
+    }
+
+    // ---- Statements --------------------------------------------------
+
+    fn line(&self, fx: &mut Fx, span: simc_syntax::Span) {
+        let line = self.file.line(span.lo);
+        fx.emit(Stmt::Line(line));
+    }
+
+    fn stmts(&mut self, fx: &mut Fx, ss: &[hir::Stmt]) {
+        for s in ss {
+            self.stmt(fx, s);
+        }
+    }
+
+    fn stmt(&mut self, fx: &mut Fx, s: &hir::Stmt) {
+        use hir::StmtKind as S;
+        match &s.kind {
+            S::If { .. } | S::While { .. } | S::For { .. } => {}
+            _ => self.line(fx, s.span),
+        }
+        match &s.kind {
+            S::Assign { targets, op, value } => self.assign(fx, targets, *op, value),
+            S::Expr(e) => {
+                let v = self.expr(fx, e);
+                fx.emit(Stmt::Eval(v));
+            }
+            S::If { cond, then, els } => {
+                self.line(fx, s.span);
+                let c = self.expr(fx, cond);
+                let bt = fx.new_block();
+                let be = if els.is_empty() { None } else { Some(fx.new_block()) };
+                let join = fx.new_block();
+                fx.terminate(Term::Branch(c, bt, be.unwrap_or(join)));
+                fx.switch_to(bt);
+                self.stmts(fx, then);
+                fx.terminate(Term::Jump(join));
+                if let Some(be) = be {
+                    fx.switch_to(be);
+                    self.stmts(fx, els);
+                    fx.terminate(Term::Jump(join));
+                }
+                fx.switch_to(join);
+            }
+            S::While { cond, body } => {
+                let head = fx.new_block();
+                let bb = fx.new_block();
+                let exit = fx.new_block();
+                fx.terminate(Term::Jump(head));
+                fx.switch_to(head);
+                self.line(fx, s.span);
+                let c = self.expr(fx, cond);
+                fx.terminate(Term::Branch(c, bb, exit));
+                fx.switch_to(bb);
+                self.stmts(fx, body);
+                fx.terminate(Term::Jump(head));
+                fx.switch_to(exit);
+            }
+            S::For { var, op, elems, body } => self.for_stmt(fx, s, var, *op, elems, body),
+            S::Inner => {
+                let level = match self.hir.scopes[fx.unit].kind {
+                    ScopeKind::Class(c) => self.hir.classes[c].depth,
+                    _ => unreachable!(),
+                };
+                let obj = fx.obj.clone().unwrap();
+                fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(level as i64)])));
+            }
+        }
+    }
+
+    fn place(&mut self, fx: &mut Fx, e: &hir::Expr) -> Place {
+        match &e.kind {
+            hir::ExprKind::Var { var, via } => self.var_place(fx, *var, *via),
+            hir::ExprKind::Field { obj, var } => {
+                let o = self.expr(fx, obj);
+                let st = self.unit_struct[&self.hir.vars[*var].unit];
+                Place::Field { base: Box::new(rt("sim_chk", vec![o])), st, field: self.var_field[var] }
+            }
+            _ => unreachable!("not an lvalue"),
+        }
+    }
+
+    /// Stores `v` (of HIR type `from`) into `target`.
+    fn store(&mut self, fx: &mut Fx, target: &hir::Expr, op: AssignOp, v: Value, from: hir::Ty) {
+        let p = self.place(fx, target);
+        let v = self.convert(v, from, target.ty);
+        if op == AssignOp::Value && target.ty == hir::Ty::Text {
+            fx.emit(Stmt::Eval(rt("sim_textassign", vec![Value::Use(p), v])));
+        } else {
+            fx.emit(Stmt::Assign(p, v));
+        }
+    }
+
+    fn assign(&mut self, fx: &mut Fx, targets: &[hir::Expr], op: AssignOp, value: &hir::Expr) {
+        let mut v = self.expr(fx, value);
+        let mut from = value.ty;
+        if targets.len() == 1 {
+            self.store(fx, &targets[0], op, v, from);
+            return;
+        }
+        for t in targets.iter().rev() {
+            let ty = self.sir_ty(t.ty);
+            let cv = self.convert(v, from, t.ty);
+            let tmp = fx.temp(ty);
+            fx.emit(Stmt::Assign(Place::Local(tmp), cv));
+            self.store(fx, t, op, Value::use_local(tmp), t.ty);
+            v = Value::use_local(tmp);
+            from = t.ty;
+        }
+    }
+
+    fn for_stmt(
+        &mut self,
+        fx: &mut Fx,
+        s: &hir::Stmt,
+        var: &hir::Expr,
+        op: AssignOp,
+        elems: &[hir::ForElem],
+        body: &[hir::Stmt],
+    ) {
+        // Each element sets the variable and jumps to the shared body; after
+        // the body, control returns to that element's continuation.  With
+        // several elements a selector local remembers which one is active.
+        let body_b = fx.new_block();
+        let exit = fx.new_block();
+        let sel = if elems.len() > 1 { Some(fx.temp(Ty::Int)) } else { None };
+        let mut conts = Vec::new();
+        let mut next_elem = fx.new_block();
+        fx.terminate(Term::Jump(next_elem));
+        for (i, el) in elems.iter().enumerate() {
+            fx.switch_to(next_elem);
+            self.line(fx, s.span);
+            next_elem = if i + 1 < elems.len() { fx.new_block() } else { exit };
+            let cont = fx.new_block();
+            let set_sel = |fx: &mut Fx| {
+                if let Some(t) = sel {
+                    fx.emit(Stmt::Assign(Place::Local(t), Value::Int(i as i64)));
+                }
+            };
+            match el {
+                hir::ForElem::Expr(e) => {
+                    let v = self.expr(fx, e);
+                    self.store(fx, var, op, v, e.ty);
+                    set_sel(fx);
+                    fx.terminate(Term::Jump(body_b));
+                    fx.switch_to(cont);
+                    fx.terminate(Term::Jump(next_elem));
+                }
+                hir::ForElem::While { value, cond } => {
+                    let test = fx.new_block();
+                    fx.terminate(Term::Jump(test));
+                    fx.switch_to(test);
+                    let v = self.expr(fx, value);
+                    self.store(fx, var, op, v, value.ty);
+                    let c = self.expr(fx, cond);
+                    let go = fx.new_block();
+                    fx.terminate(Term::Branch(c, go, next_elem));
+                    fx.switch_to(go);
+                    set_sel(fx);
+                    fx.terminate(Term::Jump(body_b));
+                    fx.switch_to(cont);
+                    fx.terminate(Term::Jump(test));
+                }
+                hir::ForElem::StepUntil { init, step, until } => {
+                    let v = self.expr(fx, init);
+                    self.store(fx, var, op, v, init.ty);
+                    let test = fx.new_block();
+                    fx.terminate(Term::Jump(test));
+                    fx.switch_to(test);
+                    let ty = self.sir_ty(var.ty);
+                    let cur = Value::Use(self.place(fx, var));
+                    let u = self.expr(fx, until);
+                    // With a constant step the test is a plain comparison;
+                    // otherwise (v - until) * sign(step) <= 0, the step
+                    // evaluated afresh each time as the standard requires.
+                    let c = match step_sign(step) {
+                        Some(sign) => {
+                            let op = if sign > 0 { BinOp::Le } else { BinOp::Ge };
+                            Value::Binop(op, Box::new(cur), Box::new(u))
+                        }
+                        None => {
+                            let u = if step.has_effects() { fx.spill(u, ty) } else { u };
+                            let st = self.expr(fx, step);
+                            let test = if ty == Ty::Int { "sim_fortest_i" } else { "sim_fortest_r" };
+                            rt(test, vec![cur, u, st])
+                        }
+                    };
+                    let go = fx.new_block();
+                    fx.terminate(Term::Branch(c, go, next_elem));
+                    fx.switch_to(go);
+                    set_sel(fx);
+                    fx.terminate(Term::Jump(body_b));
+                    fx.switch_to(cont);
+                    self.line(fx, s.span);
+                    let p = self.place(fx, var);
+                    let stv = self.expr(fx, step);
+                    let sum = Value::Binop(BinOp::Add, Box::new(Value::Use(p.clone())), Box::new(stv));
+                    fx.emit(Stmt::Assign(p, sum));
+                    fx.terminate(Term::Jump(test));
+                }
+            }
+            conts.push(cont);
+        }
+        fx.switch_to(body_b);
+        self.stmts(fx, body);
+        match sel {
+            Some(t) => fx.terminate(Term::Switch(Value::use_local(t), conts)),
+            None => fx.terminate(Term::Jump(conts[0])),
+        }
+        fx.switch_to(exit);
+    }
+
+    // ---- Expressions -------------------------------------------------
+
+    /// Converts between HIR types: integer and real, and pointer casts
+    /// between classes of a prefix chain.
+    fn convert(&self, v: Value, from: hir::Ty, to: hir::Ty) -> Value {
+        match (from, to) {
+            (a, b) if a == b => v,
+            (hir::Ty::Int, hir::Ty::Real) => Value::Cast(Ty::Real, Box::new(v)),
+            (hir::Ty::Real, hir::Ty::Int) => rt("sim_round", vec![v]),
+            (hir::Ty::Ref(_), hir::Ty::Ref(_)) => {
+                if matches!(v, Value::Null) {
+                    v
+                } else {
+                    Value::Cast(self.sir_ty(to), Box::new(v))
+                }
+            }
+            _ => v,
+        }
+    }
+
+    /// Lowers operands left to right, spilling each to a temporary when a
+    /// later one could change what it reads.
+    fn operands(&mut self, fx: &mut Fx, es: &[&hir::Expr]) -> Vec<Value> {
+        let mut out = Vec::new();
+        for (i, e) in es.iter().enumerate() {
+            let v = self.expr(fx, e);
+            let later_effects = es[i + 1..].iter().any(|x| x.has_effects());
+            out.push(if later_effects { fx.spill(v, self.sir_ty(e.ty)) } else { v });
+        }
+        out
+    }
+
+    fn expr(&mut self, fx: &mut Fx, e: &hir::Expr) -> Value {
+        use hir::ExprKind as E;
+        match &e.kind {
+            E::Int(v) => Value::Int(*v),
+            E::Real(v) => Value::Real(*v),
+            E::Bool(v) => Value::Bool(*v),
+            E::Char(v) => Value::Char(*v),
+            E::Text(t) => Value::Text(self.text_const(t)),
+            E::None => Value::Null,
+            E::Notext => Value::Notext,
+            E::Var { .. } | E::Field { .. } => Value::Use(self.place(fx, e)),
+            E::Call { proc, obj, via, args } => {
+                let p = &self.hir.procs[*proc];
+                let parent_unit = self.hir.unit(p.parent);
+                let pst = self.unit_struct[&parent_unit];
+                let env = match obj {
+                    Some(o) => {
+                        let ov = self.expr(fx, o);
+                        let ov = if args.iter().any(|a| a.has_effects()) { fx.spill(ov, self.sir_ty(o.ty)) } else { ov };
+                        self.cast_ptr(rt("sim_chk", vec![ov]), pst)
+                    }
+                    None => {
+                        let v = self.unit_ptr(fx, *via);
+                        if *via == parent_unit {
+                            v
+                        } else {
+                            self.cast_ptr(v, pst)
+                        }
+                    }
+                };
+                let params = p.params.clone();
+                let args = self.args(fx, &params, args);
+                Value::Call { f: self.proc_func[*proc], env: Some(Box::new(env)), args }
+            }
+            E::New { class, via, args } => {
+                let c = &self.hir.classes[*class];
+                let parent_unit = self.hir.unit(c.parent);
+                let env = self.unit_ptr(fx, *via);
+                let env = if *via == parent_unit { env } else { self.cast_ptr(env, self.unit_struct[&parent_unit]) };
+                let params: Vec<VarId> =
+                    self.hir.chain(*class).iter().flat_map(|&k| self.hir.classes[k].params.clone()).collect();
+                let args = self.args(fx, &params, args);
+                Value::Call { f: self.m.classes[*class].ctor, env: Some(Box::new(env)), args }
+            }
+            E::This { class, via } => {
+                let v = self.unit_ptr(fx, *via);
+                let st = self.unit_struct[&self.hir.classes[*class].scope];
+                match self.hir.scopes[*via].kind {
+                    ScopeKind::Class(k) if k == *class => v,
+                    _ => self.cast_ptr(v, st),
+                }
+            }
+            E::Qua { obj, class } => {
+                let o = self.expr(fx, obj);
+                let st = self.unit_struct[&self.hir.classes[*class].scope];
+                self.cast_ptr(rt("sim_qua", vec![o, Value::ClassDesc(*class)]), st)
+            }
+            E::Is { obj, class } => {
+                let o = self.expr(fx, obj);
+                rt("sim_is", vec![o, Value::ClassDesc(*class)])
+            }
+            E::In { obj, class } => {
+                let o = self.expr(fx, obj);
+                rt("sim_in", vec![o, Value::ClassDesc(*class)])
+            }
+            E::Convert(x) => {
+                let v = self.expr(fx, x);
+                self.convert(v, x.ty, e.ty)
+            }
+            E::Unary { op, expr } => {
+                let v = self.expr(fx, expr);
+                let op = match op {
+                    ast::UnOp::Neg => UnOp::Neg,
+                    ast::UnOp::Not => UnOp::Not,
+                    ast::UnOp::Plus => return v,
+                };
+                Value::Unop(op, Box::new(v))
+            }
+            E::Binary { op, lhs, rhs } => self.binary(fx, *op, lhs, rhs),
+            E::Cond { cond, then, els } => {
+                let c = self.expr(fx, cond);
+                if !then.has_effects() && !els.has_effects() {
+                    let t = self.expr(fx, then);
+                    let f = self.expr(fx, els);
+                    return Value::Cond(Box::new(c), Box::new(t), Box::new(f));
+                }
+                let ty = self.sir_ty(e.ty);
+                let tmp = fx.temp(ty);
+                let (bt, bf, join) = (fx.new_block(), fx.new_block(), fx.new_block());
+                fx.terminate(Term::Branch(c, bt, bf));
+                fx.switch_to(bt);
+                let t = self.expr(fx, then);
+                fx.emit(Stmt::Assign(Place::Local(tmp), t));
+                fx.terminate(Term::Jump(join));
+                fx.switch_to(bf);
+                let f = self.expr(fx, els);
+                fx.emit(Stmt::Assign(Place::Local(tmp), f));
+                fx.terminate(Term::Jump(join));
+                fx.switch_to(join);
+                Value::use_local(tmp)
+            }
+            E::Builtin { f, args } => self.builtin(fx, *f, args, e.ty),
+        }
+    }
+
+    fn args(&mut self, fx: &mut Fx, params: &[VarId], args: &[hir::Expr]) -> Vec<Value> {
+        let refs: Vec<&hir::Expr> = args.iter().collect();
+        let vals = self.operands(fx, &refs);
+        vals.into_iter()
+            .zip(params.iter().zip(args))
+            .map(|(v, (&p, a))| {
+                let var = &self.hir.vars[p];
+                let v = self.convert(v, a.ty, var.ty);
+                if var.ty == hir::Ty::Text && var.kind == VarKind::Param(hir::ParamMode::Value) {
+                    rt("sim_copy", vec![v])
+                } else {
+                    v
+                }
+            })
+            .collect()
+    }
+
+    fn binary(&mut self, fx: &mut Fx, op: ast::BinOp, lhs: &hir::Expr, rhs: &hir::Expr) -> Value {
+        use ast::BinOp as B;
+        if matches!(op, B::AndThen | B::OrElse) {
+            let l = self.expr(fx, lhs);
+            // Without effects on the right, C's && and || do the job; an
+            // operand with effects may need statements, so it gets a branch.
+            if !rhs.has_effects() {
+                let r = self.expr(fx, rhs);
+                let cop = if op == B::AndThen { BinOp::And } else { BinOp::Or };
+                return Value::Binop(cop, Box::new(l), Box::new(r));
+            }
+            let tmp = fx.temp(Ty::Bool);
+            fx.emit(Stmt::Assign(Place::Local(tmp), l));
+            let (eval_r, join) = (fx.new_block(), fx.new_block());
+            let c = Value::use_local(tmp);
+            if op == B::AndThen {
+                fx.terminate(Term::Branch(c, eval_r, join));
+            } else {
+                fx.terminate(Term::Branch(c, join, eval_r));
+            }
+            fx.switch_to(eval_r);
+            let r = self.expr(fx, rhs);
+            fx.emit(Stmt::Assign(Place::Local(tmp), r));
+            fx.terminate(Term::Jump(join));
+            fx.switch_to(join);
+            return Value::use_local(tmp);
+        }
+        let v = self.operands(fx, &[lhs, rhs]);
+        let (l, mut r) = (v[0].clone(), v[1].clone());
+        // `and` and `or` evaluate both operands; C's && and || would not.
+        if matches!(op, B::And | B::Or | B::Imp) && rhs.has_effects() {
+            r = fx.spill(r, Ty::Bool);
+        }
+        let bin = |op: BinOp, l: Value, r: Value| Value::Binop(op, Box::new(l), Box::new(r));
+        let cmp = |op: B| match op {
+            B::Eq => BinOp::Eq,
+            B::Ne => BinOp::Ne,
+            B::Lt => BinOp::Lt,
+            B::Le => BinOp::Le,
+            B::Gt => BinOp::Gt,
+            B::Ge => BinOp::Ge,
+            _ => unreachable!(),
+        };
+        let lt = lhs.ty;
+        match op {
+            B::Add => bin(BinOp::Add, l, r),
+            B::Sub => bin(BinOp::Sub, l, r),
+            B::Mul => bin(BinOp::Mul, l, r),
+            B::Div => bin(BinOp::Div, l, r),
+            B::IntDiv => rt("sim_idiv", vec![l, r]),
+            B::Pow => match (lt, rhs.ty) {
+                (hir::Ty::Int, hir::Ty::Int) => rt("sim_powii", vec![l, r]),
+                (_, hir::Ty::Int) => rt("sim_powri", vec![l, r]),
+                _ => rt("sim_powrr", vec![l, Value::Cast(Ty::Real, Box::new(r))]),
+            },
+            B::Concat => rt("sim_concat", vec![l, r]),
+            B::Eq | B::Ne | B::Lt | B::Le | B::Gt | B::Ge => {
+                if lt == hir::Ty::Text {
+                    bin(cmp(op), rt("sim_textcmp", vec![l, r]), Value::Int(0))
+                } else {
+                    bin(cmp(op), l, r)
+                }
+            }
+            B::RefEq | B::RefNe => {
+                let c = if op == B::RefEq { BinOp::Eq } else { BinOp::Ne };
+                if lt == hir::Ty::Text {
+                    let same = rt("sim_textsame", vec![l, r]);
+                    if op == B::RefEq {
+                        same
+                    } else {
+                        Value::Unop(UnOp::Not, Box::new(same))
+                    }
+                } else {
+                    let obj = |v: Value| if matches!(v, Value::Null) { v } else { Value::Cast(Ty::Object, Box::new(v)) };
+                    bin(c, obj(l), obj(r))
+                }
+            }
+            B::And => bin(BinOp::And, l, r),
+            B::Or => bin(BinOp::Or, l, r),
+            B::Imp => bin(BinOp::Or, Value::Unop(UnOp::Not, Box::new(l)), r),
+            B::Eqv => bin(BinOp::Eq, l, r),
+            B::AndThen | B::OrElse => unreachable!(),
+        }
+    }
+
+    fn builtin(&mut self, fx: &mut Fx, f: Builtin, args: &[hir::Expr], ty: hir::Ty) -> Value {
+        use Builtin::*;
+        // Text attributes that change the text's position take its address.
+        let by_ptr = matches!(f, TSetPos | TGetChar | TPutChar | TPutInt | TPutFix | TPutReal | TGetInt | TGetReal);
+        let mut vals: Vec<Value> = if by_ptr {
+            let place = match &args[0].kind {
+                hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } => self.place(fx, &args[0]),
+                _ => {
+                    let v = self.expr(fx, &args[0]);
+                    let t = fx.temp(Ty::Text);
+                    fx.emit(Stmt::Assign(Place::Local(t), v));
+                    Place::Local(t)
+                }
+            };
+            let refs: Vec<&hir::Expr> = args[1..].iter().collect();
+            let mut v = vec![Value::AddrOf(place)];
+            v.extend(self.operands(fx, &refs));
+            v
+        } else {
+            let refs: Vec<&hir::Expr> = args.iter().collect();
+            self.operands(fx, &refs)
+        };
+        let real = args.first().is_some_and(|a| a.ty == hir::Ty::Real);
+        let name = match f {
+            OutInt => "sim_outint",
+            OutReal => "sim_outreal",
+            OutFix => "sim_outfix",
+            OutText => "sim_outtext",
+            OutChar => "sim_outchar",
+            OutImage => "sim_outimage",
+            InImage => "sim_inimage",
+            InInt => "sim_inint",
+            InReal => "sim_inreal",
+            InChar => "sim_inchar",
+            InText => "sim_intext",
+            LastItem => "sim_lastitem",
+            Blanks => "sim_blanks",
+            Copy => "sim_copy",
+            Abs => {
+                if real {
+                    "fabs"
+                } else {
+                    "sim_absi"
+                }
+            }
+            Sign => {
+                if real {
+                    "sim_signr"
+                } else {
+                    "sim_signi"
+                }
+            }
+            Entier => "sim_entier",
+            Mod => "sim_mod",
+            Rem => "sim_rem",
+            Sqrt => "sim_sqrt",
+            Sin => "sin",
+            Cos => "cos",
+            Tan => "tan",
+            ArcTan => "atan",
+            Exp => "exp",
+            Ln => "sim_ln",
+            Log10 => "sim_log10",
+            Max | Min => {
+                let real = ty == hir::Ty::Real;
+                match (f == Max, real) {
+                    (true, true) => "fmax",
+                    (true, false) => "sim_maxi",
+                    (false, true) => "fmin",
+                    (false, false) => "sim_mini",
+                }
+            }
+            Char => "sim_tochar",
+            Rank => "sim_rank",
+            IsoChar => "sim_tochar",
+            IsoRank => "sim_rank",
+            Letter => "sim_letter",
+            Digit => "sim_digit",
+            Upcase => "sim_upcase",
+            Lowcase => "sim_lowcase",
+            Error => "sim_user_error",
+            TLength => "sim_t_length",
+            TPos => "sim_t_pos",
+            TSetPos => "sim_t_setpos",
+            TMore => "sim_t_more",
+            TGetChar => "sim_t_getchar",
+            TPutChar => "sim_t_putchar",
+            TSub => "sim_t_sub",
+            TStrip => "sim_t_strip",
+            TStart => "sim_t_start",
+            TMain => "sim_t_main",
+            TConstant => "sim_t_constant",
+            TPutInt => "sim_t_putint",
+            TPutFix => "sim_t_putfix",
+            TPutReal => "sim_t_putreal",
+            TGetInt => "sim_t_getint",
+            TGetReal => "sim_t_getreal",
+        };
+        if matches!(f, Max | Min) && ty == hir::Ty::Real {
+            vals = vals.into_iter().map(|v| Value::Cast(Ty::Real, Box::new(v))).collect();
+        }
+        rt(name, vals)
+    }
+}
+
+/// The sign of a constant step, if the step is a constant.
+fn step_sign(e: &hir::Expr) -> Option<i32> {
+    match &e.kind {
+        hir::ExprKind::Int(v) => Some(v.signum() as i32),
+        hir::ExprKind::Real(v) => Some(if *v < 0.0 { -1 } else { 1 }),
+        hir::ExprKind::Convert(x) => step_sign(x),
+        hir::ExprKind::Unary { op: ast::UnOp::Neg, expr } => step_sign(expr).map(|s| -s),
+        _ => None,
+    }
+}
+
+/// Records each variable use together with the unit using it.
+fn collect_stmts(ss: &[hir::Stmt], unit: ScopeId, out: &mut Vec<(VarId, ScopeId)>) {
+    for s in ss {
+        match &s.kind {
+            hir::StmtKind::Assign { targets, value, .. } => {
+                targets.iter().for_each(|t| collect_expr(t, unit, out));
+                collect_expr(value, unit, out);
+            }
+            hir::StmtKind::Expr(e) => collect_expr(e, unit, out),
+            hir::StmtKind::If { cond, then, els } => {
+                collect_expr(cond, unit, out);
+                collect_stmts(then, unit, out);
+                collect_stmts(els, unit, out);
+            }
+            hir::StmtKind::While { cond, body } => {
+                collect_expr(cond, unit, out);
+                collect_stmts(body, unit, out);
+            }
+            hir::StmtKind::For { var, elems, body, .. } => {
+                collect_expr(var, unit, out);
+                for el in elems {
+                    match el {
+                        hir::ForElem::Expr(e) => collect_expr(e, unit, out),
+                        hir::ForElem::StepUntil { init, step, until } => {
+                            collect_expr(init, unit, out);
+                            collect_expr(step, unit, out);
+                            collect_expr(until, unit, out);
+                        }
+                        hir::ForElem::While { value, cond } => {
+                            collect_expr(value, unit, out);
+                            collect_expr(cond, unit, out);
+                        }
+                    }
+                }
+                collect_stmts(body, unit, out);
+            }
+            hir::StmtKind::Inner => {}
+        }
+    }
+}
+
+fn collect_expr(e: &hir::Expr, unit: ScopeId, out: &mut Vec<(VarId, ScopeId)>) {
+    use hir::ExprKind as E;
+    match &e.kind {
+        E::Var { var, .. } => out.push((*var, unit)),
+        E::Field { obj, .. } | E::Convert(obj) | E::Unary { expr: obj, .. } => collect_expr(obj, unit, out),
+        E::Qua { obj, .. } | E::Is { obj, .. } | E::In { obj, .. } => collect_expr(obj, unit, out),
+        E::Call { obj, args, .. } => {
+            if let Some(o) = obj {
+                collect_expr(o, unit, out);
+            }
+            args.iter().for_each(|a| collect_expr(a, unit, out));
+        }
+        E::New { args, .. } | E::Builtin { args, .. } => args.iter().for_each(|a| collect_expr(a, unit, out)),
+        E::Binary { lhs, rhs, .. } => {
+            collect_expr(lhs, unit, out);
+            collect_expr(rhs, unit, out);
+        }
+        E::Cond { cond, then, els } => {
+            collect_expr(cond, unit, out);
+            collect_expr(then, unit, out);
+            collect_expr(els, unit, out);
+        }
+        _ => {}
+    }
+}

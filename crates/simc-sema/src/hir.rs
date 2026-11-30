@@ -1,0 +1,265 @@
+//! The checked program: every name resolved, every expression typed, every
+//! implicit conversion explicit.
+
+use simc_syntax::ast::{AssignOp, BinOp, UnOp};
+use simc_syntax::Span;
+use std::collections::HashMap;
+
+pub type ScopeId = usize;
+pub type VarId = usize;
+pub type ProcId = usize;
+pub type ClassId = usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ty {
+    Int,
+    Real,
+    Bool,
+    Char,
+    Text,
+    /// `Ref(None)` is the type of `none`, compatible with every reference.
+    Ref(Option<ClassId>),
+    Void,
+}
+
+impl Ty {
+    pub fn is_arith(self) -> bool {
+        matches!(self, Ty::Int | Ty::Real)
+    }
+
+    pub fn is_ref(self) -> bool {
+        matches!(self, Ty::Ref(_))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeKind {
+    /// Where the standard procedures live; the parent of the main block.
+    System,
+    Main,
+    /// A block nested in a procedure, class body or main block.  Its
+    /// variables belong to the enclosing unit.
+    Block,
+    Proc(ProcId),
+    Class(ClassId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Var(VarId),
+    Proc(ProcId),
+    Class(ClassId),
+    Builtin(crate::builtins::Builtin),
+}
+
+#[derive(Debug)]
+pub struct Scope {
+    pub kind: ScopeKind,
+    pub parent: Option<ScopeId>,
+    /// The nearest enclosing scope that is not a `Block`: the main block,
+    /// a procedure or a class.  Lowering gives each unit one frame.
+    pub unit: ScopeId,
+    pub names: HashMap<String, Binding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VarKind {
+    Local,
+    /// A procedure or class parameter, with its transmission mode resolved.
+    Param(ParamMode),
+    /// The result variable of a typed procedure.
+    Result,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamMode {
+    Value,
+    Ref,
+}
+
+#[derive(Debug)]
+pub struct Var {
+    pub name: String,
+    /// Unique among the variables of its unit, for use in generated code.
+    pub c_name: String,
+    pub ty: Ty,
+    pub kind: VarKind,
+    pub scope: ScopeId,
+    pub unit: ScopeId,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct Proc {
+    pub name: String,
+    pub c_name: String,
+    pub result: Ty,
+    pub params: Vec<VarId>,
+    pub result_var: Option<VarId>,
+    /// The procedure's own scope, holding its parameters.
+    pub scope: ScopeId,
+    /// The scope it is declared in.
+    pub parent: ScopeId,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct Class {
+    pub name: String,
+    pub c_name: String,
+    pub prefix: Option<ClassId>,
+    /// One-based length of the prefix chain: 1 for a class without prefix.
+    pub depth: u32,
+    /// Parameters of this level only; the prefix's come before them in `new`.
+    pub params: Vec<VarId>,
+    /// Attributes declared at this level: parameters, then body variables.
+    pub attrs: Vec<VarId>,
+    pub scope: ScopeId,
+    pub parent: ScopeId,
+    pub body: Vec<Stmt>,
+    /// Whether the body contains `inner`; if not, it is implied at the end.
+    pub has_inner: bool,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct Hir {
+    pub scopes: Vec<Scope>,
+    pub vars: Vec<Var>,
+    pub procs: Vec<Proc>,
+    pub classes: Vec<Class>,
+    pub main: ScopeId,
+    pub main_body: Vec<Stmt>,
+}
+
+impl Hir {
+    /// Whether `sub` is `sup` or has it in its prefix chain.
+    pub fn is_subclass(&self, sub: ClassId, sup: ClassId) -> bool {
+        let mut c = Some(sub);
+        while let Some(k) = c {
+            if k == sup {
+                return true;
+            }
+            c = self.classes[k].prefix;
+        }
+        false
+    }
+
+    /// The prefix chain from the outermost prefix down to `c`.
+    pub fn chain(&self, c: ClassId) -> Vec<ClassId> {
+        let mut v = Vec::new();
+        let mut k = Some(c);
+        while let Some(x) = k {
+            v.push(x);
+            k = self.classes[x].prefix;
+        }
+        v.reverse();
+        v
+    }
+
+    pub fn unit(&self, s: ScopeId) -> ScopeId {
+        self.scopes[s].unit
+    }
+
+    /// The unit lexically enclosing unit `u`, or `None` at the main block.
+    pub fn parent_unit(&self, u: ScopeId) -> Option<ScopeId> {
+        let p = self.scopes[u].parent?;
+        match self.scopes[p].kind {
+            ScopeKind::System => None,
+            _ => Some(self.scopes[p].unit),
+        }
+    }
+
+    /// The class whose attributes a variable is, if any.
+    pub fn var_class(&self, v: VarId) -> Option<ClassId> {
+        match self.scopes[self.vars[v].unit].kind {
+            ScopeKind::Class(c) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum ForElem {
+    Expr(Expr),
+    StepUntil { init: Expr, step: Expr, until: Expr },
+    While { value: Expr, cond: Expr },
+}
+
+#[derive(Debug, Clone)]
+pub enum StmtKind {
+    /// `targets := value`; targets are assigned right to left.  The value
+    /// is already converted to the type of every target.
+    Assign { targets: Vec<Expr>, op: AssignOp, value: Expr },
+    Expr(Expr),
+    If { cond: Expr, then: Vec<Stmt>, els: Vec<Stmt> },
+    While { cond: Expr, body: Vec<Stmt> },
+    For { var: Expr, op: AssignOp, elems: Vec<ForElem>, body: Vec<Stmt> },
+    Inner,
+}
+
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExprKind {
+    Int(i64),
+    Real(f64),
+    Bool(bool),
+    Char(u8),
+    Text(Vec<u8>),
+    None,
+    Notext,
+    /// A variable reached lexically; `via` is the unit through which it was
+    /// found (a subclass's unit for an attribute of a prefix).
+    Var { var: VarId, via: ScopeId },
+    /// `obj.var`, a remote attribute.
+    Field { obj: Box<Expr>, var: VarId },
+    /// A call of a declared procedure, either lexically (`obj` is `None`,
+    /// the environment is found through `via`) or remotely through `obj`.
+    Call { proc: ProcId, obj: Option<Box<Expr>>, via: ScopeId, args: Vec<Expr> },
+    Builtin { f: crate::builtins::Builtin, args: Vec<Expr> },
+    Unary { op: UnOp, expr: Box<Expr> },
+    /// Operands are converted to a common type; for relations `ty` is
+    /// `Bool` and the operand type is the operands' own.
+    Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
+    /// Converts to `ty`: integer to real, or real to integer by rounding.
+    Convert(Box<Expr>),
+    /// `new class(args)`; the environment is found through `via`.
+    New { class: ClassId, via: ScopeId, args: Vec<Expr> },
+    This { class: ClassId, via: ScopeId },
+    /// `obj qua class`, also inserted where a reference is narrowed.
+    Qua { obj: Box<Expr>, class: ClassId },
+    Is { obj: Box<Expr>, class: ClassId },
+    In { obj: Box<Expr>, class: ClassId },
+    Cond { cond: Box<Expr>, then: Box<Expr>, els: Box<Expr> },
+}
+
+impl Expr {
+    /// Whether evaluating the expression may have side effects (or read
+    /// state that another part of the expression could change), so that
+    /// operands before it must be evaluated first.
+    pub fn has_effects(&self) -> bool {
+        match &self.kind {
+            ExprKind::Call { .. } | ExprKind::New { .. } => true,
+            ExprKind::Builtin { f, args } => !f.is_pure() || args.iter().any(|a| a.has_effects()),
+            ExprKind::Field { obj, .. } | ExprKind::Convert(obj) => obj.has_effects(),
+            ExprKind::Unary { expr, .. } => expr.has_effects(),
+            ExprKind::Binary { lhs, rhs, .. } => lhs.has_effects() || rhs.has_effects(),
+            ExprKind::Qua { obj, .. } | ExprKind::Is { obj, .. } | ExprKind::In { obj, .. } => obj.has_effects(),
+            ExprKind::Cond { cond, then, els } => cond.has_effects() || then.has_effects() || els.has_effects(),
+            _ => false,
+        }
+    }
+}

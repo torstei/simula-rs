@@ -1,0 +1,73 @@
+begin
+   integer created;
+
+   class Shape(title); text title;
+   begin
+      real area;
+      procedure describe;
+      begin
+         outtext(title); outtext(" with area "); outfix(area, 2, 0); outimage
+      end;
+      created := created + 1;
+      outtext("before "); outtext(title); outimage;
+      inner;
+      outtext("after "); outtext(title); outimage;
+   end;
+
+   Shape class Rect(w, h); real w, h;
+   begin
+      area := w * h;
+      outtext("rect body"); outimage;
+   end;
+
+   Rect class Square;
+   begin
+      outtext("square body, side "); outfix(w, 1, 0); outimage;
+   end;
+
+   Shape class Circle(r); real r;
+   begin
+      area := 3.14159 * r * r
+   end;
+
+   class Node(val); integer val;
+   begin
+      ref(Node) next;
+      ref(Node) procedure append(v); integer v;
+      begin
+         next :- new Node(v);
+         append :- next
+      end;
+   end;
+
+   ref(Shape) s1, s2, s3;
+   ref(Rect) r;
+   ref(Node) head, p;
+   integer i, sum;
+
+   s1 :- new Rect("r1", 2, 3);
+   s2 :- new Square("sq", 4, 4);
+   s3 :- new Circle("c", 1.5);
+   s1.describe; s2.describe; s3.describe;
+   outint(created, 3); outimage;
+
+   if s2 in Rect then outtext("s2 in Rect") else outtext("s2 not in Rect"); outimage;
+   if s2 is Rect then outtext("s2 is Rect") else outtext("s2 is not Rect"); outimage;
+   if s2 is Square then outtext("s2 is Square"); outimage;
+   if s3 in Rect then outtext("bad") else outtext("s3 not in Rect"); outimage;
+   if not (none in Shape) then outtext("none in nothing"); outimage;
+
+   r :- s2 qua Rect;
+   outfix(r.w + (s1 qua Rect).h, 1, 6); outimage;
+   if r == s2 then outtext("same object"); outimage;
+   if r =/= s1 then outtext("different objects"); outimage;
+   r :- none;
+   if r == none then outtext("r is none"); outimage;
+
+   head :- new Node(1);
+   p :- head;
+   for i := 2 step 1 until 10 do p :- p.append(i);
+   p :- head;
+   while p =/= none do begin sum := sum + p.val; p :- p.next end;
+   outtext("sum of list "); outint(sum, 0); outimage;
+end

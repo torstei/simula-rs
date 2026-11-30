@@ -1,0 +1,55 @@
+begin
+   integer x;
+   procedure show(t, v); text t; integer v;
+   begin outtext(t); outint(v, 4); outimage end;
+
+   procedure maker(base); integer base;
+   begin
+      integer offset;
+      class Item(k); integer k;
+      begin
+         integer total;
+         total := base + offset + k;
+      end;
+      ref(Item) a, b;
+      offset := 100;
+      a :- new Item(1);
+      offset := 200;
+      b :- new Item(2);
+      show("a.total", a.total);
+      show("b.total", b.total);
+   end;
+
+   x := 1;
+   begin
+      integer x;
+      x := 2;
+      show("inner x", x);
+      begin
+         integer y;
+         procedure sety; y := x * 10;
+         sety;
+         show("y", y);
+      end;
+   end;
+   show("outer x", x);
+   maker(5);
+
+   begin
+      class Outer;
+      begin
+         integer v;
+         class InnerC;
+         begin
+            v := v + 1;
+         end;
+         ref(InnerC) i1, i2;
+         i1 :- new InnerC;
+         i2 :- new InnerC;
+         show("v", v);
+      end;
+      ref(Outer) o;
+      o :- new Outer;
+      show("o.v", o.v);
+   end;
+end

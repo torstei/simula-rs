@@ -1,0 +1,46 @@
+begin
+   text t, u, w;
+   integer i, n;
+   character ch;
+
+   t :- blanks(20);
+   t.putint(-1234); outtext(t); outimage;
+   t.putfix(3.14159, 3); outtext(t); outimage;
+   t.putreal(-0.000123, 4); outtext(t); outimage;
+   t.putreal(6.02&23, 5); outtext(t); outimage;
+   outtext(t.strip); outchar('|'); outimage;
+
+   u :- copy("Hello, World");
+   outint(u.length, 3); outint(u.pos, 3); outimage;
+   outtext(u.sub(8, 5)); outimage;
+   w :- u.sub(1, 5);
+   outint(w.start, 3); outint(w.main.length, 3); outimage;
+   w := "Howdy";
+   outtext(u); outimage;
+   upcase(u); outtext(u); outimage;
+   lowcase(u); outtext(u); outimage;
+
+   n := 0;
+   u.setpos(1);
+   while u.more do begin ch := u.getchar; if ch = 'o' then n := n + 1 end;
+   outint(n, 0); outimage;
+
+   t :- copy("   42 rest");
+   outint(t.getint, 0); outint(t.pos, 3); outimage;
+   t :- copy("  -2.5&2 x");
+   outfix(t.getreal, 2, 0); outimage;
+
+   if "abc" < "abd" then outtext("lt"); outimage;
+   if "abc" < "abcd" then outtext("prefix lt"); outimage;
+   if "abc" = copy("abc") then outtext("equal values"); outimage;
+   if not ("abc" == copy("abc")) then outtext("different objects"); outimage;
+   if notext == "" then outtext("empty texts are =="); outimage;
+   if t.sub(1, 0) == notext then outtext("sub of length 0 is notext"); outimage;
+   outtext("con" & "cat" & "enation"); outimage;
+   outint(rank('A'), 0); outchar(char(66)); outimage;
+   if letter('q') and digit('7') and not digit('x') then outtext("classes ok"); outimage;
+   t :- blanks(3); t := "ab"; outchar('['); outtext(t); outchar(']'); outimage;
+   outtext("long line: ");
+   for i := 1 step 1 until 15 do outtext("word ");
+   outimage;
+end
