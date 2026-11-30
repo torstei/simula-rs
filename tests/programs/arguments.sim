@@ -1,0 +1,20 @@
+! Expected output written by hand: cim has Argc and Argv but not arguments
+  or getenv;
+begin
+   integer i;
+   outint(Argc, 3);
+   outint(lowerbound(arguments, 1), 3); outint(upperbound(arguments, 1), 3);
+   outimage;
+   for i := 1 step 1 until Argc - 1 do
+   begin
+      outtext("["); outtext(arguments(i)); outtext("]"); outimage
+   end;
+   ! The words are texts of their own, which may be changed;
+   arguments(1).putchar('A');
+   outtext(arguments(1)); outimage;
+   if Argv <> 0 then outtext("Argv is an address"); outimage;
+   if getenv("SIMC_SURELY_UNSET_VARIABLE") == notext then outtext("unset is notext");
+   outimage;
+   if getenv("PATH") =/= notext then outtext("PATH is set");
+   outimage
+end

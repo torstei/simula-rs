@@ -272,6 +272,12 @@ _Noreturn void sim_user_error (sim_text t);
 /* ---- Starting up ------------------------------------------------------- */
 
 void sim_init (int argc, char **argv);
+
+/* The command line and the environment.  */
+sim_int sim_argc (void);
+sim_int sim_argv (void);	/* the C argument vector, as cim gives it */
+sim_array *sim_arguments (void);	/* texts, from 0 */
+sim_text sim_getenv (sim_text name);	/* notext if unset */
 int sim_main (void (*main_block) (void));	/* runs the program */
 
 #endif

@@ -50,6 +50,14 @@ pub enum Builtin {
     Detach,
     Resume,
     Call,
+    /// cim's: the number of command-line words, the program's name
+    /// included, and the address of the C argument vector.
+    Argc,
+    Argv,
+    /// The command-line words as a text array from 0, the program's name
+    /// first; and an environment variable's value, notext if unset.
+    Arguments,
+    GetEnv,
     // Text attributes; the first argument is the text.
     TLength,
     TPos,
@@ -134,6 +142,10 @@ impl Builtin {
             "lowerbound" => LowerBound,
             "upperbound" => UpperBound,
             "detach" => Detach,
+            "argc" => Argc,
+            "argv" => Argv,
+            "arguments" => Arguments,
+            "getenv" => GetEnv,
             "resume" => Resume,
             "call" => Call,
             _ => return None,
@@ -200,6 +212,9 @@ impl Builtin {
             TPutFix | TPutReal => (&[R, I], V),
             TGetReal => (&[], R),
             Detach => (&[], V),
+            Argc | Argv => (&[], I),
+            Arguments => (&[], T(Ty::Array(crate::hir::Elem::Text))),
+            GetEnv => (&[X], X),
             Resume | Call => (&[AnyRef], V),
         }
     }
