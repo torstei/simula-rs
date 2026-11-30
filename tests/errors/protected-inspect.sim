@@ -1,0 +1,7 @@
+! error on line 6: 'p' is protected in class a;
+begin
+   class A; protected p; hidden protected h;
+   begin integer p, h; procedure f; ; end;
+   ref(A) x; x :- new A;
+   inspect x do outint(p, 3)
+end

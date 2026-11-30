@@ -364,6 +364,7 @@ impl<'a> Parser<'a> {
         self.expect(&Tok::Semi, "';'")?;
         let params = if names.is_empty() { Vec::new() } else { self.param_specs(names)? };
         let mut virtuals = Vec::new();
+        let mut protections = Vec::new();
         loop {
             if self.eat_kw(Kw::Virtual) {
                 self.expect(&Tok::Colon, "':'")?;
@@ -375,13 +376,27 @@ impl<'a> Parser<'a> {
                     self.expect(&Tok::Semi, "';'")?;
                 }
             } else if self.is_kw(Kw::Hidden) || self.is_kw(Kw::Protected) {
-                return Err(Diagnostic::error(self.span(), "hidden and protected are not supported yet"));
+                let mut p = Protection { hidden: false, protected: false, names: Vec::new() };
+                while self.is_kw(Kw::Hidden) || self.is_kw(Kw::Protected) {
+                    if self.eat_kw(Kw::Hidden) {
+                        p.hidden = true;
+                    } else {
+                        self.bump();
+                        p.protected = true;
+                    }
+                }
+                p.names.push(self.ident()?);
+                while self.eat(&Tok::Comma) {
+                    p.names.push(self.ident()?);
+                }
+                self.expect(&Tok::Semi, "';'")?;
+                protections.push(p);
             } else {
                 break;
             }
         }
         let body = self.statement()?;
-        Ok(ClassDecl { name, prefix, params, virtuals, body: Box::new(body), span: start.to(self.prev_span()) })
+        Ok(ClassDecl { name, prefix, params, protections, virtuals, body: Box::new(body), span: start.to(self.prev_span()) })
     }
 
     // ---- Statements --------------------------------------------------

@@ -1,0 +1,7 @@
+! error on line 5: 'p' is hidden by class b;
+begin
+   class A; protected p; begin integer p; end;
+   A class B; hidden p; begin end;
+   B class D; begin p := 1 end;
+   new D
+end
