@@ -82,7 +82,9 @@ const EXPORT_API: &str = "\
 #ifndef SIMC_API
 #define SIMC_API
 typedef struct sim_handle_s *sim_handle;
-/* Before any call into Simula, in main: the runtime, sysin and sysout.  */
+/* Only in a C program's own main, once, before any call into Simula: the
+   runtime, sysin and sysout.  C code called from a Simula program, and
+   callbacks, need neither this nor sim_stop.  */
 void sim_start_at (int argc, char **argv, void *stack_top);
 #define sim_start(argc, argv) \\
   sim_start_at ((argc), (argv), __builtin_frame_address (0))

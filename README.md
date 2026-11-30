@@ -159,6 +159,11 @@ of other types, cannot be exported.  The program is linked with
 `simc -o prog main.c bank.o`.  Calls must come from the thread that called
 `sim_start`; the Simula code they reach may use coroutines.
 
+`sim_start` and `sim_stop` are only for a C program with its own `main`, and
+`sim_start` is called once.  C code called from a Simula program, through an
+external C procedure or a callback, is already inside a running program: it
+calls exported functions directly.
+
 Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
 the number of command-line words, the program's name included, and the
 address of the C argument vector.

@@ -1599,9 +1599,16 @@ sim_text_cstr_or_null (sim_text t)
 void simenv__simenv__start (void *env);
 void simenv__simenv__stop (void *env);
 
+/* Whether the runtime has started, by sim_main or sim_start.  Starting it
+   again would make the collector scan only part of the main stack.  */
+static int running;
+
 void
 sim_start_at (int argc, char **argv, void *stack_top)
 {
+  if (running)
+    sim_error ("sim_start called with the runtime already running; only a C main calls it, once");
+  running = 1;
   sim_main_stack_top = stack_top;
   sim_init (argc, argv);
   simenv__simenv__start (NULL);
@@ -1632,6 +1639,7 @@ sim_init (int argc, char **argv)
 int
 sim_main (void (*main_block) (void))
 {
+  running = 1;
   sim_main_stack_top = __builtin_frame_address (0);
   main_block ();
   fflush (stdout);

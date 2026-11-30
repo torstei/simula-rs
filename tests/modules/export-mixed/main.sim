@@ -1,0 +1,8 @@
+begin
+   external class tally;
+   external C procedure visit is procedure visit(n); integer n;;
+   outtext("before"); outimage;
+   visit(100);
+   note("from Simula");
+   outtext("after"); outimage
+end

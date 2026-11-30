@@ -274,8 +274,8 @@ sim_text sim_cstr_text (const char *s);
 /* ---- C calling Simula --------------------------------------------------- */
 
 /* What a module's generated header of exports also declares: starting and
-   stopping the runtime from a C program, and handles, which keep objects
-   alive for the collector until freed.  */
+   stopping the runtime from a C program's own main, once, and handles,
+   which keep objects alive for the collector until freed.  */
 #ifndef SIMC_API
 #define SIMC_API
 typedef struct sim_handle_s *sim_handle;

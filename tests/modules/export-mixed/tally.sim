@@ -1,0 +1,9 @@
+export class tally;
+begin
+   integer count;
+   procedure add(n); integer n; count := count + n;
+   integer procedure total; total := count;
+end;
+
+export procedure note(what); text what;
+begin outtext("noted: "); outtext(what); outimage end;
