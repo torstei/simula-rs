@@ -14,7 +14,7 @@
 
 typedef int64_t sim_int;
 typedef double sim_real;
-typedef uint8_t sim_char;	/* Latin-1, Simula's character set */
+typedef uint8_t sim_char;	/* a byte; texts hold UTF-8 as bytes */
 
 /* ---- Objects and classes ------------------------------------------- */
 

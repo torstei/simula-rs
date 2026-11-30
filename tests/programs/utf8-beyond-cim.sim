@@ -1,0 +1,8 @@
+! Expected output written by hand: cim rejects characters whose UTF-8 has
+  bytes from 128 to 159, as these have;
+begin
+   text t;
+   t :- "kaffe ☕ og 日本語";
+   outtext(t); outint(t.length, 4); outimage;
+   outtext(copy("日本") & "語"); outimage
+end

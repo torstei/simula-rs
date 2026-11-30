@@ -1,0 +1,10 @@
+begin
+   ! Texts are bytes: UTF-8 in the source is UTF-8 in the output, as in
+     cim -- blåbær, ærøskøbing;
+   text t;
+   t :- "Blåbærsyltetøy på brødskiva";
+   outtext(t); outimage;
+   outint(t.length, 4); outimage;
+   outtext(t.sub(1, 3)); outimage;
+   outtext(copy("smørbrød") & " og " & "kaffe"); outimage
+end
