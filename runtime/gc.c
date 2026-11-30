@@ -355,7 +355,6 @@ mark_roots (void)
   mark (sim_operating);
   mark (sim_main_rp);
   mark (sim_goto_target.frame);
-  mark (sim_args);
 }
 
 /* ---- Sweeping ---------------------------------------------------------- */

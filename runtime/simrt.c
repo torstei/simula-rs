@@ -1239,21 +1239,10 @@ sim_closure_unbox (void *box)
   return *(sim_closure *) box;
 }
 
-/* ---- The command line and the environment ------------------------------ */
+/* ---- The command line ------------------------------------------------- */
 
 static int main_argc;
 static char **main_argv;
-sim_array *sim_args;
-
-static sim_text
-text_of (const char *s)
-{
-  size_t n = strlen (s);
-  sim_text t = new_text ((sim_int) n);
-  if (n)
-    memcpy (chars (t), s, n);
-  return t;
-}
 
 sim_int
 sim_argc (void)
@@ -1265,37 +1254,6 @@ sim_int
 sim_argv (void)
 {
   return (sim_int) (intptr_t) main_argv;
-}
-
-sim_array *
-sim_arguments (void)
-{
-  if (!sim_args)
-    {
-      sim_int bounds[2] = { 0, main_argc - 1 };
-      sim_array *a = sim_array_new (sizeof (sim_text), SIM_ELEM_TEXT, 1, bounds);
-      sim_args = a;
-      for (int i = 0; i < main_argc; i++)
-	((sim_text *) a->data)[i] = text_of (main_argv[i]);
-    }
-  return sim_args;
-}
-
-sim_text
-sim_getenv (sim_text name)
-{
-  char buf[256];
-  char *s = name.length < sizeof buf ? buf : malloc (name.length + 1);
-  const char *v;
-  if (!s)
-    sim_error ("out of memory");
-  if (name.length)
-    memcpy (s, chars (name), name.length);
-  s[name.length] = 0;
-  v = getenv (s);
-  if (s != buf)
-    free (s);
-  return v ? text_of (v) : SIM_NOTEXT;
 }
 
 /* ---- Starting up ------------------------------------------------------- */

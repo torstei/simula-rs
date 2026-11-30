@@ -1603,10 +1603,6 @@ impl Checker {
                 self.subscripts(scope, x, args, &id.name)
             }
             Binding::Proc(_) | Binding::Virtual(_) => self.call(scope, b, None, via, args, span),
-            Binding::Builtin(Builtin::Arguments) => {
-                let x = self.builtin(scope, Builtin::Arguments, None, &[], span, &id.name)?;
-                self.subscripts(scope, x, args, &id.name)
-            }
             Binding::Builtin(f) => self.builtin(scope, f, None, args, span, &id.name),
             Binding::Class(_) => err(id.span, format!("'{}' is a class; use 'new {}'", id.name, id.name)),
             Binding::Label(l) => {

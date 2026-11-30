@@ -45,8 +45,6 @@ extern sim_ctx *sim_main_rp;
 extern sim_label sim_goto_target;
 /* The top of the program's own stack, above every Simula frame on it.  */
 extern void *sim_main_stack_top;
-/* The command-line words, once made into a text array.  */
-extern sim_array *sim_args;
 
 /* Releases the stack of a component that will never run again.  */
 void sim_release_stack (sim_ctx *c);

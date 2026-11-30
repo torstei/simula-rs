@@ -1606,8 +1606,6 @@ impl<'h> Lowerer<'h> {
             Detach => "sim_detach",
             Argc => "sim_argc",
             Argv => "sim_argv",
-            Arguments => "sim_arguments",
-            GetEnv => "sim_getenv",
             Resume => "sim_resume",
             Call => "sim_call",
             TLength => "sim_t_length",

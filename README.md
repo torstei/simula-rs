@@ -27,11 +27,9 @@ Useful options:
 | `-g`, `-O LEVEL` | passed to the C compiler |
 | `--keep-c` | keep the generated C next to the executable |
 
-Besides Simula's standard environment, programs have the command line and
-the environment: `Argc` and `Argv` as in cim (the number of words, the
-program's name included, and the address of the C argument vector), the text
-array `arguments(0:Argc-1)`, and `getenv(name)`, which gives `notext` for a
-variable not set.
+Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
+the number of command-line words, the program's name included, and the
+address of the C argument vector.
 
 Compiled programs read a few environment variables:
 
