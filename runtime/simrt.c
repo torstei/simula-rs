@@ -1221,6 +1221,24 @@ sim_name_assign_error (void)
 	     "is not a variable");
 }
 
+/* ---- Procedure parameters -------------------------------------------- */
+
+static const uint32_t closure_refs[] = { offsetof (sim_closure, env), SIM_REFS_END };
+
+void *
+sim_closure_box (sim_closure c)
+{
+  sim_closure *b = sim_alloc (sizeof *b, closure_refs);
+  *b = c;
+  return b;
+}
+
+sim_closure
+sim_closure_unbox (void *box)
+{
+  return *(sim_closure *) box;
+}
+
 /* ---- Starting up ------------------------------------------------------- */
 
 void

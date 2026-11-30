@@ -89,6 +89,7 @@ impl<'a> Emitter<'a> {
             Ty::Unwind => "sim_unwind".into(),
             Ty::Name => "sim_name".into(),
             Ty::Opaque => "void *".into(),
+            Ty::Closure => "sim_closure".into(),
             Ty::Void => "void".into(),
         }
     }
@@ -119,7 +120,7 @@ impl<'a> Emitter<'a> {
             Ty::Bool => "false",
             Ty::Text => "SIM_NOTEXT",
             Ty::Ptr(_) | Ty::Object | Ty::Array | Ty::Opaque => "NULL",
-            Ty::Frame(_) | Ty::Label | Ty::Unwind | Ty::Name => "{ 0 }",
+            Ty::Frame(_) | Ty::Label | Ty::Unwind | Ty::Name | Ty::Closure => "{ 0 }",
             Ty::Void => "",
         }
     }
@@ -302,7 +303,7 @@ impl<'a> Emitter<'a> {
                 FieldKind::Outer(_) | FieldKind::Value(Ty::Ptr(_) | Ty::Object | Ty::Array) => out.push(path),
                 FieldKind::Value(Ty::Text) => out.push(format!("{}.obj", path)),
                 FieldKind::Value(Ty::Label) => out.push(format!("{}.frame", path)),
-                FieldKind::Value(Ty::Name) => out.push(format!("{}.env", path)),
+                FieldKind::Value(Ty::Name | Ty::Closure) => out.push(format!("{}.env", path)),
                 _ => {}
             }
         }
@@ -539,6 +540,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             Value::Call { f, .. } => Some(self.m().functions[*f].result),
             Value::CallVirtual { result, .. } => Some(*result),
             Value::CallName { ty, .. } => Some(*ty),
+            Value::CallClosure { result, .. } => Some(*result),
             Value::Runtime { name: "sim_chk" | "sim_qua", .. } => Some(Ty::Object),
             _ => None,
         }
@@ -692,6 +694,21 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 paren(format!("{} ? {} : {}", self.val(c, true), self.val(t, true), self.val(e, true)))
             }
             Value::Label { frame, index } => format!("(sim_label) {{ (void *) {}, {} }}", self.val(frame, true), index),
+            Value::MakeClosure { f, env } => {
+                format!("(sim_closure) {{ (void (*) (void)) {}, (void *) {} }}", self.m().functions[*f].name, self.val(env, true))
+            }
+            Value::VirtualClosure { obj, slot } => {
+                let o = self.val(obj, false);
+                format!("(sim_closure) {{ sim_virtual ({}, {}), {} }}", o, slot, o)
+            }
+            Value::CallClosure { closure, params, result, args } => {
+                let mut ps = vec!["void *".to_string()];
+                ps.extend(params.iter().map(|t| self.e.ty(*t)));
+                let c = self.val(closure, true);
+                let mut a = vec![format!("{}.env", c)];
+                a.extend(args.iter().map(|x| self.val(x, false)));
+                format!("(({} (*) ({})) {}.fn) ({})", self.e.ty(*result), ps.join(", "), c, a.join(", "))
+            }
             Value::MakeName { f, env } => {
                 format!("(sim_name) {{ (void (*) (void)) {}, {} }}", self.m().functions[*f].name, self.val(env, false))
             }

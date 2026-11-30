@@ -254,6 +254,7 @@ impl<'h> Lowerer<'h> {
             hir::Ty::Ref(None) => Ty::Object,
             hir::Ty::Array(_) => Ty::Array,
             hir::Ty::Label => Ty::Label,
+            hir::Ty::Proc(_) => Ty::Closure,
             hir::Ty::Void => Ty::Void,
         }
     }
@@ -1239,6 +1240,20 @@ impl<'h> Lowerer<'h> {
                 let env = self.unit_ptr(fx, *via);
                 Value::MakeName { f, env: Box::new(Value::Cast(Ty::Opaque, Box::new(env))) }
             }
+            E::CallFormal { var, via, args } => {
+                let closure = Value::Use(self.var_place(fx, *var, *via));
+                let hir::Ty::Proc(sig) = self.hir.vars[*var].ty else { unreachable!() };
+                let sig = &self.hir.sigs[sig];
+                let params = sig.params.iter().map(|&p| self.var_ty(p)).collect();
+                let result = self.sir_ty(sig.result);
+                let sparams = sig.params.clone();
+                let args = self.args(fx, &sparams, args);
+                Value::CallClosure { closure: Box::new(closure), params, result, args }
+            }
+            E::ProcValue { actual, adapt } => {
+                let hir::Ty::Proc(sig) = e.ty else { unreachable!() };
+                self.proc_value(fx, *actual, *adapt, sig)
+            }
             E::Label { label, via } => {
                 Value::Label { frame: Box::new(self.unit_ptr(fx, *via)), index: self.label_index[label] }
             }
@@ -1298,6 +1313,94 @@ impl<'h> Lowerer<'h> {
         id
     }
 
+    /// A procedure as a closure.  With `adapt`, a typed procedure stands
+    /// for an untyped formal of signature `sig`, and an adapter function
+    /// calls it and drops the result.
+    fn proc_value(&mut self, fx: &mut Fx, actual: hir::ProcActual, adapt: bool, sig: hir::SigId) -> Value {
+        match actual {
+            hir::ProcActual::Decl { proc, via } => {
+                let parent_unit = self.hir.unit(self.hir.procs[proc].parent);
+                let env = self.unit_ptr(fx, via);
+                let env = if via == parent_unit { env } else { self.cast_ptr(env, self.unit_struct[&parent_unit]) };
+                let f = if adapt { self.adapter(actual, sig) } else { self.proc_func[proc] };
+                Value::MakeClosure { f, env: Box::new(env) }
+            }
+            hir::ProcActual::Virtual { virt, via } => {
+                let o = self.unit_ptr(fx, via);
+                let o = fx.spill(Value::Cast(Ty::Object, Box::new(o)), Ty::Object);
+                if adapt {
+                    Value::MakeClosure { f: self.adapter(actual, sig), env: Box::new(o) }
+                } else {
+                    Value::VirtualClosure { obj: Box::new(o), slot: self.hir.virtuals[virt].slot }
+                }
+            }
+            hir::ProcActual::Switch { switch, via } => {
+                let su = self.hir.unit(self.hir.switches[switch].scope);
+                let env = self.unit_ptr(fx, via);
+                let env = if via == su { env } else { self.cast_ptr(env, self.unit_struct[&su]) };
+                Value::MakeClosure { f: self.switch_func[switch], env: Box::new(env) }
+            }
+            hir::ProcActual::Formal { var, via } => {
+                let c = Value::Use(self.var_place(fx, var, via));
+                if adapt {
+                    let boxed = rt("sim_closure_box", vec![c]);
+                    Value::MakeClosure { f: self.adapter(actual, sig), env: Box::new(boxed) }
+                } else {
+                    c
+                }
+            }
+        }
+    }
+
+    /// `void f(void *env, ...)` calling the typed procedure `actual` with
+    /// the parameters of the untyped signature `sig` and dropping its
+    /// result.  For a formal procedure passed on, env holds its closure.
+    fn adapter(&mut self, actual: hir::ProcActual, sig: hir::SigId) -> FuncId {
+        let name = format!("{}_adapter{}", self.m.name, self.m.functions.len());
+        let id = self.placeholder(name, FuncKind::Proc, 0);
+        let mut fx = self.new_fx(id, self.hir.main);
+        let params = self.hir.sigs[sig].params.clone();
+        fx.f.env = Some(Ty::Opaque);
+        for (i, &p) in params.iter().enumerate() {
+            fx.f.params.push((format!("_p{}", i), self.var_ty(p)));
+        }
+        let args: Vec<Value> = (0..params.len()).map(|i| Value::Use(Place::Param(i))).collect();
+        let env = Value::Use(Place::Env);
+        let call = match actual {
+            hir::ProcActual::Decl { proc, .. } => {
+                let pst = self.unit_struct[&self.hir.unit(self.hir.procs[proc].parent)];
+                Value::Call { f: self.proc_func[proc], env: Some(Box::new(self.cast_ptr(env, pst))), args }
+            }
+            hir::ProcActual::Virtual { virt, .. } => {
+                let v = &self.hir.virtuals[virt];
+                Value::CallVirtual {
+                    obj: Box::new(Value::Cast(Ty::Object, Box::new(env))),
+                    slot: v.slot,
+                    params: v.params.iter().map(|&p| self.var_ty(p)).collect(),
+                    result: self.sir_ty(v.result),
+                    args,
+                }
+            }
+            hir::ProcActual::Switch { .. } => unreachable!("a switch is never adapted"),
+            hir::ProcActual::Formal { var, .. } => {
+                let hir::Ty::Proc(asig) = self.hir.vars[var].ty else { unreachable!() };
+                let asig = &self.hir.sigs[asig];
+                let c = fx.temp(Ty::Closure);
+                fx.emit(Stmt::Assign(Place::Local(c), rt("sim_closure_unbox", vec![env])));
+                Value::CallClosure {
+                    closure: Box::new(Value::use_local(c)),
+                    params: asig.params.iter().map(|&p| self.var_ty(p)).collect(),
+                    result: self.sir_ty(asig.result),
+                    args,
+                }
+            }
+        };
+        fx.emit(Stmt::Eval(call));
+        fx.terminate(Term::Return(None));
+        self.m.functions[id] = fx.f;
+        id
+    }
+
     /// The initial value of a variable of the type.
     fn zero(&self, t: hir::Ty) -> Value {
         match t {
@@ -1308,7 +1411,7 @@ impl<'h> Lowerer<'h> {
             hir::Ty::Text => Value::Notext,
             hir::Ty::Ref(_) | hir::Ty::Array(_) => Value::Null,
             hir::Ty::Label => Value::Label { frame: Box::new(Value::Null), index: 0 },
-            hir::Ty::Void => unreachable!("no value of type void"),
+            hir::Ty::Proc(_) | hir::Ty::Void => unreachable!("no initial value of type {:?}", t),
         }
     }
 
@@ -1645,6 +1748,11 @@ impl Uses<'_> {
             }
             E::SwitchElem { index, .. } => self.expr(index, func),
             E::NameParam { var, .. } => self.vars.push((*var, func)),
+            E::CallFormal { var, args, .. } => {
+                self.vars.push((*var, func));
+                args.iter().for_each(|a| self.expr(a, func));
+            }
+            E::ProcValue { actual: hir::ProcActual::Formal { var, .. }, .. } => self.vars.push((*var, func)),
             E::Thunk { get, target, via } => {
                 self.thunk_units.push(*via);
                 self.expr(get, ELSEWHERE);

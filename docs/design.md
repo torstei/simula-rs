@@ -209,6 +209,11 @@ What lowering decides, so neither backend has to:
   the caller's frame.  The thunk gets the actual parameter's value or assigns
   to it, converting between the formal's type and the actual's, so the callee
   needs no knowledge of the actual.
+- **Procedure and switch parameters**: an actual procedure or switch becomes a
+  closure, its function paired with its environment, called with the
+  signature its specification gives (`is` clauses are required, as in cim).
+  A typed procedure standing for an untyped formal gets an adapter that
+  drops the result.
 - **`inner` and prefixed blocks**: `New` calls the first level's body; each
   level calls `Inner` where the source has `inner`, or at its end.
 - **Virtual procedures**: `CallVirtual` with a slot number.

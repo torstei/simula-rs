@@ -54,6 +54,7 @@ fn ty(m: &Module, t: Ty) -> String {
         Ty::Unwind => "Unwind".into(),
         Ty::Name => "Name".into(),
         Ty::Opaque => "Opaque".into(),
+        Ty::Closure => "Closure".into(),
         Ty::Void => "Void".into(),
     }
 }
@@ -187,6 +188,12 @@ impl Printer<'_> {
             }
             Value::Cond(c, t, e) => format!("(if {} then {} else {})", self.val(c), self.val(t), self.val(e)),
             Value::Label { frame, index } => format!("Label({}, {})", self.val(frame), index),
+            Value::MakeClosure { f, env } => format!("Closure({}, {})", self.m.functions[*f].name, self.val(env)),
+            Value::VirtualClosure { obj, slot } => format!("VirtualClosure({}, [{}])", self.val(obj), slot),
+            Value::CallClosure { closure, args, .. } => {
+                let a: Vec<String> = args.iter().map(|x| self.val(x)).collect();
+                format!("CallClosure {} ({})", self.val(closure), a.join(", "))
+            }
             Value::MakeName { f, env } => format!("Name({}, {})", self.m.functions[*f].name, self.val(env)),
             Value::CallName { name, op, arg, .. } => format!("CallName {} ({}, {})", self.val(name), op, self.val(arg)),
         }

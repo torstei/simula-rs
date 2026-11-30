@@ -238,6 +238,20 @@ typedef struct
 
 _Noreturn void sim_name_assign_error (void);
 
+/* ---- Procedure parameters -------------------------------------------- */
+
+/* A procedure as a value: fn takes env as its first parameter, then the
+   parameters its specification gives.  */
+typedef struct
+{
+  void (*fn) (void);
+  void *env;
+} sim_closure;
+
+/* A closure kept on the heap, as the environment of an adapter.  */
+void *sim_closure_box (sim_closure c);
+sim_closure sim_closure_unbox (void *box);
+
 /* ---- Memory ---------------------------------------------------------- */
 
 /* A zeroed block, freed by the collector once unreachable; ref_offsets says
