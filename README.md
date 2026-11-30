@@ -49,3 +49,10 @@ compiles every program in `tests/programs` with `simc`, runs it, and compares
 its output with the `.expected` file beside it.  Those files come from cim, the
 reference implementation; `tests/update-expected.sh` regenerates them (it needs
 `cim` on `PATH`).  A program reads `NAME.input` on standard input if present.
+
+## Licence
+
+simula-rs is free software under the GNU General Public License, version 2 or
+(at your option) any later version; see [COPYING](COPYING).  The runtime in
+`runtime/` carries an exception that lets programs compiled with simc be
+distributed under any terms; see [runtime/EXCEPTION](runtime/EXCEPTION).

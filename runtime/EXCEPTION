@@ -1,0 +1,18 @@
+Runtime library exception
+
+The files in this directory are part of simula-rs.  They are free software;
+you can redistribute them and/or modify them under the terms of the GNU
+General Public License as published by the Free Software Foundation; either
+version 2 of the License, or (at your option) any later version.
+
+In addition to the permissions in the GNU General Public License, the
+copyright holders give you unlimited permission to link the compiled version
+of these files into combinations with other programs, and to distribute those
+combinations without any restriction coming from the use of these files.
+(The General Public License restrictions do apply in other respects; for
+example, they cover modification of the files, and distribution when not
+linked into a combined executable.)
+
+The C code that simc generates from a program is not covered by the General
+Public License: it belongs to whoever owns the program, under whatever terms
+they choose.
