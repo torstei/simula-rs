@@ -120,6 +120,15 @@ sim_qua (void *x, const sim_class *c)
   return o;
 }
 
+void (*sim_virtual (void *x, uint32_t slot)) (void)
+{
+  sim_object *o = sim_chk (x);
+  void (*f) (void) = o->cls->vtable[slot];
+  if (!f)
+    sim_error ("a virtual procedure of class %s has no match", o->cls->name);
+  return f;
+}
+
 /* ---- Arrays ------------------------------------------------------------- */
 
 sim_array *

@@ -27,6 +27,10 @@ pub fn print(m: &Module) -> String {
             m.functions[c.body].name,
             m.functions[c.ctor].name
         );
+        if !c.vtable.is_empty() {
+            let v: Vec<&str> = c.vtable.iter().map(|f| f.map_or("-", |f| m.functions[f].name.as_str())).collect();
+            let _ = writeln!(out, "  virtual [{}]", v.join(", "));
+        }
     }
     for f in &m.functions {
         out.push('\n');
@@ -146,6 +150,11 @@ impl Printer<'_> {
                 let mut a: Vec<String> = env.iter().map(|e| self.val(e)).collect();
                 a.extend(args.iter().map(|x| self.val(x)));
                 format!("Call {} ({})", self.m.functions[*f].name, a.join(", "))
+            }
+            Value::CallVirtual { obj, slot, args, .. } => {
+                let mut a = vec![self.val(obj)];
+                a.extend(args.iter().map(|x| self.val(x)));
+                format!("CallVirtual [{}] ({})", slot, a.join(", "))
             }
             Value::Runtime { name, args } => {
                 let a: Vec<String> = args.iter().map(|x| self.val(x)).collect();

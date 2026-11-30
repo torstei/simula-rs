@@ -54,6 +54,9 @@ sim_object *sim_chk (void *x);	/* error if none */
 bool sim_in (const void *x, const sim_class *c);	/* x in c */
 bool sim_is (const void *x, const sim_class *c);	/* x is c */
 sim_object *sim_qua (void *x, const sim_class *c);	/* error if not in c */
+/* The procedure bound to a virtual slot of x's class; error if x is none or
+   the virtual has no match.  */
+void (*sim_virtual (void *x, uint32_t slot)) (void);
 
 /* ---- Arrays ---------------------------------------------------------- */
 

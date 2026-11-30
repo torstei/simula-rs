@@ -279,6 +279,7 @@ impl<'h> Lowerer<'h> {
                 depth: c.depth,
                 body: 0,
                 ctor: 0,
+                vtable: Vec::new(),
                 may_detach: false,
             });
         }
@@ -317,6 +318,19 @@ impl<'h> Lowerer<'h> {
             let ctor = self.placeholder(format!("{}_new__{}", m, c.c_name), FuncKind::Ctor(i), line);
             self.m.classes[i].body = body;
             self.m.classes[i].ctor = ctor;
+        }
+        for (i, c) in self.hir.classes.iter().enumerate() {
+            let mut vtable = vec![None; c.n_slots as usize];
+            // The innermost declaration matching each virtual binds it.
+            for k in self.hir.chain(i) {
+                let scope = self.hir.classes[k].scope;
+                for (p, pr) in self.hir.procs.iter().enumerate() {
+                    if let (Some(v), true) = (pr.virt, pr.parent == scope) {
+                        vtable[self.hir.virtuals[v].slot as usize] = Some(self.proc_func[p]);
+                    }
+                }
+            }
+            self.m.classes[i].vtable = vtable;
         }
         self.m.main = self.placeholder(format!("{}_main", m), FuncKind::Main, 1);
     }
@@ -407,8 +421,14 @@ impl<'h> Lowerer<'h> {
             let id = self.proc_func[i];
             let mut fx = self.new_fx(id, p.scope);
             let parent_unit = self.hir.unit(p.parent);
-            fx.f.env = Some(Ty::Ptr(self.unit_struct[&parent_unit]));
-            fx.parent = Some(Value::Use(Place::Env));
+            let pst = self.unit_struct[&parent_unit];
+            if p.virt.is_some() {
+                fx.f.env = Some(Ty::Object);
+                fx.parent = Some(self.cast_ptr(Value::Use(Place::Env), pst));
+            } else {
+                fx.f.env = Some(Ty::Ptr(pst));
+                fx.parent = Some(Value::Use(Place::Env));
+            }
             fx.f.result = self.sir_ty(p.result);
             self.enter_unit(&mut fx, &p.params);
             self.stmts(&mut fx, &p.body);
@@ -902,6 +922,20 @@ impl<'h> Lowerer<'h> {
                 let args = self.args(fx, &params, args);
                 Value::Call { f: self.proc_func[*proc], env: Some(Box::new(env)), args }
             }
+            E::VirtualCall { virt, obj, via, args } => {
+                let v = &self.hir.virtuals[*virt];
+                let o = match obj {
+                    Some(o) => self.expr(fx, o),
+                    None => self.unit_ptr(fx, *via),
+                };
+                let o = fx.spill(Value::Cast(Ty::Object, Box::new(o)), Ty::Object);
+                let params: Vec<Ty> = v.params.iter().map(|&p| self.sir_ty(self.hir.vars[p].ty)).collect();
+                let result = self.sir_ty(v.result);
+                let slot = v.slot;
+                let vparams = v.params.clone();
+                let args = self.args(fx, &vparams, args);
+                Value::CallVirtual { obj: Box::new(o), slot, params, result, args }
+            }
             E::New { class, via, args } => {
                 let c = &self.hir.classes[*class];
                 let parent_unit = self.hir.unit(c.parent);
@@ -1248,7 +1282,7 @@ fn collect_expr(e: &hir::Expr, unit: ScopeId, out: &mut Vec<(VarId, ScopeId)>) {
             index.iter().for_each(|i| collect_expr(i, unit, out));
         }
         E::Qua { obj, .. } | E::Is { obj, .. } | E::In { obj, .. } => collect_expr(obj, unit, out),
-        E::Call { obj, args, .. } => {
+        E::Call { obj, args, .. } | E::VirtualCall { obj, args, .. } => {
             if let Some(o) = obj {
                 collect_expr(o, unit, out);
             }

@@ -231,16 +231,29 @@ impl<'a> Emitter<'a> {
             let mut items: Vec<String> = refs.iter().map(|p| format!("offsetof (struct {}, {})", sname, p)).collect();
             items.push("0".into());
             self.w(&format!("static const uint32_t {}[] = {{ {} }};", refs_name, items.join(", ")));
+            let vtable = if c.vtable.is_empty() {
+                "NULL".to_string()
+            } else {
+                let name = format!("{}_vtable__{}", m.name, suffix);
+                let items: Vec<String> = c
+                    .vtable
+                    .iter()
+                    .map(|f| f.map_or("NULL".to_string(), |f| format!("(void (*) (void)) {}", m.functions[f].name)))
+                    .collect();
+                self.w(&format!("static void (*const {}[]) (void) = {{ {} }};", name, items.join(", ")));
+                name
+            };
             let prefix = c.prefix.map_or("NULL".to_string(), |p| format!("&{}", m.classes[p].desc));
             self.w(&format!("static const sim_class {} =", c.desc));
             self.w(&format!(
-                "  {{ {}, {}, {}, {}, sizeof (struct {}), {}, NULL, {}, {} }};",
+                "  {{ {}, {}, {}, {}, sizeof (struct {}), {}, {}, {}, {} }};",
                 c_string(c.name.as_bytes()),
                 prefix,
                 c.depth,
                 chain_name,
                 sname,
                 refs_name,
+                vtable,
                 bodies_name,
                 c.may_detach
             ));
@@ -445,6 +458,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             Value::Use(p) => self.place_ty(p),
             Value::Cast(t, _) => Some(*t),
             Value::Call { f, .. } => Some(self.m().functions[*f].result),
+            Value::CallVirtual { result, .. } => Some(*result),
             Value::Runtime { name: "sim_chk" | "sim_qua", .. } => Some(Ty::Object),
             _ => None,
         }
@@ -564,6 +578,21 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 let mut a: Vec<String> = env.iter().map(|e| self.val(e, false)).collect();
                 a.extend(args.iter().map(|x| self.val(x, false)));
                 format!("{} ({})", self.m().functions[*f].name, a.join(", "))
+            }
+            Value::CallVirtual { obj, slot, params, result, args } => {
+                let mut ps = vec!["sim_object *".to_string()];
+                ps.extend(params.iter().map(|t| self.e.ty(*t)));
+                let o = self.val(obj, false);
+                let mut a = vec![o.clone()];
+                a.extend(args.iter().map(|x| self.val(x, false)));
+                format!(
+                    "(({} (*) ({})) sim_virtual ({}, {})) ({})",
+                    self.e.ty(*result),
+                    ps.join(", "),
+                    o,
+                    slot,
+                    a.join(", ")
+                )
             }
             Value::Runtime { name, args } => {
                 let a: Vec<String> = args.iter().map(|x| self.val(x, false)).collect();

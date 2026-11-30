@@ -13,10 +13,11 @@ use std::collections::{HashMap, HashSet};
 
 pub fn check(prog: &ast::Program) -> Result<Hir, Diagnostics> {
     let mut c = Checker {
-        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
+        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), virtuals: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
         diags: Diagnostics::default(),
         unit_names: HashMap::new(),
         global_names: HashSet::new(),
+        virtual_sig_known: HashSet::new(),
     };
     let system = c.new_scope(ScopeKind::System, None, false);
     let main = c.new_scope(ScopeKind::Main, Some(system), false);
@@ -40,6 +41,9 @@ struct Checker {
     unit_names: HashMap<ScopeId, HashSet<String>>,
     /// Generated-code names of procedures and classes, which are global.
     global_names: HashSet<String>,
+    /// Virtuals whose parameters are settled, by an `is` clause or by the
+    /// first matching declaration.
+    virtual_sig_known: HashSet<VirtId>,
 }
 
 /// What pass 1 created and passes 2 and 3 must finish.
@@ -50,6 +54,7 @@ struct Work<'a> {
     params: Vec<(VarId, &'a ast::Param)>,
     procs: Vec<(ProcId, &'a ast::ProcDecl)>,
     classes: Vec<(ClassId, &'a ast::ClassDecl, Vec<&'a ast::Stmt>)>,
+    virtuals: Vec<(VirtId, &'a ast::VirtualSpec)>,
 }
 
 type CResult<T> = Result<T, Diagnostic>;
@@ -178,6 +183,7 @@ impl Checker {
                         scope: pscope,
                         parent: scope,
                         body: Vec::new(),
+                        virt: None,
                         span: p.span,
                     });
                     self.bind(scope, &p.name, Binding::Proc(id));
@@ -209,11 +215,31 @@ impl Checker {
                         parent: scope,
                         body: Vec::new(),
                         has_inner: false,
+                        virtuals: Vec::new(),
+                        n_slots: 0,
                         span: cd.span,
                     });
                     self.bind(scope, &cd.name, Binding::Class(id));
-                    if !cd.virtuals.is_empty() {
-                        self.error(cd.virtuals[0].name.span, "virtual procedures are not supported yet");
+                    for vs in &cd.virtuals {
+                        if !matches!(vs.spec, ParamSpec::Proc(..)) {
+                            self.error(vs.name.span, "virtual labels and switches are not supported yet");
+                            continue;
+                        }
+                        if self.hir.classes[id].virtuals.iter().any(|&v| self.hir.virtuals[v].name == vs.name.name) {
+                            self.error(vs.name.span, format!("'{}' is specified virtual twice", vs.name.name));
+                            continue;
+                        }
+                        let v = self.hir.virtuals.len();
+                        self.hir.virtuals.push(Virtual {
+                            name: vs.name.name.clone(),
+                            class: id,
+                            slot: 0,
+                            params: Vec::new(),
+                            result: Ty::Void,
+                            span: vs.name.span,
+                        });
+                        self.hir.classes[id].virtuals.push(v);
+                        work.virtuals.push((v, vs));
                     }
                     let mut params = Vec::new();
                     for prm in &cd.params {
@@ -268,6 +294,18 @@ impl Checker {
         for (id, _, _) in &work.classes {
             self.hir.classes[*id].depth = self.hir.chain(*id).len() as u32;
         }
+        // Slots, prefixes first; a prefix is always declared in the same
+        // block, so it is in this work list.
+        let mut by_depth: Vec<ClassId> = work.classes.iter().map(|(id, _, _)| *id).collect();
+        by_depth.sort_by_key(|&c| self.hir.classes[c].depth);
+        for c in by_depth {
+            let mut slot = self.hir.classes[c].prefix.map_or(0, |p| self.hir.classes[p].n_slots);
+            for v in self.hir.classes[c].virtuals.clone() {
+                self.hir.virtuals[v].slot = slot;
+                slot += 1;
+            }
+            self.hir.classes[c].n_slots = slot;
+        }
         for &(v, ts) in var_types {
             let scope = self.hir.vars[v].scope;
             match self.type_spec(scope, ts) {
@@ -305,6 +343,80 @@ impl Checker {
                 }
             }
         }
+        for &(v, vs) in &work.virtuals {
+            if let Err(d) = self.virtual_spec(v, vs) {
+                self.diags.push(d);
+            }
+        }
+        for &(id, p) in &work.procs {
+            if let Err(d) = self.match_virtual(id, p) {
+                self.diags.push(d);
+            }
+        }
+    }
+
+    /// The result type and, with an `is` clause, the parameters of a
+    /// virtual procedure.
+    fn virtual_spec(&mut self, v: VirtId, vs: &ast::VirtualSpec) -> CResult<()> {
+        let ParamSpec::Proc(result, decl) = &vs.spec else { unreachable!() };
+        let scope = self.hir.classes[self.hir.virtuals[v].class].scope;
+        if let Some(ts) = result {
+            self.hir.virtuals[v].result = self.type_spec(scope, ts)?;
+        }
+        if let Some(decl) = decl {
+            let mut params = Vec::new();
+            for prm in &decl.params {
+                let (ty, mode) = self.param(scope, prm)?;
+                // Formal parameters of a specification belong to no unit's
+                // storage; the system scope keeps them out of every frame.
+                let pv = self.new_var(0, &prm.name, VarKind::Param(mode), false);
+                self.hir.vars[pv].ty = ty;
+                params.push(pv);
+            }
+            self.hir.virtuals[v].params = params;
+            self.virtual_sig_known.insert(v);
+            let t = match &decl.result {
+                Some(ts) => self.type_spec(scope, ts)?,
+                None => Ty::Void,
+            };
+            if result.is_some() && t != self.hir.virtuals[v].result {
+                return err(vs.name.span, "the 'is' clause gives a different type");
+            }
+            self.hir.virtuals[v].result = t;
+        }
+        Ok(())
+    }
+
+    /// Finds the virtual a class attribute procedure matches, and checks
+    /// that its parameters and type agree with it.
+    fn match_virtual(&mut self, id: ProcId, p: &ast::ProcDecl) -> CResult<()> {
+        let ScopeKind::Class(c) = self.hir.scopes[self.hir.procs[id].parent].kind else {
+            return Ok(());
+        };
+        let name = &self.hir.procs[id].name;
+        let Some(v) = self.hir.chain(c).iter().rev().find_map(|&k| {
+            self.hir.classes[k].virtuals.iter().copied().find(|&v| &self.hir.virtuals[v].name == name)
+        }) else {
+            return Ok(());
+        };
+        self.hir.procs[id].virt = Some(v);
+        let (virt, proc_) = (&self.hir.virtuals[v], &self.hir.procs[id]);
+        if proc_.result != virt.result {
+            return err(p.name.span, format!("'{}' does not have the type of its virtual specification", proc_.name));
+        }
+        if self.virtual_sig_known.insert(v) {
+            self.hir.virtuals[v].params = proc_.params.clone();
+            return Ok(());
+        }
+        let ok = virt.params.len() == proc_.params.len()
+            && virt.params.iter().zip(&proc_.params).all(|(&a, &b)| {
+                let (a, b) = (&self.hir.vars[a], &self.hir.vars[b]);
+                a.ty == b.ty && a.kind == b.kind
+            });
+        if !ok {
+            return err(p.name.span, format!("the parameters of '{}' do not match its virtual specification", proc_.name));
+        }
+        Ok(())
     }
 
     fn type_spec(&self, scope: ScopeId, ts: &TypeSpec) -> CResult<Ty> {
@@ -396,12 +508,8 @@ impl Checker {
             }
             match sc.kind {
                 ScopeKind::Class(c) => {
-                    let mut p = self.hir.classes[c].prefix;
-                    while let Some(pc) = p {
-                        if let Some(b) = self.hir.scopes[self.hir.classes[pc].scope].names.get(name) {
-                            return Some((*b, id));
-                        }
-                        p = self.hir.classes[pc].prefix;
+                    if let Some(b) = self.lookup_attr(c, name) {
+                        return Some((b, id));
                     }
                 }
                 ScopeKind::System => return Builtin::global(name).map(|b| (Binding::Builtin(b), id)),
@@ -412,15 +520,47 @@ impl Checker {
         None
     }
 
+    /// Finds an attribute of a class or its prefixes, the innermost level
+    /// first; at each level a declaration comes before a virtual
+    /// specification.
     fn lookup_attr(&self, class: ClassId, name: &str) -> Option<Binding> {
         let mut c = Some(class);
         while let Some(k) = c {
-            if let Some(b) = self.hir.scopes[self.hir.classes[k].scope].names.get(name) {
+            let cl = &self.hir.classes[k];
+            if let Some(b) = self.hir.scopes[cl.scope].names.get(name) {
                 return Some(*b);
             }
-            c = self.hir.classes[k].prefix;
+            if let Some(&v) = cl.virtuals.iter().find(|&&v| self.hir.virtuals[v].name == name) {
+                return Some(Binding::Virtual(v));
+            }
+            c = cl.prefix;
         }
         None
+    }
+
+    /// A call of a procedure attribute or virtual, lexical or through `obj`.
+    fn call(&mut self, scope: ScopeId, b: Binding, obj: Option<Expr>, via: ScopeId, args: &[ast::Expr], span: Span) -> CResult<Expr> {
+        let obj = obj.map(Box::new);
+        let (kind, ty) = match b {
+            Binding::Proc(p) => {
+                let params = self.hir.procs[p].params.clone();
+                let name = self.hir.procs[p].name.clone();
+                let args = self.args(scope, &params, args, span, &name)?;
+                let kind = match self.hir.procs[p].virt {
+                    Some(virt) => ExprKind::VirtualCall { virt, obj, via, args },
+                    None => ExprKind::Call { proc: p, obj, via, args },
+                };
+                (kind, self.hir.procs[p].result)
+            }
+            Binding::Virtual(virt) => {
+                let params = self.hir.virtuals[virt].params.clone();
+                let name = self.hir.virtuals[virt].name.clone();
+                let args = self.args(scope, &params, args, span, &name)?;
+                (ExprKind::VirtualCall { virt, obj, via, args }, self.hir.virtuals[virt].result)
+            }
+            _ => unreachable!(),
+        };
+        Ok(Self::mk(kind, ty, span))
     }
 
     fn lookup_class(&self, scope: ScopeId, id: &ast::Ident) -> CResult<(ClassId, ScopeId)> {
@@ -484,7 +624,10 @@ impl Checker {
             ast::StmtKind::Expr(e) => {
                 let e = self.expr_void(scope, e, true)?;
                 match e.kind {
-                    ExprKind::Call { .. } | ExprKind::Builtin { .. } | ExprKind::New { .. } => {}
+                    ExprKind::Call { .. }
+                    | ExprKind::VirtualCall { .. }
+                    | ExprKind::Builtin { .. }
+                    | ExprKind::New { .. } => {}
                     _ => return err(e.span, "this expression cannot be used as a statement"),
                 }
                 StmtKind::Expr(e)
@@ -915,11 +1058,7 @@ impl Checker {
                 let x = Self::mk(ExprKind::Var { var: v, via }, self.hir.vars[v].ty, span);
                 self.subscripts(scope, x, args, &id.name)
             }
-            Binding::Proc(p) => {
-                let params = self.hir.procs[p].params.clone();
-                let args = self.args(scope, &params, args, span, &id.name)?;
-                Ok(Self::mk(ExprKind::Call { proc: p, obj: None, via, args }, self.hir.procs[p].result, span))
-            }
+            Binding::Proc(_) | Binding::Virtual(_) => self.call(scope, b, None, via, args, span),
             Binding::Builtin(f) => self.builtin(scope, f, None, args, span, &id.name),
             Binding::Class(_) => err(id.span, format!("'{}' is a class; use 'new {}'", id.name, id.name)),
         }
@@ -951,15 +1090,9 @@ impl Checker {
                     let x = Self::mk(ExprKind::Field { obj: Box::new(o), var: v }, self.hir.vars[v].ty, span);
                     self.subscripts(scope, x, args, &attr.name)
                 }
-                Some(Binding::Proc(p)) => {
-                    let params = self.hir.procs[p].params.clone();
-                    let args = self.args(scope, &params, args, span, &attr.name)?;
+                Some(b @ (Binding::Proc(_) | Binding::Virtual(_))) => {
                     let via = self.hir.unit(scope);
-                    Ok(Self::mk(
-                        ExprKind::Call { proc: p, obj: Some(Box::new(o)), via, args },
-                        self.hir.procs[p].result,
-                        span,
-                    ))
+                    self.call(scope, b, Some(o), via, args, span)
                 }
                 Some(_) => err(attr.span, format!("'{}' cannot be accessed remotely", attr.name)),
                 None => err(attr.span, format!("class {} has no attribute '{}'", self.hir.classes[c].name, attr.name)),

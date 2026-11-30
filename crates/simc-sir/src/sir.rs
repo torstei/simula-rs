@@ -72,6 +72,8 @@ pub struct ClassLayout {
     /// layouts.
     pub body: FuncId,
     pub ctor: FuncId,
+    /// The procedure bound to each virtual slot, if any.
+    pub vtable: Vec<Option<FuncId>>,
     pub may_detach: bool,
 }
 
@@ -183,6 +185,10 @@ pub enum Value {
     /// A C conversion: integer to real, or between pointer types.
     Cast(Ty, Box<Value>),
     Call { f: FuncId, env: Option<Box<Value>>, args: Vec<Value> },
+    /// A call through slot `slot` of the class descriptor of `obj`, which
+    /// is also the environment.  `obj` must be stable, since it is used
+    /// twice.  The bound procedures take `sim_object *` as environment.
+    CallVirtual { obj: Box<Value>, slot: u32, params: Vec<Ty>, result: Ty, args: Vec<Value> },
     Runtime { name: &'static str, args: Vec<Value> },
     /// The address of a class descriptor.
     ClassDesc(ClassIdx),

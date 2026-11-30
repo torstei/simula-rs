@@ -9,6 +9,7 @@ pub type ScopeId = usize;
 pub type VarId = usize;
 pub type ProcId = usize;
 pub type ClassId = usize;
+pub type VirtId = usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -90,6 +91,8 @@ pub enum Binding {
     Var(VarId),
     Proc(ProcId),
     Class(ClassId),
+    /// A virtual procedure specified in a class.
+    Virtual(VirtId),
     Builtin(crate::builtins::Builtin),
 }
 
@@ -145,6 +148,23 @@ pub struct Proc {
     /// The scope it is declared in.
     pub parent: ScopeId,
     pub body: Vec<Stmt>,
+    /// The virtual procedure this declaration matches, if it is an
+    /// attribute of a class with a virtual of the same name.
+    pub virt: Option<VirtId>,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct Virtual {
+    pub name: String,
+    /// The class whose virtual part specifies it.
+    pub class: ClassId,
+    /// Index into the class descriptors' tables of virtual procedures.
+    pub slot: u32,
+    /// Formal parameters: those of the `is` specification, or else those
+    /// of the matching declarations, which must all agree.
+    pub params: Vec<VarId>,
+    pub result: Ty,
     pub span: Span,
 }
 
@@ -164,6 +184,10 @@ pub struct Class {
     pub body: Vec<Stmt>,
     /// Whether the body contains `inner`; if not, it is implied at the end.
     pub has_inner: bool,
+    /// The virtual procedures specified at this level.
+    pub virtuals: Vec<VirtId>,
+    /// Number of virtual slots, the prefixes' included.
+    pub n_slots: u32,
     pub span: Span,
 }
 
@@ -173,6 +197,7 @@ pub struct Hir {
     pub vars: Vec<Var>,
     pub procs: Vec<Proc>,
     pub classes: Vec<Class>,
+    pub virtuals: Vec<Virtual>,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
     /// Declared arrays in declaration order; each is created when its
@@ -287,6 +312,9 @@ pub enum ExprKind {
     /// A call of a declared procedure, either lexically (`obj` is `None`,
     /// the environment is found through `via`) or remotely through `obj`.
     Call { proc: ProcId, obj: Option<Box<Expr>>, via: ScopeId, args: Vec<Expr> },
+    /// A call of a virtual procedure, bound by the class of the object:
+    /// `obj`, or the object found through `via`.
+    VirtualCall { virt: VirtId, obj: Option<Box<Expr>>, via: ScopeId, args: Vec<Expr> },
     Builtin { f: crate::builtins::Builtin, args: Vec<Expr> },
     Unary { op: UnOp, expr: Box<Expr> },
     /// Operands are converted to a common type; for relations `ty` is
@@ -310,7 +338,7 @@ impl Expr {
     /// operands before it must be evaluated first.
     pub fn has_effects(&self) -> bool {
         match &self.kind {
-            ExprKind::Call { .. } | ExprKind::New { .. } => true,
+            ExprKind::Call { .. } | ExprKind::VirtualCall { .. } | ExprKind::New { .. } => true,
             ExprKind::Builtin { f, args } => !f.is_pure() || args.iter().any(|a| a.has_effects()),
             ExprKind::Field { obj, .. } | ExprKind::Convert(obj) => obj.has_effects(),
             ExprKind::Index { array, index } => array.has_effects() || index.iter().any(|i| i.has_effects()),
