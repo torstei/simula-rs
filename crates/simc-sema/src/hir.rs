@@ -19,7 +19,46 @@ pub enum Ty {
     Text,
     /// `Ref(None)` is the type of `none`, compatible with every reference.
     Ref(Option<ClassId>),
+    /// An array of any number of dimensions; the number is checked at run
+    /// time where the declaration is not in sight.
+    Array(Elem),
     Void,
+}
+
+/// The element type of an array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Elem {
+    Int,
+    Real,
+    Bool,
+    Char,
+    Text,
+    Ref(Option<ClassId>),
+}
+
+impl Elem {
+    pub fn ty(self) -> Ty {
+        match self {
+            Elem::Int => Ty::Int,
+            Elem::Real => Ty::Real,
+            Elem::Bool => Ty::Bool,
+            Elem::Char => Ty::Char,
+            Elem::Text => Ty::Text,
+            Elem::Ref(c) => Ty::Ref(c),
+        }
+    }
+
+    pub fn of(t: Ty) -> Option<Elem> {
+        Some(match t {
+            Ty::Int => Elem::Int,
+            Ty::Real => Elem::Real,
+            Ty::Bool => Elem::Bool,
+            Ty::Char => Elem::Char,
+            Ty::Text => Elem::Text,
+            Ty::Ref(c) => Elem::Ref(c),
+            Ty::Array(_) | Ty::Void => return None,
+        })
+    }
 }
 
 impl Ty {
@@ -136,6 +175,16 @@ pub struct Hir {
     pub classes: Vec<Class>,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
+    /// Declared arrays in declaration order; each is created when its
+    /// scope is entered.
+    pub arrays: Vec<ArrayDecl>,
+}
+
+#[derive(Debug)]
+pub struct ArrayDecl {
+    pub var: VarId,
+    /// Lower and upper bound of each dimension.
+    pub bounds: Vec<(Expr, Expr)>,
 }
 
 impl Hir {
@@ -233,6 +282,8 @@ pub enum ExprKind {
     Var { var: VarId, via: ScopeId },
     /// `obj.var`, a remote attribute.
     Field { obj: Box<Expr>, var: VarId },
+    /// An array element; the subscripts are integers.
+    Index { array: Box<Expr>, index: Vec<Expr> },
     /// A call of a declared procedure, either lexically (`obj` is `None`,
     /// the environment is found through `via`) or remotely through `obj`.
     Call { proc: ProcId, obj: Option<Box<Expr>>, via: ScopeId, args: Vec<Expr> },
@@ -262,6 +313,7 @@ impl Expr {
             ExprKind::Call { .. } | ExprKind::New { .. } => true,
             ExprKind::Builtin { f, args } => !f.is_pure() || args.iter().any(|a| a.has_effects()),
             ExprKind::Field { obj, .. } | ExprKind::Convert(obj) => obj.has_effects(),
+            ExprKind::Index { array, index } => array.has_effects() || index.iter().any(|i| i.has_effects()),
             ExprKind::Unary { expr, .. } => expr.has_effects(),
             ExprKind::Binary { lhs, rhs, .. } => lhs.has_effects() || rhs.has_effects(),
             ExprKind::Qua { obj, .. } | ExprKind::Is { obj, .. } | ExprKind::In { obj, .. } => obj.has_effects(),

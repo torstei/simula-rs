@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 pub fn check(prog: &ast::Program) -> Result<Hir, Diagnostics> {
     let mut c = Checker {
-        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), main: 0, main_body: Vec::new() },
+        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
         diags: Diagnostics::default(),
         unit_names: HashMap::new(),
         global_names: HashSet::new(),
@@ -46,12 +46,14 @@ struct Checker {
 #[derive(Default)]
 struct Work<'a> {
     var_types: Vec<(VarId, &'a TypeSpec)>,
+    arrays: Vec<(VarId, Option<&'a TypeSpec>, &'a [Bounds])>,
     params: Vec<(VarId, &'a ast::Param)>,
     procs: Vec<(ProcId, &'a ast::ProcDecl)>,
     classes: Vec<(ClassId, &'a ast::ClassDecl, Vec<&'a ast::Stmt>)>,
 }
 
 type CResult<T> = Result<T, Diagnostic>;
+type Bounds = (ast::Expr, ast::Expr);
 
 fn err<T>(span: Span, msg: impl Into<String>) -> CResult<T> {
     Err(Diagnostic::error(span, msg))
@@ -154,7 +156,14 @@ impl Checker {
                         work.var_types.push((v, ty));
                     }
                 }
-                ast::DeclKind::Array { .. } => self.error(d.span, "arrays are not supported yet"),
+                ast::DeclKind::Array { ty, segments } => {
+                    for seg in segments {
+                        for id in &seg.names {
+                            let v = self.new_var(scope, id, VarKind::Local, true);
+                            work.arrays.push((v, ty.as_ref(), &seg.bounds));
+                        }
+                    }
+                }
                 ast::DeclKind::Switch { .. } => self.error(d.span, "switches are not supported yet"),
                 ast::DeclKind::Proc(p) => {
                     let id = self.hir.procs.len();
@@ -266,6 +275,13 @@ impl Checker {
                 Err(d) => self.diags.push(d),
             }
         }
+        for &(v, ts, _) in &work.arrays {
+            let scope = self.hir.vars[v].scope;
+            match self.array_type(scope, ts) {
+                Ok(t) => self.hir.vars[v].ty = t,
+                Err(d) => self.diags.push(d),
+            }
+        }
         for &(v, prm) in &work.params {
             let scope = self.hir.vars[v].scope;
             match self.param(scope, prm) {
@@ -305,10 +321,19 @@ impl Checker {
         })
     }
 
+    /// `[type] array`; the type defaults to real.
+    fn array_type(&self, scope: ScopeId, ts: Option<&TypeSpec>) -> CResult<Ty> {
+        let elem = match ts {
+            Some(ts) => self.type_spec(scope, ts)?,
+            None => Ty::Real,
+        };
+        Ok(Ty::Array(Elem::of(elem).unwrap()))
+    }
+
     fn param(&self, scope: ScopeId, p: &ast::Param) -> CResult<(Ty, ParamMode)> {
         let ty = match &p.spec {
             ParamSpec::Simple(ts) => self.type_spec(scope, ts)?,
-            ParamSpec::Array(_) => return err(p.name.span, "array parameters are not supported yet"),
+            ParamSpec::Array(ts) => self.array_type(scope, ts.as_ref())?,
             ParamSpec::Proc(..) => return err(p.name.span, "procedure parameters are not supported yet"),
             ParamSpec::Label => return err(p.name.span, "label parameters are not supported yet"),
             ParamSpec::Switch => return err(p.name.span, "switch parameters are not supported yet"),
@@ -322,7 +347,7 @@ impl Checker {
                 ParamMode::Value
             }
             Mode::Default => match ty {
-                Ty::Text | Ty::Ref(_) => ParamMode::Ref,
+                Ty::Text | Ty::Ref(_) | Ty::Array(_) => ParamMode::Ref,
                 _ => ParamMode::Value,
             },
         };
@@ -330,6 +355,18 @@ impl Checker {
     }
 
     fn check_bodies(&mut self, work: &Work) {
+        for &(v, _, bounds) in &work.arrays {
+            let scope = self.hir.vars[v].scope;
+            let mut bs = Vec::new();
+            for (lo, hi) in bounds {
+                let b = self.int_expr(scope, lo).and_then(|lo| Ok((lo, self.int_expr(scope, hi)?)));
+                match b {
+                    Ok(b) => bs.push(b),
+                    Err(d) => self.diags.push(d),
+                }
+            }
+            self.hir.arrays.push(ArrayDecl { var: v, bounds: bs });
+        }
         for &(id, p) in &work.procs {
             let pscope = self.hir.procs[id].scope;
             let mut body = Vec::new();
@@ -403,6 +440,7 @@ impl Checker {
             Ty::Text => "text".into(),
             Ty::Ref(None) => "none".into(),
             Ty::Ref(Some(c)) => format!("ref({})", self.hir.classes[c].name),
+            Ty::Array(e) => format!("{} array", self.ty_name(e.ty())),
             Ty::Void => "no value".into(),
         }
     }
@@ -583,6 +621,12 @@ impl Checker {
         Ok(x)
     }
 
+    /// An arithmetic expression converted to integer, as for subscripts.
+    fn int_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
+        let x = self.arith_expr(scope, e)?;
+        self.coerce(x, Ty::Int)
+    }
+
     fn ref_expr(&mut self, scope: ScopeId, e: &ast::Expr) -> CResult<Expr> {
         let x = self.expr(scope, e)?;
         if !x.ty.is_ref() {
@@ -614,7 +658,8 @@ impl Checker {
         }
         let x = self.expr(scope, e)?;
         match x.kind {
-            ExprKind::Var { .. } | ExprKind::Field { .. } => Ok(x),
+            _ if matches!(x.ty, Ty::Array(_)) => err(e.span, "an array cannot be assigned to"),
+            ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } => Ok(x),
             _ => err(e.span, "this cannot be assigned to"),
         }
     }
@@ -867,10 +912,8 @@ impl Checker {
         let via = self.hir.unit(found);
         match b {
             Binding::Var(v) => {
-                if !args.is_empty() {
-                    return err(span, format!("'{}' is not a procedure", id.name));
-                }
-                Ok(Self::mk(ExprKind::Var { var: v, via }, self.hir.vars[v].ty, span))
+                let x = Self::mk(ExprKind::Var { var: v, via }, self.hir.vars[v].ty, span);
+                self.subscripts(scope, x, args, &id.name)
             }
             Binding::Proc(p) => {
                 let params = self.hir.procs[p].params.clone();
@@ -880,6 +923,19 @@ impl Checker {
             Binding::Builtin(f) => self.builtin(scope, f, None, args, span, &id.name),
             Binding::Class(_) => err(id.span, format!("'{}' is a class; use 'new {}'", id.name, id.name)),
         }
+    }
+
+    /// A variable, or an element if it is an array with subscripts.
+    fn subscripts(&mut self, scope: ScopeId, x: Expr, args: &[ast::Expr], name: &str) -> CResult<Expr> {
+        if args.is_empty() {
+            return Ok(x);
+        }
+        let Ty::Array(elem) = x.ty else {
+            return err(x.span, format!("'{}' is neither a procedure nor an array", name));
+        };
+        let index = args.iter().map(|a| self.int_expr(scope, a)).collect::<CResult<_>>()?;
+        let span = x.span;
+        Ok(Self::mk(ExprKind::Index { array: Box::new(x), index }, elem.ty(), span))
     }
 
     /// `obj.attr`, possibly with actual parameters.
@@ -892,10 +948,8 @@ impl Checker {
             },
             Ty::Ref(Some(c)) => match self.lookup_attr(c, &attr.name) {
                 Some(Binding::Var(v)) => {
-                    if !args.is_empty() {
-                        return err(span, format!("'{}' is not a procedure", attr.name));
-                    }
-                    Ok(Self::mk(ExprKind::Field { obj: Box::new(o), var: v }, self.hir.vars[v].ty, span))
+                    let x = Self::mk(ExprKind::Field { obj: Box::new(o), var: v }, self.hir.vars[v].ty, span);
+                    self.subscripts(scope, x, args, &attr.name)
                 }
                 Some(Binding::Proc(p)) => {
                     let params = self.hir.procs[p].params.clone();
@@ -941,12 +995,19 @@ impl Checker {
                     }
                     arith
                 }
+                P::AnyArray => {
+                    if !matches!(x.ty, Ty::Array(_)) {
+                        return err(x.span, format!("expected an array, found {}", self.ty_name(x.ty)));
+                    }
+                    x.ty
+                }
             };
             out.push(self.coerce(x, t)?);
         }
         let ty = match result {
             P::T(t) => t,
             P::Arith => arith,
+            P::AnyArray => unreachable!(),
         };
         Ok(Self::mk(ExprKind::Builtin { f, args: out }, ty, span))
     }

@@ -45,6 +45,7 @@ fn ty(m: &Module, t: Ty) -> String {
         Ty::Ptr(s) => format!("Ptr({})", m.structs[s].name),
         Ty::Frame(s) => format!("Frame({})", m.structs[s].name),
         Ty::Object => "Object".into(),
+        Ty::Array => "Array".into(),
         Ty::Void => "Void".into(),
     }
 }
@@ -116,6 +117,10 @@ impl Printer<'_> {
             Place::Param(i) => self.f.params[*i].0.clone(),
             Place::Env => "env".into(),
             Place::ObjOuter { base, .. } => format!("{}.outer", self.val(base)),
+            Place::Elem { arr, index, .. } => {
+                let i: Vec<String> = index.iter().map(|x| self.val(x)).collect();
+                format!("{}[{}]", self.val(arr), i.join(", "))
+            }
             Place::Field { base, st, field } => {
                 let s = &self.m.structs[*st];
                 format!("{}.{}::{}", self.val(base), s.name, s.fields[*field].0)
@@ -148,6 +153,11 @@ impl Printer<'_> {
             }
             Value::ClassDesc(c) => format!("Class({})", self.m.classes[*c].name),
             Value::NewFrame(s) => format!("NewFrame({})", self.m.structs[*s].name),
+            Value::SizeOf(t) => format!("SizeOf({})", ty(self.m, *t)),
+            Value::IntList(xs) => {
+                let a: Vec<String> = xs.iter().map(|x| self.val(x)).collect();
+                format!("[{}]", a.join(", "))
+            }
             Value::Cond(c, t, e) => format!("(if {} then {} else {})", self.val(c), self.val(t), self.val(e)),
         }
     }

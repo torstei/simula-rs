@@ -55,6 +55,36 @@ bool sim_in (const void *x, const sim_class *c);	/* x in c */
 bool sim_is (const void *x, const sim_class *c);	/* x is c */
 sim_object *sim_qua (void *x, const sim_class *c);	/* error if not in c */
 
+/* ---- Arrays ---------------------------------------------------------- */
+
+enum sim_elem_kind
+{
+  SIM_ELEM_PLAIN,
+  SIM_ELEM_REF,			/* object references, for the collector */
+  SIM_ELEM_TEXT
+};
+
+typedef struct sim_array
+{
+  uint32_t dims;
+  uint32_t elem_size;
+  uint32_t kind;		/* enum sim_elem_kind */
+  sim_int count;		/* number of elements */
+  char *data;
+  sim_int bounds[];		/* lower and upper bound of each dimension */
+} sim_array;
+
+/* bounds holds 2 * dims integers.  The elements start zeroed, texts as
+   notext.  */
+sim_array *sim_array_new (uint32_t elem_size, uint32_t kind, uint32_t dims,
+			  const sim_int *bounds);
+sim_array *sim_array_copy (const sim_array *a);	/* for value parameters */
+void *sim_elem1 (sim_array *a, sim_int i);	/* checked */
+void *sim_elem2 (sim_array *a, sim_int i, sim_int j);
+void *sim_elemn (sim_array *a, uint32_t n, const sim_int *index);
+sim_int sim_lowerbound (const sim_array *a, sim_int k);
+sim_int sim_upperbound (const sim_array *a, sim_int k);
+
 /* ---- Text: a reference to part of a text object -------------------- */
 
 typedef struct sim_textobj

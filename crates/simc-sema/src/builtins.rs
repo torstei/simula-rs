@@ -44,6 +44,8 @@ pub enum Builtin {
     Upcase,
     Lowcase,
     Error,
+    LowerBound,
+    UpperBound,
     // Text attributes; the first argument is the text.
     TLength,
     TPos,
@@ -64,11 +66,12 @@ pub enum Builtin {
 }
 
 /// A parameter or result type; `Arith` stands for integer or real, decided
-/// by the actual arguments.
+/// by the actual arguments, and `AnyArray` for an array of any type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum P {
     T(Ty),
     Arith,
+    AnyArray,
 }
 
 use Builtin::*;
@@ -122,6 +125,8 @@ impl Builtin {
             "upcase" => Upcase,
             "lowcase" => Lowcase,
             "error" => Error,
+            "lowerbound" => LowerBound,
+            "upperbound" => UpperBound,
             _ => return None,
         })
     }
@@ -174,6 +179,7 @@ impl Builtin {
             Rank | IsoRank => (&[C], I),
             Letter | Digit => (&[C], B),
             Error => (&[X], V),
+            LowerBound | UpperBound => (&[AnyArray, I], I),
             TLength | TPos | TStart | TGetInt => (&[], I),
             TSetPos => (&[I], V),
             TMore | TConstant => (&[], B),
@@ -243,6 +249,8 @@ impl Builtin {
                 | TConstant
                 | TSub
                 | TStrip
+                | LowerBound
+                | UpperBound
         )
     }
 }

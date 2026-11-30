@@ -84,6 +84,7 @@ impl<'a> Emitter<'a> {
             Ty::Ptr(st) => format!("struct {} *", self.m.structs[st].name),
             Ty::Frame(st) => format!("struct {}", self.m.structs[st].name),
             Ty::Object => "sim_object *".into(),
+            Ty::Array => "sim_array *".into(),
             Ty::Void => "void".into(),
         }
     }
@@ -104,7 +105,7 @@ impl<'a> Emitter<'a> {
             Ty::Real => "0.0",
             Ty::Bool => "false",
             Ty::Text => "SIM_NOTEXT",
-            Ty::Ptr(_) | Ty::Object => "NULL",
+            Ty::Ptr(_) | Ty::Object | Ty::Array => "NULL",
             Ty::Frame(_) => "{ 0 }",
             Ty::Void => "",
         }
@@ -254,7 +255,7 @@ impl<'a> Emitter<'a> {
             let path = format!("{}{}", prefix, c_ident(name));
             match kind {
                 FieldKind::Prefix(p) => self.ref_paths(*p, format!("{}.", path), out),
-                FieldKind::Outer(_) | FieldKind::Value(Ty::Ptr(_) | Ty::Object) => out.push(path),
+                FieldKind::Outer(_) | FieldKind::Value(Ty::Ptr(_) | Ty::Object | Ty::Array) => out.push(path),
                 FieldKind::Value(Ty::Text) => out.push(format!("{}.obj", path)),
                 _ => {}
             }
@@ -430,6 +431,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             Place::Param(i) => Some(self.f.params[*i].1),
             Place::Env => self.f.env,
             Place::ObjOuter { outer, .. } => outer.map(Ty::Ptr),
+            Place::Elem { ty, .. } => Some(*ty),
             Place::Field { st, field, .. } => match &self.m().structs[*st].fields[*field].1 {
                 FieldKind::Outer(Some(s)) => Some(Ty::Ptr(*s)),
                 FieldKind::Value(t) => Some(*t),
@@ -469,6 +471,16 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     format!("((struct {} *) {})", self.m().structs[*st].name, self.val(base, false))
                 };
                 format!("{}->{}", b, fname)
+            }
+            Place::Elem { arr, index, ty } => {
+                let a = self.val(arr, false);
+                let i: Vec<String> = index.iter().map(|x| self.val(x, false)).collect();
+                let call = match index.len() {
+                    1 => format!("sim_elem1 ({}, {})", a, i[0]),
+                    2 => format!("sim_elem2 ({}, {}, {})", a, i[0], i[1]),
+                    n => format!("sim_elemn ({}, {}, (sim_int []) {{ {} }})", a, n, i.join(", ")),
+                };
+                format!("(*({} *) {})", self.e.ty(*ty), call)
             }
         }
     }
@@ -559,6 +571,11 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             }
             Value::ClassDesc(c) => format!("&{}", self.m().classes[*c].desc),
             Value::NewFrame(st) => format!("sim_alloc (sizeof (struct {}), NULL)", self.m().structs[*st].name),
+            Value::SizeOf(t) => format!("sizeof ({})", self.e.ty(*t)),
+            Value::IntList(xs) => {
+                let a: Vec<String> = xs.iter().map(|x| self.val(x, false)).collect();
+                format!("(sim_int []) {{ {} }}", a.join(", "))
+            }
             Value::Cond(c, t, e) => {
                 paren(format!("{} ? {} : {}", self.val(c, true), self.val(t, true), self.val(e, true)))
             }

@@ -168,6 +168,13 @@ impl<'h> Lowerer<'h> {
         for c in &self.hir.classes {
             collect_stmts(&c.body, c.scope, &mut uses);
         }
+        for a in &self.hir.arrays {
+            let func = self.hir.scopes[self.hir.vars[a.var].scope].func;
+            for (lo, hi) in &a.bounds {
+                collect_expr(lo, func, &mut uses);
+                collect_expr(hi, func, &mut uses);
+            }
+        }
         for (var, from) in uses {
             let vu = self.hir.vars[var].unit;
             if self.hir.scopes[vu].func != from && !matches!(self.hir.scopes[vu].kind, ScopeKind::Class(_)) {
@@ -185,6 +192,7 @@ impl<'h> Lowerer<'h> {
             hir::Ty::Text => Ty::Text,
             hir::Ty::Ref(Some(c)) => Ty::Ptr(self.unit_struct[&self.hir.classes[c].scope]),
             hir::Ty::Ref(None) => Ty::Object,
+            hir::Ty::Array(_) => Ty::Array,
             hir::Ty::Void => Ty::Void,
         }
     }
@@ -391,6 +399,7 @@ impl<'h> Lowerer<'h> {
         // Main block.
         let mut fx = self.new_fx(self.m.main, self.hir.main);
         self.enter_unit(&mut fx, &[]);
+        self.make_arrays(&mut fx, self.hir.main);
         self.stmts(&mut fx, &self.hir.main_body);
         self.finish(self.m.main, fx, None);
 
@@ -426,6 +435,7 @@ impl<'h> Lowerer<'h> {
         let outer = self.unit_struct.get(&self.hir.unit(c.parent)).copied();
         fx.parent = Some(Value::Use(Place::ObjOuter { base: Box::new(obj.clone()), outer }));
         fx.obj = Some(obj.clone());
+        self.make_arrays(&mut fx, c.scope);
         self.stmts(&mut fx, &c.body);
         if !c.has_inner {
             fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(c.depth as i64)])));
@@ -641,14 +651,40 @@ impl<'h> Lowerer<'h> {
                     hir::Ty::Bool => Value::Bool(false),
                     hir::Ty::Char => Value::Char(0),
                     hir::Ty::Text => Value::Notext,
-                    hir::Ty::Ref(_) => Value::Null,
+                    hir::Ty::Ref(_) | hir::Ty::Array(_) => Value::Null,
                     hir::Ty::Void => continue,
                 };
                 fx.emit(Stmt::Assign(place, zero));
             }
         }
+        self.make_arrays(fx, scope);
         self.stmts(fx, body);
         (fx.unit, fx.own, fx.parent) = saved;
+    }
+
+    /// Creates the arrays declared in `scope`, in declaration order.
+    fn make_arrays(&mut self, fx: &mut Fx, scope: ScopeId) {
+        for a in &self.hir.arrays {
+            let var = &self.hir.vars[a.var];
+            if var.scope != scope {
+                continue;
+            }
+            let hir::Ty::Array(elem) = var.ty else { unreachable!() };
+            let ety = self.sir_ty(elem.ty());
+            let kind = match elem {
+                hir::Elem::Text => 2,
+                hir::Elem::Ref(_) => 1,
+                _ => 0,
+            };
+            let refs: Vec<&hir::Expr> = a.bounds.iter().flat_map(|(lo, hi)| [lo, hi]).collect();
+            let bounds = self.operands(fx, &refs);
+            let place = self.var_place(fx, a.var, var.unit);
+            let v = rt(
+                "sim_array_new",
+                vec![Value::SizeOf(ety), Value::Int(kind), Value::Int(a.bounds.len() as i64), Value::IntList(bounds)],
+            );
+            fx.emit(Stmt::Assign(place, v));
+        }
     }
 
     fn place(&mut self, fx: &mut Fx, e: &hir::Expr) -> Place {
@@ -658,6 +694,13 @@ impl<'h> Lowerer<'h> {
                 let o = self.expr(fx, obj);
                 let st = self.unit_struct[&self.hir.vars[*var].unit];
                 Place::Field { base: Box::new(rt("sim_chk", vec![o])), st, field: self.var_field[var] }
+            }
+            hir::ExprKind::Index { array, index } => {
+                let mut refs: Vec<&hir::Expr> = vec![array];
+                refs.extend(index.iter());
+                let mut vals = self.operands(fx, &refs);
+                let arr = vals.remove(0);
+                Place::Elem { arr: Box::new(arr), index: vals, ty: self.sir_ty(e.ty) }
             }
             _ => unreachable!("not an lvalue"),
         }
@@ -835,7 +878,7 @@ impl<'h> Lowerer<'h> {
             E::Text(t) => Value::Text(self.text_const(t)),
             E::None => Value::Null,
             E::Notext => Value::Notext,
-            E::Var { .. } | E::Field { .. } => Value::Use(self.place(fx, e)),
+            E::Var { .. } | E::Field { .. } | E::Index { .. } => Value::Use(self.place(fx, e)),
             E::Call { proc, obj, via, args } => {
                 let p = &self.hir.procs[*proc];
                 let parent_unit = self.hir.unit(p.parent);
@@ -938,10 +981,11 @@ impl<'h> Lowerer<'h> {
             .map(|(v, (&p, a))| {
                 let var = &self.hir.vars[p];
                 let v = self.convert(v, a.ty, var.ty);
-                if var.ty == hir::Ty::Text && var.kind == VarKind::Param(hir::ParamMode::Value) {
-                    rt("sim_copy", vec![v])
-                } else {
-                    v
+                let by_value = var.kind == VarKind::Param(hir::ParamMode::Value);
+                match var.ty {
+                    hir::Ty::Text if by_value => rt("sim_copy", vec![v]),
+                    hir::Ty::Array(_) if by_value => rt("sim_array_copy", vec![v]),
+                    _ => v,
                 }
             })
             .collect()
@@ -1038,7 +1082,9 @@ impl<'h> Lowerer<'h> {
         let by_ptr = matches!(f, TSetPos | TGetChar | TPutChar | TPutInt | TPutFix | TPutReal | TGetInt | TGetReal);
         let mut vals: Vec<Value> = if by_ptr {
             let place = match &args[0].kind {
-                hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } => self.place(fx, &args[0]),
+                hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. } => {
+                    self.place(fx, &args[0])
+                }
                 _ => {
                     let v = self.expr(fx, &args[0]);
                     let t = fx.temp(Ty::Text);
@@ -1113,6 +1159,8 @@ impl<'h> Lowerer<'h> {
             Upcase => "sim_upcase",
             Lowcase => "sim_lowcase",
             Error => "sim_user_error",
+            LowerBound => "sim_lowerbound",
+            UpperBound => "sim_upperbound",
             TLength => "sim_t_length",
             TPos => "sim_t_pos",
             TSetPos => "sim_t_setpos",
@@ -1195,6 +1243,10 @@ fn collect_expr(e: &hir::Expr, unit: ScopeId, out: &mut Vec<(VarId, ScopeId)>) {
     match &e.kind {
         E::Var { var, .. } => out.push((*var, unit)),
         E::Field { obj, .. } | E::Convert(obj) | E::Unary { expr: obj, .. } => collect_expr(obj, unit, out),
+        E::Index { array, index } => {
+            collect_expr(array, unit, out);
+            index.iter().for_each(|i| collect_expr(i, unit, out));
+        }
         E::Qua { obj, .. } | E::Is { obj, .. } | E::In { obj, .. } => collect_expr(obj, unit, out),
         E::Call { obj, args, .. } => {
             if let Some(o) = obj {

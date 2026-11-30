@@ -2,6 +2,7 @@
 
 #include "simrt.h"
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -117,6 +118,117 @@ sim_qua (void *x, const sim_class *c)
     sim_error ("an object of class %s is not qualified by %s",
 	       o->cls->name, c->name);
   return o;
+}
+
+/* ---- Arrays ------------------------------------------------------------- */
+
+sim_array *
+sim_array_new (uint32_t elem_size, uint32_t kind, uint32_t dims,
+	       const sim_int *bounds)
+{
+  sim_int count = 1;
+  for (uint32_t d = 0; d < dims; d++)
+    {
+      sim_int lo = bounds[2 * d], hi = bounds[2 * d + 1];
+      if (hi < lo - 1)
+	sim_error ("array bounds %" PRId64 ":%" PRId64 " in dimension %u",
+		   lo, hi, d + 1);
+      count *= hi - lo + 1;
+    }
+  size_t head = sizeof (sim_array) + 2 * dims * sizeof (sim_int);
+  head = (head + 15) & ~(size_t) 15;
+  sim_array *a = sim_alloc (head + (size_t) count * elem_size, NULL);
+  a->dims = dims;
+  a->elem_size = elem_size;
+  a->kind = kind;
+  a->count = count;
+  a->data = (char *) a + head;
+  memcpy (a->bounds, bounds, 2 * dims * sizeof (sim_int));
+  if (kind == SIM_ELEM_TEXT)
+    for (sim_int i = 0; i < count; i++)
+      ((sim_text *) a->data)[i] = SIM_NOTEXT;
+  return a;
+}
+
+sim_array *
+sim_array_copy (const sim_array *a)
+{
+  if (!a)
+    return NULL;
+  sim_array *b = sim_array_new (a->elem_size, a->kind, a->dims, a->bounds);
+  memcpy (b->data, a->data, (size_t) a->count * a->elem_size);
+  return b;
+}
+
+static sim_array *
+chk_array (sim_array *a, uint32_t n)
+{
+  if (!a)
+    sim_error ("array is none");
+  if (a->dims != n)
+    sim_error ("array of %u dimension(s) used with %u subscript(s)",
+	       a->dims, n);
+  return a;
+}
+
+static sim_int
+offset (const sim_array *a, uint32_t d, sim_int i)
+{
+  sim_int lo = a->bounds[2 * d], hi = a->bounds[2 * d + 1];
+  if (i < lo || i > hi)
+    sim_error ("index %" PRId64 " outside bounds %" PRId64 ":%" PRId64,
+	       i, lo, hi);
+  return i - lo;
+}
+
+void *
+sim_elem1 (sim_array *a, sim_int i)
+{
+  chk_array (a, 1);
+  return a->data + offset (a, 0, i) * a->elem_size;
+}
+
+void *
+sim_elem2 (sim_array *a, sim_int i, sim_int j)
+{
+  chk_array (a, 2);
+  sim_int n2 = a->bounds[3] - a->bounds[2] + 1;
+  return a->data + (offset (a, 0, i) * n2 + offset (a, 1, j)) * a->elem_size;
+}
+
+void *
+sim_elemn (sim_array *a, uint32_t n, const sim_int *index)
+{
+  chk_array (a, n);
+  sim_int k = 0;
+  for (uint32_t d = 0; d < n; d++)
+    k = k * (a->bounds[2 * d + 1] - a->bounds[2 * d] + 1)
+      + offset (a, d, index[d]);
+  return a->data + k * a->elem_size;
+}
+
+static uint32_t
+dimension (const sim_array *a, sim_int k)
+{
+  if (!a)
+    sim_error ("array is none");
+  if (k < 1 || k > a->dims)
+    sim_error ("array has no dimension %" PRId64, k);
+  return (uint32_t) k - 1;
+}
+
+sim_int
+sim_lowerbound (const sim_array *a, sim_int k)
+{
+  uint32_t d = dimension (a, k);
+  return a->bounds[2 * d];
+}
+
+sim_int
+sim_upperbound (const sim_array *a, sim_int k)
+{
+  uint32_t d = dimension (a, k);
+  return a->bounds[2 * d + 1];
 }
 
 /* ---- Text --------------------------------------------------------------- */

@@ -22,6 +22,8 @@ pub enum Ty {
     Frame(StructId),
     /// `sim_object *`, any object.
     Object,
+    /// `sim_array *`.
+    Array,
     Void,
 }
 
@@ -138,6 +140,8 @@ pub enum Place {
     /// Every level of a prefix chain is declared in the same block, so one
     /// link serves them all.
     ObjOuter { base: Box<Value>, outer: Option<StructId> },
+    /// An element of type `ty` of the array `arr`, bounds checked.
+    Elem { arr: Box<Value>, index: Vec<Value>, ty: Ty },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,6 +188,10 @@ pub enum Value {
     ClassDesc(ClassIdx),
     /// A zeroed frame struct on the heap.
     NewFrame(StructId),
+    /// The size in bytes of a value of the type.
+    SizeOf(Ty),
+    /// A temporary array of integers, passed by address.
+    IntList(Vec<Value>),
     Cond(Box<Value>, Box<Value>, Box<Value>),
 }
 
