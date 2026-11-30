@@ -1412,7 +1412,7 @@ impl Checker<'_> {
     }
 
     fn assign(&mut self, scope: ScopeId, targets: &[ast::Expr], op: AssignOp, value: &ast::Expr) -> CResult<StmtKind> {
-        let targets: Vec<Expr> = targets.iter().map(|t| self.lvalue(scope, t)).collect::<CResult<_>>()?;
+        let targets: Vec<Expr> = targets.iter().map(|t| self.target(scope, t, op)).collect::<CResult<_>>()?;
         for t in &targets {
             match (op, t.ty) {
                 (AssignOp::Value, Ty::Ref(_)) => return err(t.span, "use ':-' to assign references"),
@@ -1577,6 +1577,19 @@ impl Checker<'_> {
             _ if matches!(x.ty, Ty::Proc(_)) => err(e.span, "a procedure cannot be assigned to"),
             ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::NameParam { .. } => Ok(x),
             _ => err(e.span, "this cannot be assigned to"),
+        }
+    }
+
+    /// The target of an assignment: something that can be assigned to, or
+    /// for a text value assignment any text expression, whose characters
+    /// get the value.
+    fn target(&mut self, scope: ScopeId, e: &ast::Expr, op: AssignOp) -> CResult<Expr> {
+        match self.lvalue(scope, e) {
+            Err(d) if op == AssignOp::Value => match self.expr(scope, e) {
+                Ok(x) if x.ty == Ty::Text => Ok(x),
+                _ => Err(d),
+            },
+            r => r,
         }
     }
 
