@@ -61,10 +61,10 @@ begin
          if simenv__h <> 0 then
          begin
             image :- fileimage;
-            setpos(length + 1)
+            setpos(length + 1);
+            open := true
          end
-      end;
-      open := simenv__h <> 0
+      end
    end;
 
    boolean procedure close;
@@ -113,10 +113,10 @@ begin
          begin
             image :- fileimage;
             image := notext;
-            setpos(1)
+            setpos(1);
+            open := true
          end
-      end;
-      open := simenv__h <> 0
+      end
    end;
 
    boolean procedure close;
@@ -240,10 +240,10 @@ begin
          if simenv__h <> 0 then
          begin
             image :- fileimage;
-            setpos(1)
+            setpos(1);
+            open := true
          end
-      end;
-      open := simenv__h <> 0
+      end
    end;
 
    boolean procedure close;
@@ -314,6 +314,138 @@ begin
       simenv__outreal(image, simenv__h, r, n, w);
 
    simenv__kind := 4
+end;
+
+% Bytes are octets, so bytesize is 8 once the file has been opened.  Each
+% kind of bytefile opens and closes through simenv__open and simenv__close.
+file class bytefile;
+begin
+   integer simenv__bytesize;
+
+   integer procedure bytesize;
+      bytesize := simenv__bytesize;
+
+   boolean procedure simenv__open;
+   begin
+      if simenv__h = 0 then
+      begin
+         simenv__h := simenv__fileopen(simenv__name, simenv__kind, simenv__modes, 0);
+         if simenv__h <> 0 then
+         begin
+            simenv__bytesize := 8;
+            simenv__open := true
+         end
+      end
+   end;
+
+   boolean procedure simenv__close;
+   begin
+      if simenv__h <> 0 then
+      begin
+         simenv__close := simenv__fileclose(simenv__h, simenv__modes);
+         simenv__h := 0
+      end
+   end;
+end;
+
+bytefile class inbytefile;
+begin
+   boolean procedure open;
+      open := simenv__open;
+
+   boolean procedure close;
+      close := simenv__close;
+
+   boolean procedure endfile;
+      endfile := simenv__endfile(simenv__h);
+
+   integer procedure inbyte;
+      inbyte := simenv__inbyte(simenv__h);
+
+   text procedure intext(t); text t;
+   begin
+      t.setpos(1);
+      while t.more and not endfile do t.putchar(char(inbyte));
+      if endfile then t.setpos(t.pos - 1);
+      intext :- t.sub(1, t.pos - 1)
+   end;
+
+   simenv__kind := 5
+end;
+
+bytefile class outbytefile;
+begin
+   boolean procedure open;
+      open := simenv__open;
+
+   boolean procedure close;
+      close := simenv__close;
+
+   procedure outbyte(x); integer x;
+      simenv__outbyte(simenv__h, x);
+
+   procedure outtext(t); text t;
+   begin
+      t.setpos(1);
+      while t.more do outbyte(rank(t.getchar))
+   end;
+
+   boolean procedure checkpoint;
+      checkpoint := simenv__checkpoint(simenv__h);
+
+   simenv__kind := 6
+end;
+
+% Bytes addressed by location, the location and the lock being the
+% runtime's.
+bytefile class directbytefile;
+begin
+   boolean procedure open;
+      open := simenv__open;
+
+   boolean procedure close;
+      close := simenv__close;
+
+   boolean procedure endfile;
+      endfile := simenv__h <> 0 and then simenv__location(simenv__h) > lastloc;
+
+   integer procedure location;
+      location := simenv__location(simenv__h);
+
+   integer procedure maxloc;
+      if simenv__h <> 0 then maxloc := simenv__maxloc(simenv__h);
+
+   boolean procedure locked;
+      locked := simenv__locked(simenv__h);
+
+   integer procedure lastloc;
+      lastloc := simenv__lastloc(simenv__h);
+
+   procedure locate(i); integer i;
+      simenv__locate(simenv__h, i);
+
+   integer procedure inbyte;
+      inbyte := simenv__inbyte(simenv__h);
+
+   procedure outbyte(x); integer x;
+      simenv__outbyte(simenv__h, x);
+
+   boolean procedure checkpoint;
+      checkpoint := simenv__checkpoint(simenv__h);
+
+   integer procedure lock(t, i, j); real t; integer i, j;
+      lock := simenv__lock(simenv__h, t, i, j);
+
+   boolean procedure unlock;
+      unlock := simenv__unlock(simenv__h);
+
+   text procedure intext(t); text t;
+      intext :- simenv__inbytes(simenv__h, t);
+
+   procedure outtext(t); text t;
+      simenv__outbytes(simenv__h, t);
+
+   simenv__kind := 7
 end;
 
 % Makes sysin and sysout, reading from standard input and writing to

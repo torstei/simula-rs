@@ -1,0 +1,42 @@
+bytesize:8: true
+bytesize:0: true
+bytesize:16: false
+readonly: false
+bytesize:8 on an outfile: false
+opens: true
+opens again: false
+bytesize:   8
+checkpoint: true
+close: true
+close again: false
+bytesize after close:   8
+endfile before open: true
+opens: true
+endfile: false
+   0   1 127 128 200 255
+[Hel]
+[lo]  3  10
+endfile: true
+sum:1221
+endfile after the last byte: false
+one more:   0
+endfile: true
+opens a missing file: false
+opens with anycreate: true
+location:   1
+lastloc:   0
+maxloc: true
+endfile: true
+location:   7
+lastloc:   6
+endfile: true
+byte 3:  99
+location:   4
+lastloc:  10
+  97  98  99  68 101 102   0   0   0  74
+endfile: true
+checkpoint: true
+unlock: true
+locked: false
+close: true
+endfile when closed: false

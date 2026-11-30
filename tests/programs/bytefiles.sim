@@ -1,0 +1,90 @@
+begin
+   ref(outbytefile) o;
+   ref(inbytefile) i;
+   ref(directbytefile) d;
+   text t;
+   integer k, sum;
+
+   procedure report(what, b); text what; boolean b;
+   begin
+      outtext(what);
+      if b then outtext(": true") else outtext(": false");
+      outimage
+   end;
+
+   procedure number(what, n); text what; integer n;
+   begin
+      outtext(what); outtext(":"); outint(n, 4); outimage
+   end;
+
+   ! Writing bytes;
+   o :- new outbytefile("bytefiles-test.dat");
+   report("bytesize:8", o.setaccess("BYTESIZE:8"));
+   report("bytesize:0", o.setaccess("bytesize:0"));
+   report("bytesize:16", o.setaccess("bytesize:16"));
+   report("readonly", o.setaccess("readonly"));
+   report("bytesize:8 on an outfile", new outfile("x").setaccess("bytesize:8"));
+   report("opens", o.open);
+   report("opens again", o.open);
+   number("bytesize", o.bytesize);
+   for k := 0, 1, 127, 128, 200, 255 do o.outbyte(k);
+   o.outtext("Hello");
+   o.outbyte(10);
+   report("checkpoint", o.checkpoint);
+   report("close", o.close);
+   report("close again", o.close);
+   number("bytesize after close", o.bytesize);
+
+   ! Reading them back;
+   i :- new inbytefile("bytefiles-test.dat");
+   report("endfile before open", i.endfile);
+   report("opens", i.open);
+   report("endfile", i.endfile);
+   for k := 1 step 1 until 6 do outint(i.inbyte, 4);
+   outimage;
+   t :- i.intext(blanks(3));
+   outtext("["); outtext(t); outtext("]"); outimage;
+   t :- i.intext(blanks(10));
+   outtext("["); outtext(t.sub(1, 2)); outtext("]");
+   outint(t.length, 3); outint(rank(t.sub(3, 1).getchar), 4); outimage;
+   report("endfile", i.endfile);
+   i.close;
+
+   ! endfile comes with the inbyte that finds no byte, giving 0;
+   i.open;
+   for k := 1 step 1 until 12 do sum := sum + i.inbyte;
+   number("sum", sum);
+   report("endfile after the last byte", i.endfile);
+   number("one more", i.inbyte);
+   report("endfile", i.endfile);
+   i.close;
+
+   ! Bytes by location;
+   d :- new directbytefile("bytefiles-direct.dat");
+   report("opens a missing file", d.open);
+   d.setaccess("anycreate");
+   report("opens with anycreate", d.open);
+   number("location", d.location);
+   number("lastloc", d.lastloc);
+   report("maxloc", d.maxloc = 9223372036854775806);
+   report("endfile", d.endfile);
+   d.outtext("abcdef");
+   number("location", d.location);
+   number("lastloc", d.lastloc);
+   report("endfile", d.endfile);
+   d.locate(3);
+   number("byte 3", d.inbyte);
+   number("location", d.location);
+   d.outbyte(rank('D'));
+   d.locate(10); d.outbyte(rank('J'));
+   number("lastloc", d.lastloc);
+   d.locate(1);
+   for k := 1 step 1 until 10 do outint(d.inbyte, 4);
+   outimage;
+   report("endfile", d.endfile);
+   report("checkpoint", d.checkpoint);
+   report("unlock", d.unlock);
+   report("locked", d.locked);
+   report("close", d.close);
+   report("endfile when closed", d.endfile)
+end

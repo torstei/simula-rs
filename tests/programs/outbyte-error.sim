@@ -1,0 +1,9 @@
+begin
+   ref(outbytefile) o;
+   o :- new outbytefile("outbyte-error.dat");
+   o.open;
+   o.outbyte(255);
+   outtext("wrote 255"); outimage;
+   o.outbyte(256);
+   outtext("not here"); outimage
+end

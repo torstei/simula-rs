@@ -1,0 +1,16 @@
+bytesize before open:   0
+[bcd] location:   5
+[ef] location:   7
+endfile: true
+inbyte past lastloc:   0
+location:   7
+location when closed:   0
+maxloc when closed:   0
+location at open for append:   1
+[abcdefgh]
+lock bytes 1 to 4:   0
+another locks 4 to 8:  -1
+another locks 5 to 8:   0
+lock past maxloc:  -2
+locked after a failed lock: false
+another locks the whole file:   0
