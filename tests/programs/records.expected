@@ -1,0 +1,12 @@
+abc   , 1st [abc ] pos  5, more
+abc   , 2nd [  c ] pos  3, whole
+Xbc [Xbc ] pos  4, whole
+0123456789, 1st [0123] pos  5, more
+0123456789, 2nd [4567] pos  5, more
+0123456789, 3rd [8967] pos  3, whole
+empty [8967] pos  1, whole
+end of file [967] pos  2, whole
+endfile
+sysin [from sysin]
+to sysout   
+!o sysout

@@ -1,0 +1,6 @@
+putfrac(0, 0) [       0]
+putfrac(0, -2) [       0]
+getfrac [1  234]     1 pos  2
+getfrac [1.2.3]    12 pos  4
+getfrac [1 .5]     1 pos  2
+getfrac [-.05    1 234]    -5 pos  5

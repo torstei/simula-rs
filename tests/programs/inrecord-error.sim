@@ -1,0 +1,13 @@
+begin
+   ref(outfile) o;
+   ref(infile) i;
+   o :- new outfile("inrecord-error.txt");
+   o.open(blanks(5)); o.outtext("x"); o.outimage; o.close;
+   i :- new infile("inrecord-error.txt");
+   i.open(blanks(5));
+   i.inrecord;
+   i.inrecord;
+   if i.endfile then outtext("end of file"); outimage;
+   i.inrecord;
+   outtext("not here"); outimage;
+end

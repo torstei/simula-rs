@@ -83,6 +83,9 @@ begin
    procedure inimage;
       simenv__inimage(image, simenv__h);
 
+   boolean procedure inrecord;
+      inrecord := simenv__inrecord(image, simenv__h);
+
    character procedure inchar;
       inchar := simenv__inchar(image, simenv__h);
 
@@ -94,6 +97,9 @@ begin
 
    real procedure inreal;
       inreal := simenv__inreal(image, simenv__h);
+
+   integer procedure infrac;
+      infrac := simenv__infrac(image, simenv__h);
 
    text procedure intext(w); integer w;
       intext :- simenv__intext(image, simenv__h, w);
@@ -133,6 +139,9 @@ begin
    procedure outimage;
       simenv__outimage(image, simenv__h);
 
+   procedure outrecord;
+      simenv__outrecord(image, simenv__h);
+
    boolean procedure checkpoint;
       checkpoint := simenv__checkpoint(simenv__h);
 
@@ -153,6 +162,9 @@ begin
 
    procedure outreal(r, n, w); real r; integer n, w;
       simenv__outreal(image, simenv__h, r, n, w);
+
+   procedure outfrac(i, n, w); integer i, n, w;
+      simenv__outfrac(image, simenv__h, i, n, w);
 
    simenv__kind := 2;
 end;
@@ -295,6 +307,9 @@ begin
    real procedure inreal;
       inreal := simenv__inreal(image, simenv__h);
 
+   integer procedure infrac;
+      infrac := simenv__infrac(image, simenv__h);
+
    text procedure intext(w); integer w;
       intext :- simenv__intext(image, simenv__h, w);
 
@@ -312,6 +327,9 @@ begin
 
    procedure outreal(r, n, w); real r; integer n, w;
       simenv__outreal(image, simenv__h, r, n, w);
+
+   procedure outfrac(i, n, w); integer i, n, w;
+      simenv__outfrac(image, simenv__h, i, n, w);
 
    simenv__kind := 4;
 end;

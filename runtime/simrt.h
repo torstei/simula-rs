@@ -150,9 +150,11 @@ void sim_t_setpos (sim_text *t, sim_int i);
 sim_char sim_t_getchar (sim_text *t);
 void sim_t_putchar (sim_text *t, sim_char c);
 void sim_t_putint (sim_text *t, sim_int i);
+void sim_t_putfrac (sim_text *t, sim_int i, sim_int n);
 void sim_t_putfix (sim_text *t, sim_real r, sim_int n);
 void sim_t_putreal (sim_text *t, sim_real r, sim_int n);
 sim_int sim_t_getint (sim_text *t);
+sim_int sim_t_getfrac (sim_text *t);
 sim_real sim_t_getreal (sim_text *t);
 
 /* ---- Files ------------------------------------------------------------- */
@@ -209,6 +211,8 @@ void sim_file_outtext (sim_text *img, sim_int h, sim_text t);
 void sim_file_outint (sim_text *img, sim_int h, sim_int i, sim_int w);
 void sim_file_outfix (sim_text *img, sim_int h, sim_real r, sim_int n, sim_int w);
 void sim_file_outreal (sim_text *img, sim_int h, sim_real r, sim_int n, sim_int w);
+void sim_file_outfrac (sim_text *img, sim_int h, sim_int i, sim_int n, sim_int w);
+void sim_file_outrecord (sim_text *img, sim_int h);
 
 void sim_file_inimage (sim_text *img, sim_int h);
 bool sim_file_endfile (sim_int h);
@@ -216,6 +220,8 @@ sim_char sim_file_inchar (sim_text *img, sim_int h);
 bool sim_file_lastitem (sim_text *img, sim_int h);
 sim_int sim_file_inint (sim_text *img, sim_int h);
 sim_real sim_file_inreal (sim_text *img, sim_int h);
+sim_int sim_file_infrac (sim_text *img, sim_int h);
+bool sim_file_inrecord (sim_text *img, sim_int h);
 sim_text sim_file_intext (sim_text *img, sim_int h, sim_int n);
 
 /* The objects sysin and sysout, made by the environment at the start.  */

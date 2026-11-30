@@ -1,0 +1,25 @@
+! Expected output written by hand, following the SIMULA Standard where cim
+  does not: cim edits zero with no digits or with zeros not significant,
+  and takes groups more than a blank apart, a second decimal mark and a
+  blank before the decimal mark as part of a grouped item;
+begin
+   text t;
+
+   procedure put(i, n); integer i, n;
+   begin
+      t :- blanks(8);
+      t.putfrac(i, n);
+      outtext("putfrac("); outint(i, 0); outtext(", "); outint(n, 0);
+      outtext(") ["); outtext(t); outtext("]"); outimage;
+   end;
+
+   procedure get(s); text s;
+   begin
+      t :- copy(s);
+      outtext("getfrac ["); outtext(s); outtext("]");
+      outint(t.getfrac, 6); outtext(" pos"); outint(t.pos, 3); outimage;
+   end;
+
+   put(0, 0); put(0, -2);
+   get("1  234"); get("1.2.3"); get("1 .5"); get("-.05    1 234");
+end

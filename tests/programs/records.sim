@@ -1,0 +1,43 @@
+begin
+   ref(outfile) o;
+   ref(infile) i;
+   boolean more;
+
+   procedure show(what); text what;
+   begin
+      outtext(what); outtext(" ["); outtext(i.image); outtext("] pos");
+      outint(i.pos, 3);
+      if more then outtext(", more") else outtext(", whole");
+      outimage;
+   end;
+
+   ! outrecord writes the image up to pos, and leaves it as it is;
+   o :- new outfile("records-test.txt");
+   o.open(blanks(10));
+   o.outtext("abc   "); o.outrecord;
+   o.outtext("X"); o.outimage;
+   o.outtext("0123456789"); o.outrecord;
+   o.outrecord;
+   o.close;
+
+   ! inrecord reads what fits, leaving the rest of the image;
+   i :- new infile("records-test.txt");
+   i.open(blanks(4));
+   more := i.inrecord; show("abc   , 1st");
+   more := i.inrecord; show("abc   , 2nd");
+   more := i.inrecord; show("Xbc");
+   more := i.inrecord; show("0123456789, 1st");
+   more := i.inrecord; show("0123456789, 2nd");
+   more := i.inrecord; show("0123456789, 3rd");
+   more := i.inrecord; show("empty");
+   more := i.inrecord; show("end of file");
+   if i.endfile then outtext("endfile"); outimage;
+   i.close;
+
+   ! sysin and sysout;
+   more := inrecord;
+   outtext("sysin ["); outtext(sysin.image.sub(1, sysin.pos - 1)); outtext("]");
+   if more then outtext(", more"); outimage;
+   outtext("to sysout   "); outrecord;
+   outtext("!"); outimage;
+end

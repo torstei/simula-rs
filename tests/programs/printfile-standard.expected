@@ -2,3 +2,4 @@ sysout page  1
 line  5
 page  2 line  3
 lines per page after close  60
+after outrecord: page  2 line  2

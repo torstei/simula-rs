@@ -70,6 +70,10 @@ pub enum Builtin {
     FileOutByte,
     FileInBytes,
     FileOutBytes,
+    FileInFrac,
+    FileOutFrac,
+    FileInRecord,
+    FileOutRecord,
     FileOutImage,
     FileBreakOutImage,
     FileOutChar,
@@ -102,6 +106,8 @@ pub enum Builtin {
     TPutReal,
     TGetInt,
     TGetReal,
+    TGetFrac,
+    TPutFrac,
 }
 
 /// A parameter or result type; `Arith` stands for integer or real, decided
@@ -182,6 +188,10 @@ impl Builtin {
             "simenv__outbyte" => FileOutByte,
             "simenv__inbytes" => FileInBytes,
             "simenv__outbytes" => FileOutBytes,
+            "simenv__infrac" => FileInFrac,
+            "simenv__outfrac" => FileOutFrac,
+            "simenv__inrecord" => FileInRecord,
+            "simenv__outrecord" => FileOutRecord,
             "simenv__outimage" => FileOutImage,
             "simenv__breakoutimage" => FileBreakOutImage,
             "simenv__outchar" => FileOutChar,
@@ -221,6 +231,8 @@ impl Builtin {
             "putreal" => TPutReal,
             "getint" => TGetInt,
             "getreal" => TGetReal,
+            "getfrac" => TGetFrac,
+            "putfrac" => TPutFrac,
             _ => return None,
         })
     }
@@ -242,7 +254,8 @@ impl Builtin {
             Letter | Digit => (&[C], B),
             Error => (&[X], V),
             LowerBound | UpperBound => (&[AnyArray, I], I),
-            TLength | TPos | TStart | TGetInt => (&[], I),
+            TLength | TPos | TStart | TGetInt | TGetFrac => (&[], I),
+            TPutFrac => (&[I, I], V),
             TSetPos => (&[I], V),
             TMore | TConstant => (&[], B),
             TGetChar => (&[], C),
@@ -265,6 +278,10 @@ impl Builtin {
             FileLocation | FileLastLoc | FileMaxLoc | FileInByte => (&[I], I),
             FileInBytes => (&[I, X], X),
             FileOutBytes => (&[I, X], V),
+            FileInFrac => (&[X, I], I),
+            FileOutFrac => (&[X, I, I, I, I], V),
+            FileInRecord => (&[X, I], B),
+            FileOutRecord => (&[X, I], V),
             FileCheckpoint | FileDeleteImage | FileUnlock | FileLocked => (&[I], B),
             FileLock => (&[I, R, I, I], I),
             FileOutImage | FileBreakOutImage | FileInImage => (&[X, I], V),
@@ -302,6 +319,8 @@ impl Builtin {
                 | TPutReal
                 | TGetInt
                 | TGetReal
+                | TGetFrac
+                | TPutFrac
         )
     }
 
