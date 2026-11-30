@@ -15,7 +15,7 @@ begin
    caught:
       outtext("caught at level "); outint(n, 2); outimage;
       rec := 100;
-   ret:
+   ret:;
    end;
 
    outint(rec(3), 5); outimage;
@@ -26,7 +26,7 @@ begin
       q;
       outtext("not reached"); outimage;
    l1:
-      goto l3
+      goto l3;
    end;
    outtext("not reached"); outimage;
 l3:
@@ -40,7 +40,7 @@ l2:
    begin
       if m = 2 then goto skip;
       outint(m, 2);
-   skip:
+   skip:;
    end;
    outimage;
    for m := 1, 2 do
@@ -50,7 +50,7 @@ l2:
    again:
       k := k + 1;
       if k < 3 then r;
-      outint(m * 10 + k, 4)
+      outint(m * 10 + k, 4);
    end;
    outimage;
 
@@ -70,6 +70,6 @@ bottom:
       goto sw(2);
       outtext("not reached"); outimage;
    bottom2:
-      outint(k, 3); outimage
-   end
+      outint(k, 3); outimage;
+   end;
 end

@@ -13,9 +13,9 @@ begin
       for k := 1 step 1 until n do
       begin
          outtext("gen "); outint(k * k, 3); outimage;
-         detach
+         detach;
       end;
-      outtext("gen ends"); outimage
+      outtext("gen ends"); outimage;
    end;
 
    ! Detaches deep inside recursive calls: the whole chain is suspended;
@@ -28,12 +28,12 @@ begin
          begin
             outtext("bottom, detaching"); outimage;
             detach;
-            outtext("bottom again"); outimage
+            outtext("bottom again"); outimage;
          end;
-         outtext("leaving depth "); outint(depth, 2); outimage
+         outtext("leaving depth "); outint(depth, 2); outimage;
       end;
       walk(0);
-      outtext("walker ends"); outimage
+      outtext("walker ends"); outimage;
    end;
 
    ! Components passing control round with resume;
@@ -45,9 +45,9 @@ begin
       for r := 1 step 1 until rounds do
       begin
          outtext(tag); outint(r, 2); outimage;
-         resume(succ)
+         resume(succ);
       end;
-      outtext(tag); outtext(" done"); outimage
+      outtext(tag); outtext(" done"); outimage;
    end;
 
    ! Calls another component, which detaches back to it;
@@ -60,7 +60,7 @@ begin
       outtext("caller back"); outimage;
       detach;
       call(sub);
-      outtext("caller ends"); outimage
+      outtext("caller ends"); outimage;
    end;
 
    ! An object without a stack of its own, resuming a component;
@@ -68,7 +68,7 @@ begin
    begin
       outtext("kick"); outimage;
       resume(target);
-      outtext("kicker resumed"); outimage
+      outtext("kicker resumed"); outimage;
    end;
 
    ! Reals and integers held in a procedure's locals across detach;
@@ -85,11 +85,11 @@ begin
             y := y / 2.0 + z;
             m := m + k * k;
             detach;
-            z := z + x - y
+            z := z + x - y;
          end;
-         outfix(x, 4, 10); outfix(y, 4, 10); outfix(z, 4, 10); outint(m, 4); outimage
+         outfix(x, 4, 10); outfix(y, 4, 10); outfix(z, 4, 10); outint(m, 4); outimage;
       end;
-      run
+      run;
    end;
 
    class Escaper;
@@ -97,7 +97,7 @@ begin
       detach;
       outtext("escaping"); outimage;
       goto escaped;
-      outtext("not reached"); outimage
+      outtext("not reached"); outimage;
    end;
 
    g :- new Gen(3);
@@ -138,13 +138,13 @@ begin
       for i := 1 step 1 until 4 do
       begin
          b := b + a * i;
-         call(acc)
+         call(acc);
       end;
-      outfix(a, 2, 6); outfix(b, 2, 8); outimage
+      outfix(a, 2, 6); outfix(b, 2, 8); outimage;
    end;
 
    resume(new Escaper);
    outtext("not reached"); outimage;
 escaped:
-   outtext("escaped"); outimage
+   outtext("escaped"); outimage;
 end

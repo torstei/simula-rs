@@ -32,7 +32,7 @@ begin
    outfix(reg.items(1).area, 1, 6); outfix(tmp.area, 1, 14); outimage;
 
    rect("block", 5, 6) begin
-      outtext("inside a prefixed block, area"); outfix(area, 1, 6); outimage
+      outtext("inside a prefixed block, area"); outfix(area, 1, 6); outimage;
    end;
-   outint(new shapes.version, 3); outimage
+   outint(new shapes.version, 3); outimage;
 end

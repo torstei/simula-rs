@@ -22,15 +22,15 @@ begin
    begin
       inspect x
          when Savings do begin
-            outtext (owner); outtext (" saves at "); outfix (rate, 2, 5)
+            outtext (owner); outtext (" saves at "); outfix (rate, 2, 5);
          end
          when Checking do begin
             outtext (owner); outtext (" wrote "); outint (cheques, 0);
-            outtext (" cheques")
+            outtext (" cheques");
          end
          when Account do outtext ("plain account")
          otherwise outtext ("no account");
-      outimage
+      outimage;
    end;
 
    a :- new Savings ("ann", 0.1);
@@ -69,12 +69,12 @@ begin
       ref (Account) procedure pick;
       begin
          calls := calls + 1;
-         pick :- a
+         pick :- a;
       end;
       inspect pick do
       begin
-         deposit (1); deposit (1)
+         deposit (1); deposit (1);
       end;
-      outint (calls, 2); outfix (a.balance, 2, 8); outimage
+      outint (calls, 2); outfix (a.balance, 2, 8); outimage;
    end;
 end

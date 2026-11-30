@@ -25,5 +25,5 @@ begin
    outfix(-0.004, 2, 8); outimage;
    for i := 1 step 2 until 7 do outint(i, 2); outimage;
    for i := 1, 5, 9 do outint(i, 2); outimage;
-   outtext("end"); outimage
+   outtext("end"); outimage;
 end

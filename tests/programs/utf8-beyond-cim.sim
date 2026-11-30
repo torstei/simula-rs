@@ -4,5 +4,5 @@ begin
    text t;
    t :- "kaffe ☕ og 日本語";
    outtext(t); outint(t.length, 4); outimage;
-   outtext(copy("日本") & "語"); outimage
+   outtext(copy("日本") & "語"); outimage;
 end

@@ -36,7 +36,7 @@ begin
          integer inner_v;
          procedure p (x); integer x;
          begin
-            outint (outer_v + inner_v + x, 0); outimage
+            outint (outer_v + inner_v + x, 0); outimage;
          end;
          inner_v := 100;
          p (1000);

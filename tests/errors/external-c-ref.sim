@@ -2,5 +2,5 @@
 begin
    class c;;
    external C procedure f is ref(c) procedure f;;
-   f
+   f;
 end

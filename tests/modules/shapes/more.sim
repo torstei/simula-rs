@@ -15,6 +15,6 @@ begin
    begin
       integer i; real t;
       for i := 1 step 1 until count do t := t + items(i).area;
-      sum := t
+      sum := t;
    end;
 end;

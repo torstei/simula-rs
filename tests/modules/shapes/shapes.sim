@@ -9,7 +9,7 @@ begin
    real procedure area; area := 0;
    procedure describe;
    begin
-      outtext(title); outtext(" has area"); outfix(area, 2, 8); outimage
+      outtext(title); outtext(" has area"); outfix(area, 2, 8); outimage;
    end;
 end;
 
@@ -23,7 +23,7 @@ begin
    real s;
    i := 1;
    while i <= n do begin s := s + item; i := i + 1 end;
-   total := s
+   total := s;
 end;
 
 real procedure apply(f, x); procedure f is real procedure f(x); real x;; real x;
@@ -33,5 +33,5 @@ class counter;
 begin
    integer n;
    detach;
-   while true do begin n := n + 1; detach end
+   while true do begin n := n + 1; detach end;
 end;

@@ -2,5 +2,5 @@
 begin
    external C procedure f is procedure f(l); label l;;
    f(done);
-done:
+done:;
 end

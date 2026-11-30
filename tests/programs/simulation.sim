@@ -6,7 +6,7 @@ Simulation begin
 
    procedure report(t); text t;
    begin
-      outfix(time, 2, 7); outtext("  "); outtext(t); outimage
+      outfix(time, 2, 7); outtext("  "); outtext(t); outimage;
    end;
 
    Process class Customer(id, work); integer id; real work;
@@ -16,7 +16,7 @@ Simulation begin
       if srv.idle then activate srv;
       passivate;
       report("leave");
-      served := served + 1
+      served := served + 1;
    end;
 
    Process class Server;
@@ -27,15 +27,15 @@ Simulation begin
          if queue.empty then
          begin
             report("server idle");
-            passivate
+            passivate;
          end;
          c :- queue.first;
          c.out;
          accum(busy, busysince, load, 1);
          hold(c.work);
          accum(busy, busysince, load, -1);
-         activate c
-      end
+         activate c;
+      end;
    end;
 
    Process class Ticker(n); integer n;
@@ -44,8 +44,8 @@ Simulation begin
       for i := 1 step 1 until n do
       begin
          report("tick");
-         hold(2.5)
-      end
+         hold(2.5);
+      end;
    end;
 
    ref(Ticker) tk;
@@ -93,6 +93,6 @@ Simulation begin
       h.clear;
       outint(h.cardinal, 3);
       if h.empty then outtext(" empty");
-      outimage
-   end
+      outimage;
+   end;
 end

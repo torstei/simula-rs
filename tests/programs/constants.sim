@@ -14,7 +14,7 @@ begin
    begin
       integer version = 3;
       real scale = half * 4;
-      outfix(scale, 1, 5); outimage
+      outfix(scale, 1, 5); outimage;
    end;
 
    ref(Settings) s;
@@ -25,5 +25,5 @@ begin
    if yes then outtext(greeting); outimage;
    s :- new Settings;
    outint(s.version, 3); outimage;
-   outint(16RFF, 5); outint(8R777, 5); outint(2R101101, 5); outint(16Rff, 5); outimage
+   outint(16RFF, 5); outint(8R777, 5); outint(2R101101, 5); outint(16Rff, 5); outimage;
 end

@@ -1,5 +1,5 @@
 ! error on line 3: 'p' is specified twice as hidden or protected;
 begin
    class A; protected p; protected p; begin integer p; end;
-   new A
+   new A;
 end

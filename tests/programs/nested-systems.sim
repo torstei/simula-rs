@@ -67,7 +67,7 @@ begin
          lv :- new L;
          resume(lv);
          OutText("back in the block in p"); OutImage;
-      end
+      end;
    end;
 
    xx :- new X;

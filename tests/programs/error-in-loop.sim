@@ -7,6 +7,6 @@ begin
    while q(6, i) > 0 do
    begin
       outint(i, 3); outimage;
-      i := i - 1
-   end
+      i := i - 1;
+   end;
 end

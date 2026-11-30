@@ -3,11 +3,11 @@ begin
    class Once;
    begin
       detach;
-      outtext("once"); outimage
+      outtext("once"); outimage;
    end;
    x :- new Once;
    resume(x);
    outtext("after the first resume"); outimage;
    resume(x);
-   outtext("not reached"); outimage
+   outtext("not reached"); outimage;
 end

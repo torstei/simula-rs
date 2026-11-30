@@ -7,11 +7,11 @@ begin
       procedure note(t); text t;
       begin
          count := count + 1;
-         outtext(title); outtext(": "); outtext(t); outimage
+         outtext(title); outtext(": "); outtext(t); outimage;
       end;
       outtext("enter "); outtext(title); outimage;
       inner;
-      outtext("leave "); outtext(title); outint(count, 3); outimage
+      outtext("leave "); outtext(title); outint(count, 3); outimage;
    end;
 
    Frame class Counted;
@@ -19,7 +19,7 @@ begin
       integer extra;
       extra := 100;
       inner;
-      outtext("counted extra"); outint(extra, 4); outimage
+      outtext("counted extra"); outint(extra, 4); outimage;
    end;
 
    procedure inside;
@@ -29,14 +29,14 @@ begin
       begin
          procedure note(s); text s; begin outtext(t); outtext(": "); outtext(s) end;
          outtext("sub"); outimage;
-         inner
+         inner;
       end;
       local := 7;
       Sub("in a procedure") begin
          note("local is"); outint(local, 3); outimage;
-         local := local + 1
+         local := local + 1;
       end;
-      outint(local, 3); outimage
+      outint(local, 3); outimage;
    end;
 
    outerv := 5;
@@ -47,7 +47,7 @@ begin
       note("hello");
       twice;
       outint(mine + count, 4); outimage;
-      outerv := 6
+      outerv := 6;
    end;
    outint(outerv, 3); outimage;
 
@@ -57,7 +57,7 @@ begin
       if extra > 100 then goto done;
       note("not reached");
    done:
-      note("done")
+      note("done");
    end;
 
    inside;
@@ -67,12 +67,12 @@ begin
       begin
          outtext("local"); outint(k, 3); outimage;
          inner;
-         outtext("local end"); outimage
+         outtext("local end"); outimage;
       end;
       integer z;
       z := 3;
       Local(z * 2) begin
-         outint(k + z, 4); outimage
-      end
-   end
+         outint(k + z, 4); outimage;
+      end;
+   end;
 end

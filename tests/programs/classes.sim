@@ -6,7 +6,7 @@ begin
       real area;
       procedure describe;
       begin
-         outtext(title); outtext(" with area "); outfix(area, 2, 0); outimage
+         outtext(title); outtext(" with area "); outfix(area, 2, 0); outimage;
       end;
       created := created + 1;
       outtext("before "); outtext(title); outimage;
@@ -27,7 +27,7 @@ begin
 
    Shape class Circle(r); real r;
    begin
-      area := 3.14159 * r * r
+      area := 3.14159 * r * r;
    end;
 
    class Node(val); integer val;
@@ -36,7 +36,7 @@ begin
       ref(Node) procedure append(v); integer v;
       begin
          next :- new Node(v);
-         append :- next
+         append :- next;
       end;
    end;
 

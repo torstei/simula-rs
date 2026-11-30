@@ -31,7 +31,7 @@ begin
          seen := seen + 1;
          outtext(tag); outtext(": "); outint(kind, 2); outchar(' '); outtext(what);
          outfix(x, 2, 6); outtext(if odd then " odd " else " even "); outchar(c);
-         outimage
+         outimage;
       end;
       procedure note(kind, what, x, odd, c);
          integer kind; text what; real x; boolean odd; character c;
@@ -52,7 +52,7 @@ begin
    text procedure echo(t); text t;
    begin
       outtext("Simula got ["); outtext(t); outtext("]"); outimage;
-      echo :- if t = notext then notext else copy("echo: ") & t
+      echo :- if t = notext then notext else copy("echo: ") & t;
    end;
 
    ref(Listener) a;
@@ -69,5 +69,5 @@ begin
    outint(applyint(square, 12), 5); outfix(applyreal(halve, 5), 2, 6);
    if applybool(even, 4) and not applybool(even, 5) then outtext(" even ok");
    outchar(' '); outchar(applychar(next, 'x')); outimage;
-   showtext(echo)
+   showtext(echo);
 end

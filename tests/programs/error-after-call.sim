@@ -3,11 +3,11 @@ begin
    integer procedure f(n); integer n;
    begin
       outtext("in f"); outimage;
-      f := n + 1
+      f := n + 1;
    end;
 
    a(f(1)) := 7;
    outint(a(2), 3); outimage;
    a(f(3)) := 1;
-   outtext("not reached"); outimage
+   outtext("not reached"); outimage;
 end

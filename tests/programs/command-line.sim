@@ -2,5 +2,5 @@ begin
    ! cim's Argc and Argv: the words, the program's name included, and the
      address of the C argument vector;
    outint(Argc, 3); outimage;
-   if Argv <> 0 then outtext("Argv is an address"); outimage
+   if Argv <> 0 then outtext("Argv is an address"); outimage;
 end

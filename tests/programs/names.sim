@@ -19,15 +19,15 @@ begin
       while k <= hi do
       begin
          s := s + term;
-         k := k + 1
+         k := k + 1;
       end;
-      sum := s
+      sum := s;
    end;
 
    procedure swap(x, y); name x, y; integer x, y;
    begin
       integer tmp;
-      tmp := x; x := y; y := tmp
+      tmp := x; x := y; y := tmp;
    end;
 
    procedure inc(x); name x; real x;
@@ -36,30 +36,30 @@ begin
    integer procedure count;
    begin
       calls := calls + 1;
-      count := calls
+      count := calls;
    end;
 
    procedure twice(x); name x; integer x;
    begin
-      outint(x, 4); outint(x, 4); outimage
+      outint(x, 4); outint(x, 4); outimage;
    end;
 
    procedure passon(x); name x; integer x;
    begin
       twice(x);
-      x := 99
+      x := 99;
    end;
 
    procedure settext(s); name s; text s;
    begin
       s :- copy("new text");
-      s := "NEW"
+      s := "NEW";
    end;
 
    procedure fill(b, n); name b; integer array b; integer n;
    begin
       integer k;
-      for k := 1 step 1 until n do b(k) := k * k
+      for k := 1 step 1 until n do b(k) := k * k;
    end;
 
    procedure link(p, v); name p; ref(Node) p; integer v;
@@ -67,13 +67,13 @@ begin
       ref(Node) x;
       x :- new Node(v);
       x.next :- p;
-      p :- x
+      p :- x;
    end;
 
    procedure jump(l, b); label l; boolean b;
    begin
       if b then goto l;
-      outtext("no jump"); outimage
+      outtext("no jump"); outimage;
    end;
 
    procedure jumpname(l); name l; label l;
@@ -111,7 +111,7 @@ begin
    while head =/= none do
    begin
       outint(head.val, 3);
-      head :- head.next
+      head :- head.next;
    end;
    outimage;
 
@@ -123,5 +123,5 @@ here:
    jumpname(if i > 100 then here else there);
    outtext("not reached"); outimage;
 there:
-   outtext("there"); outimage
+   outtext("there"); outimage;
 end

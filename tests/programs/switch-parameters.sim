@@ -5,7 +5,7 @@ begin
    procedure jump(s, k); switch s; integer k;
    begin
       outtext("jumping"); outint(k, 2); outimage;
-      goto s(k)
+      goto s(k);
    end;
 
    procedure passon(s, k); switch s; integer k;
@@ -17,7 +17,7 @@ begin
       jump(inner2, k);
    a: outtext("local a"); outimage; goto out;
    b: outtext("local b"); outimage;
-   out:
+   out:;
    end;
 
    i := 0;
@@ -29,5 +29,5 @@ one: outtext("one"); outimage; goto next;
 two: outtext("two"); outimage; goto next;
 three: outtext("three"); outimage; goto next;
 done:
-   local(1); local(2)
+   local(1); local(2);
 end

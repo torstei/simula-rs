@@ -8,7 +8,7 @@ begin
    integer procedure fib(n); integer n;
    begin
       calls := calls + 1;
-      if n < 2 then fib := n else fib := fib(n - 1) + fib(n - 2)
+      if n < 2 then fib := n else fib := fib(n - 1) + fib(n - 2);
    end;
 
    real procedure hypot(a, b); real a, b; hypot := sqrt(a*a + b*b);
