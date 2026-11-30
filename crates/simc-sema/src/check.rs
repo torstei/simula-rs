@@ -22,10 +22,15 @@ pub fn check(prog: &ast::Program) -> Result<Hir, Diagnostics> {
     let system = c.new_scope(ScopeKind::System, None, false);
     let main = c.new_scope(ScopeKind::Main, Some(system), false);
     c.hir.main = main;
-    if let Some((p, _)) = &prog.block.prefix {
-        c.error(p.span, "prefixed blocks are not supported yet");
-    }
-    let body = c.check_block_contents(main, &prog.block);
+    let body = if prog.block.prefix.is_some() {
+        let mut out = Vec::new();
+        if let Err(d) = c.prefixed_block(main, &prog.block, &mut out) {
+            c.diags.push(d);
+        }
+        out
+    } else {
+        c.check_block_contents(main, &prog.block)
+    };
     c.hir.main_body = body;
     if c.diags.is_empty() {
         Ok(c.hir)
@@ -225,6 +230,7 @@ impl Checker {
                         has_inner: false,
                         virtuals: Vec::new(),
                         n_slots: 0,
+                        block: false,
                         span: cd.span,
                     });
                     self.bind(scope, &cd.name, Binding::Class(id));
@@ -649,8 +655,8 @@ impl Checker {
         let kind = match &s.kind {
             ast::StmtKind::Empty => return Ok(()),
             ast::StmtKind::Block(b) => {
-                if let Some((p, _)) = &b.prefix {
-                    return err(p.span, "prefixed blocks are not supported yet");
+                if b.prefix.is_some() {
+                    return self.prefixed_block(scope, b, out);
                 }
                 if b.decls.is_empty() {
                     for st in &b.stmts {
@@ -715,6 +721,54 @@ impl Checker {
             }
         };
         out.push(Stmt { kind, span });
+        Ok(())
+    }
+
+    /// A prefixed block, as an anonymous subclass of its prefix whose body is
+    /// the block, and the generation of an object of it.
+    fn prefixed_block(&mut self, scope: ScopeId, b: &ast::Block, out: &mut Vec<Stmt>) -> CResult<()> {
+        let (p, args) = b.prefix.as_ref().unwrap();
+        let (pc, found) = self.lookup_class(scope, p)?;
+        if self.hir.unit(found) != self.hir.unit(scope) {
+            return err(p.span, format!("'{}' is not declared in the same block, so it cannot prefix this block", p.name));
+        }
+        let id = self.hir.classes.len();
+        let c_name = self.global_name(scope, "block");
+        let cscope = self.new_scope(ScopeKind::Class(id), Some(scope), false);
+        let prefix = &self.hir.classes[pc];
+        let class = Class {
+            name: prefix.name.clone(),
+            c_name,
+            prefix: Some(pc),
+            depth: prefix.depth + 1,
+            params: Vec::new(),
+            attrs: Vec::new(),
+            scope: cscope,
+            parent: scope,
+            body: Vec::new(),
+            has_inner: false,
+            virtuals: Vec::new(),
+            n_slots: prefix.n_slots,
+            block: true,
+            span: b.span,
+        };
+        self.hir.classes.push(class);
+        let n_before = self.hir.vars.len();
+        let mut work = Work::default();
+        self.declare_labels(cscope, b.stmts.iter());
+        self.declare(cscope, &b.decls, &mut work);
+        self.hir.classes[id].attrs = (n_before..self.hir.vars.len()).filter(|&v| self.hir.vars[v].scope == cscope).collect();
+        self.resolve(work.var_types.as_slice(), &work);
+        self.check_bodies(&work);
+        let mut body = Vec::new();
+        for st in &b.stmts {
+            self.stmt(cscope, st, &mut body);
+        }
+        self.hir.classes[id].body = body;
+        let params: Vec<VarId> = self.hir.chain(pc).iter().flat_map(|&k| self.hir.classes[k].params.clone()).collect();
+        let args = self.args(scope, &params, args, b.span, &p.name)?;
+        let new = Self::mk(ExprKind::New { class: id, via: self.hir.unit(scope), args }, Ty::Ref(Some(id)), b.span);
+        out.push(Stmt { kind: StmtKind::Expr(new), span: b.span });
         Ok(())
     }
 

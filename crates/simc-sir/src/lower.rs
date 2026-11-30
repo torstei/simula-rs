@@ -335,6 +335,10 @@ impl<'h> Lowerer<'h> {
                 None => ("_h".to_string(), FieldKind::Header),
             };
             let mut fields = vec![first];
+            if c.block {
+                let outer = self.unit_struct.get(&self.hir.unit(c.parent)).copied();
+                fields.push(("_block_outer".to_string(), FieldKind::Outer(outer)));
+            }
             for (v, var) in self.hir.vars.iter().enumerate() {
                 if var.unit == c.scope {
                     self.var_field.insert(v, fields.len());
@@ -351,7 +355,7 @@ impl<'h> Lowerer<'h> {
                 body: 0,
                 ctor: 0,
                 vtable: Vec::new(),
-                may_detach: self.hir.chain(self.m.classes.len()).iter().any(|k| self.detaching.contains(k)),
+                may_detach: !c.block && self.hir.chain(self.m.classes.len()).iter().any(|k| self.detaching.contains(k)),
             });
         }
     }
@@ -608,8 +612,7 @@ impl<'h> Lowerer<'h> {
         fx.emit(Stmt::Assign(Place::Local(s), Value::Cast(Ty::Ptr(st), Box::new(obj.clone()))));
         fx.f.self_local = Some(s);
         fx.own = Some(Value::use_local(s));
-        let outer = self.unit_struct.get(&self.hir.unit(c.parent)).copied();
-        fx.parent = Some(Value::Use(Place::ObjOuter { base: Box::new(obj.clone()), outer }));
+        fx.parent = Some(self.outer_of(Value::use_local(s), c.scope));
         fx.obj = Some(obj.clone());
         self.make_arrays(&mut fx, c.scope);
         self.unwind_point(&mut fx);
@@ -634,10 +637,17 @@ impl<'h> Lowerer<'h> {
             Value::Cast(Ty::Ptr(st), Box::new(rt("sim_new", vec![Value::ClassDesc(i)]))),
         ));
         let as_obj = Value::Cast(Ty::Object, Box::new(Value::use_local(o)));
+        // The header's link serves every level of the prefix chain, all
+        // declared in one block; a prefixed block has its own besides.
+        let prefix_unit = self.hir.unit(self.hir.classes[self.hir.chain(i)[0]].parent);
+        let link = self.walk(Value::Use(Place::Env), parent_unit, prefix_unit);
         fx.emit(Stmt::Assign(
-            Place::ObjOuter { base: Box::new(as_obj.clone()), outer: Some(self.unit_struct[&parent_unit]) },
-            Value::Use(Place::Env),
+            Place::ObjOuter { base: Box::new(as_obj.clone()), outer: Some(self.unit_struct[&prefix_unit]) },
+            link,
         ));
+        if c.block {
+            fx.emit(Stmt::Assign(Place::Field { base: Box::new(Value::use_local(o)), st, field: 1 }, Value::Use(Place::Env)));
+        }
         let mut pi = 0;
         for k in self.hir.chain(i) {
             let kc = &self.hir.classes[k];
@@ -660,6 +670,9 @@ impl<'h> Lowerer<'h> {
 
     fn outer_of(&self, p: Value, u: ScopeId) -> Value {
         match self.hir.scopes[u].kind {
+            ScopeKind::Class(c) if self.hir.classes[c].block => {
+                Value::Use(Place::Field { base: Box::new(p), st: self.unit_struct[&u], field: 1 })
+            }
             ScopeKind::Class(_) => {
                 let outer = self.hir.parent_unit(u).and_then(|pu| self.unit_struct.get(&pu).copied());
                 Value::Use(Place::ObjOuter { base: Box::new(Value::Cast(Ty::Object, Box::new(p))), outer })

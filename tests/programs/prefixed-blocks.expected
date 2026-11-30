@@ -1,0 +1,18 @@
+enter first
+first: hello
+first: twice
+first: again
+  13
+leave first  3
+  6
+enter second
+second: extra set
+second: done
+counted extra 101
+leave second  2
+sub
+in a procedure: local is  7
+  8
+local  6
+   9
+local end
