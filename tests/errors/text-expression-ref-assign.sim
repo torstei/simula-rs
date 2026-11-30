@@ -1,0 +1,5 @@
+! error on line 4: this cannot be assigned to;
+begin
+   text t;
+   t.sub(1, 2) :- copy("ab")
+end

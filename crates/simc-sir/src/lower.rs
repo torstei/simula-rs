@@ -1056,6 +1056,12 @@ impl<'h> Lowerer<'h> {
             fx.emit(Stmt::Eval(call));
             return;
         }
+        if !matches!(target.kind, hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. }) {
+            // A text value assignment to a text expression.
+            let t = self.expr(fx, target);
+            fx.emit(Stmt::Eval(rt("sim_textassign", vec![t, v])));
+            return;
+        }
         let p = self.place(fx, target);
         let v = self.convert(v, from, target.ty);
         if op == AssignOp::Value && target.ty == hir::Ty::Text {
