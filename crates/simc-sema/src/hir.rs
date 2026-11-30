@@ -13,6 +13,7 @@ pub type VirtId = usize;
 pub type LabelId = usize;
 pub type SwitchId = usize;
 pub type SigId = usize;
+pub type ModuleId = usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -95,6 +96,9 @@ pub enum ScopeKind {
     /// The statement of an `inspect` clause, where the attributes of
     /// `class` are visible and denote those of the object in `var`.
     Connect { class: ClassId, var: VarId },
+    /// The top level of a separately compiled module: its class and
+    /// procedure declarations, which have no enclosing frame.
+    Module(ModuleId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +123,22 @@ pub struct Scope {
     /// The nearest enclosing main block, procedure or class: the scope
     /// that becomes one function in the generated code.
     pub func: ScopeId,
+    /// The module whose source the scope is in: 0 for the one compiled.
+    pub module: ModuleId,
     pub names: HashMap<String, Binding>,
+}
+
+/// A module whose declarations the compilation uses: first the program or
+/// module compiled, then those it imports.
+#[derive(Debug)]
+pub struct ModuleInfo {
+    /// The name of its source file and interface, and the prefix of its
+    /// symbols in the generated code.
+    pub name: String,
+    /// The hash of its interface; empty for the one compiled.
+    pub hash: String,
+    /// Its top-level scope.
+    pub scope: ScopeId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +281,10 @@ pub struct Hir {
     pub labels: Vec<Label>,
     pub switches: Vec<Switch>,
     pub sigs: Vec<Sig>,
+    pub modules: Vec<ModuleInfo>,
+    /// Whether a module is compiled rather than a program; `main` is then
+    /// its top-level scope, and `main_body` empty.
+    pub is_module: bool,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
     /// Declared arrays in declaration order; each is created when its
@@ -299,6 +322,12 @@ impl Hir {
         }
         v.reverse();
         v
+    }
+
+    /// Whether a declaration in scope `s` comes from an imported module,
+    /// compiled separately.
+    pub fn imported(&self, s: ScopeId) -> bool {
+        self.scopes[s].module != 0
     }
 
     pub fn unit(&self, s: ScopeId) -> ScopeId {

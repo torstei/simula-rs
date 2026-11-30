@@ -1,0 +1,5 @@
+! error on line 3: no interface nosuchmodule.simi;
+begin
+   external class nosuchmodule;
+   outtext("not reached")
+end

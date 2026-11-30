@@ -48,7 +48,19 @@ pub struct Module {
     pub classes: Vec<ClassLayout>,
     pub functions: Vec<Function>,
     pub texts: Vec<Vec<u8>>,
-    pub main: FuncId,
+    /// The main block's function; none when a module is compiled.
+    pub main: Option<FuncId>,
+}
+
+/// Where a function or class descriptor is defined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Linkage {
+    /// Here, used only here.
+    Local,
+    /// Here, for other modules and programs to use.
+    Export,
+    /// In an imported module; only declared here.
+    Import,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +98,7 @@ pub struct ClassLayout {
     /// The procedure bound to each virtual slot, if any.
     pub vtable: Vec<Option<FuncId>>,
     pub may_detach: bool,
+    pub linkage: Linkage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +142,7 @@ pub struct Function {
     /// Whether the function contains an unwind point, so that its locals
     /// must survive a `longjmp` back into it.
     pub unwind: bool,
+    pub linkage: Linkage,
 }
 
 #[derive(Debug, Default)]

@@ -1,0 +1,38 @@
+begin
+   external class shapes, more;
+
+   shape class square(side); real side;
+   begin
+      real procedure area; area := side * side;
+   end;
+
+   ref(registry) reg;
+   ref(counter) cnt;
+   ref(shape) array arr(1:3);
+   ref(shape) tmp;
+   integer i;
+   real procedure half(x); real x; half := x / 2;
+
+   reg :- new registry;
+   reg.add(new rect("rect", 2, 3));
+   reg.add(new circle("circle", 1));
+   reg.add(new square("square", 4));
+   for i := 1 step 1 until reg.count do reg.items(i).describe;
+   outfix(reg.sum, 3, 10); outimage;
+
+   arr(1) :- new rect("a", 1, 1); arr(2) :- new square("b", 2); arr(3) :- new circle("c", 2);
+   outfix(total(i, 3, arr(i).area), 3, 10); outimage;
+   outfix(apply(half, 7), 2, 6); outimage;
+
+   cnt :- new counter;
+   for i := 1 step 1 until 5 do resume(cnt);
+   outint(cnt.n, 3); outimage;
+
+   for i := 1 step 1 until 20000 do tmp :- new square("tmp", i);
+   outfix(reg.items(1).area, 1, 6); outfix(tmp.area, 1, 14); outimage;
+
+   rect("block", 5, 6) begin
+      outtext("inside a prefixed block, area"); outfix(area, 1, 6); outimage
+   end;
+   outint(new shapes.version, 3); outimage
+end

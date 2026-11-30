@@ -1,5 +1,9 @@
-//! simc: compiles a Simula program to a native executable through C.
+//! simc: compiles a Simula program to a native executable through C, or a
+//! module to an object file and an interface for others to import.
 
+mod interface;
+
+use interface::{FileLoader, Interface};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -32,10 +36,26 @@ const RUNTIME: &[(&str, &str)] = &[
 ];
 
 const USAGE: &str = "\
-usage: simc [options] file.sim
+usage: simc [options] file.sim [file.o ...]
+       simc [options] file.o ...
+
+Compiles a program and links it, with the modules it imports and any
+object files and libraries given; compiles a module to an object file and
+an interface (.simi); or links object files.
 
 options:
-  -o FILE        name of the output (default: the source name without .sim)
+  -o FILE        name of the output (default: the source name without .sim,
+                 or with .o for -c)
+  -c             compile only, to an object file; a module is always
+                 compiled this way, and also gets its interface
+  -I DIR         look for the interfaces of imported modules in DIR (after
+                 the current directory; may be repeated)
+  -J DIR, --interface-dir DIR
+                 write a module's interface in DIR (default: next to its
+                 object file)
+  --interface-only
+                 check a module and write only its interface
+  -l LIB, -L DIR passed on to the linker
   -S, --emit-c   write the generated C and stop
   --emit-sir     write the intermediate form and stop
   --no-line      leave out #line directives
@@ -47,8 +67,14 @@ options:
 ";
 
 struct Opts {
-    input: PathBuf,
+    input: Option<PathBuf>,
+    /// Object files, libraries and C files to link with.
+    link: Vec<String>,
     output: Option<PathBuf>,
+    compile_only: bool,
+    interface_only: bool,
+    search: Vec<PathBuf>,
+    interface_dir: Option<PathBuf>,
     emit_c: bool,
     emit_sir: bool,
     line_directives: bool,
@@ -60,10 +86,14 @@ struct Opts {
 
 fn parse_args() -> Result<Opts, String> {
     let mut args = std::env::args().skip(1);
-    let mut input = None;
     let mut o = Opts {
-        input: PathBuf::new(),
+        input: None,
+        link: Vec::new(),
         output: None,
+        compile_only: false,
+        interface_only: false,
+        search: vec![PathBuf::from(".")],
+        interface_dir: None,
         emit_c: false,
         emit_sir: false,
         line_directives: true,
@@ -75,6 +105,16 @@ fn parse_args() -> Result<Opts, String> {
     while let Some(a) = args.next() {
         match a.as_str() {
             "-o" => o.output = Some(args.next().ok_or("-o needs a file name")?.into()),
+            "-c" => o.compile_only = true,
+            "--interface-only" => o.interface_only = true,
+            "-I" => o.search.push(args.next().ok_or("-I needs a directory")?.into()),
+            s if s.starts_with("-I") => o.search.push(s[2..].into()),
+            "-J" | "--interface-dir" => o.interface_dir = Some(args.next().ok_or("-J needs a directory")?.into()),
+            "-l" | "-L" => {
+                let v = args.next().ok_or_else(|| format!("{} needs an argument", a))?;
+                o.link.push(format!("{}{}", a, v));
+            }
+            s if s.starts_with("-l") || s.starts_with("-L") => o.link.push(s.to_string()),
             "-S" | "--emit-c" => o.emit_c = true,
             "--emit-sir" => o.emit_sir = true,
             "--no-line" => o.line_directives = false,
@@ -88,18 +128,27 @@ fn parse_args() -> Result<Opts, String> {
                 std::process::exit(0);
             }
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option '{}'", s)),
-            _ => {
-                if input.replace(PathBuf::from(&a)).is_some() {
-                    return Err("only one source file may be given".into());
+            s if Path::new(s).extension().is_none_or(|e| e == "sim") => {
+                // As in cim, a name without extension stands for NAME.sim.
+                let mut p = PathBuf::from(s);
+                if p.extension().is_none() && !p.is_file() {
+                    p.set_extension("sim");
+                }
+                if o.input.replace(p).is_some() {
+                    return Err("only one Simula source file may be given".into());
                 }
             }
+            _ => o.link.push(a),
         }
     }
-    o.input = input.ok_or("no source file given")?;
+    if o.input.is_none() && o.link.is_empty() {
+        return Err("no source file given".into());
+    }
     Ok(o)
 }
 
-/// A C identifier from the source file's name.
+/// A C identifier from the source file's name: the module's name, the
+/// prefix of its symbols, and the name of its interface file.
 fn module_name(path: &Path) -> String {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "prog".into());
     let mut s: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
@@ -123,18 +172,97 @@ fn write_out(path: Option<&Path>, text: &str) -> Result<(), String> {
     }
 }
 
+/// A scratch directory holding the runtime, removed when dropped.
+struct Scratch {
+    dir: PathBuf,
+}
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "simc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+        ));
+        // The runtime in a directory of its own, clear of the program's name.
+        let rt = dir.join("runtime");
+        std::fs::create_dir_all(&rt).map_err(|e| format!("cannot create {}: {}", rt.display(), e))?;
+        for (name, text) in RUNTIME {
+            std::fs::write(rt.join(name), text).map_err(|e| e.to_string())?;
+        }
+        Ok(Scratch { dir })
+    }
+
+    fn runtime(&self) -> PathBuf {
+        self.dir.join("runtime")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn cc_command(o: &Opts, scratch: &Scratch) -> Command {
+    let mut cmd = Command::new(&o.cc);
+    cmd.arg("-std=gnu11").arg(format!("-O{}", o.opt)).arg("-I").arg(scratch.runtime());
+    if o.debug {
+        cmd.arg("-g");
+    }
+    cmd
+}
+
+fn run_cc(o: &Opts, mut cmd: Command) -> Result<(), String> {
+    let status = cmd.status().map_err(|e| format!("cannot run {}: {}", o.cc, e))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{} failed on the generated C", o.cc))
+    }
+}
+
+/// Links `inputs` with the runtime into an executable.
+fn link(o: &Opts, scratch: &Scratch, inputs: &[PathBuf], output: &Path) -> Result<(), String> {
+    let rt = scratch.runtime();
+    let mut cmd = cc_command(o, scratch);
+    cmd.arg("-o").arg(output).args(inputs).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
+    cmd.args(&o.link).arg("-lm");
+    run_cc(o, cmd)
+}
+
 fn run() -> Result<(), String> {
     let o = parse_args().map_err(|e| format!("{}\n{}", e, USAGE))?;
-    let file = simc_syntax::SourceFile::read(&o.input).map_err(|e| format!("cannot read {}: {}", o.input.display(), e))?;
-    let prog = simc_syntax::parse(&file).map_err(|d| d.render(&file))?;
+    let Some(input) = o.input.clone() else {
+        // Object files only: link them.
+        let output = o.output.clone().ok_or("-o is needed to name the program linked")?;
+        let scratch = Scratch::new()?;
+        return link(&o, &scratch, &[], &output);
+    };
+    let file = simc_syntax::SourceFile::read(&input).map_err(|e| format!("cannot read {}: {}", input.display(), e))?;
+    let unit = simc_syntax::parse_unit(&file).map_err(|d| d.render(&file))?;
+    let is_module = matches!(unit, simc_syntax::ast::Unit::Module(_));
+    if o.interface_only && !is_module {
+        return Err(format!("{} is a program, which has no interface", input.display()));
+    }
     let lib_file = simc_syntax::SourceFile::with_base("library.sim", LIBRARY.as_bytes().to_vec(), LIBRARY_BASE);
-    let library = if uses_library(&file.text) {
+    let library = if !is_module && uses_library(&file.text) {
         Some(simc_syntax::parse(&lib_file).map_err(|d| d.render(&lib_file))?)
     } else {
         None
     };
-    let hir = simc_sema::check(&prog, library.as_ref()).map_err(|d| d.render_in(&[&file, &lib_file]))?;
-    let module = module_name(&o.input);
+    let module = module_name(&input);
+    let mut loader = FileLoader::new(o.search.clone());
+    let src = match &unit {
+        simc_syntax::ast::Unit::Program(p) => simc_sema::Source::Program(p),
+        simc_syntax::ast::Unit::Module(m) => simc_sema::Source::Module(m),
+    };
+    let checked = simc_sema::check(src, &module, library.as_ref(), &mut loader);
+    let hir = checked.map_err(|d| {
+        let mut files = vec![&file, &lib_file];
+        files.extend(loader.files.iter());
+        d.render_in(&files)
+    })?;
     let sir = simc_sir::lower(&hir, &module, &file);
     if o.emit_sir {
         return write_out(o.output.as_deref(), &simc_sir::print::print(&sir));
@@ -144,39 +272,43 @@ fn run() -> Result<(), String> {
         return write_out(o.output.as_deref(), &c);
     }
 
-    let output = o.output.clone().unwrap_or_else(|| o.input.with_extension(""));
-    let dir = std::env::temp_dir().join(format!(
-        "simc-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
-    ));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
-    let result = (|| {
-        let c_path = dir.join(format!("{}.c", module));
-        // The runtime in a directory of its own, clear of the program's name.
-        let rt = dir.join("runtime");
-        std::fs::create_dir(&rt).map_err(|e| e.to_string())?;
-        std::fs::write(&c_path, &c).map_err(|e| e.to_string())?;
-        for (name, text) in RUNTIME {
-            std::fs::write(rt.join(name), text).map_err(|e| e.to_string())?;
+    let compile_only = o.compile_only || is_module;
+    let output = o.output.clone().unwrap_or_else(|| {
+        let stem = PathBuf::from(input.file_name().unwrap_or_default());
+        if compile_only {
+            stem.with_extension("o")
+        } else {
+            stem.with_extension("")
         }
-        if o.keep_c {
-            std::fs::write(output.with_extension("c"), &c).map_err(|e| e.to_string())?;
+    });
+    if is_module {
+        let dir = match &o.interface_dir {
+            Some(d) => d.clone(),
+            None => output.parent().map(Path::to_path_buf).unwrap_or_default(),
+        };
+        let object = std::path::absolute(&output).ok();
+        let imports = hir.modules[1..].iter().map(|m| (m.name.clone(), m.hash.clone())).collect();
+        let iface = Interface { name: module.clone(), object, imports, source: file.text.clone() };
+        iface.write(&dir.join(format!("{}.simi", module)))?;
+        if o.interface_only {
+            return Ok(());
         }
-        let mut cmd = Command::new(&o.cc);
-        cmd.arg("-std=gnu11").arg(format!("-O{}", o.opt)).arg("-I").arg(&rt);
-        if o.debug {
-            cmd.arg("-g");
-        }
-        cmd.arg("-o").arg(&output).arg(&c_path).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S")).arg("-lm");
-        let status = cmd.status().map_err(|e| format!("cannot run {}: {}", o.cc, e))?;
-        if !status.success() {
-            return Err(format!("{} failed on the generated C", o.cc));
-        }
-        Ok(())
-    })();
-    let _ = std::fs::remove_dir_all(&dir);
-    result
+    }
+
+    let scratch = Scratch::new()?;
+    let c_path = scratch.dir.join(format!("{}.c", module));
+    std::fs::write(&c_path, &c).map_err(|e| e.to_string())?;
+    if o.keep_c {
+        std::fs::write(output.with_extension("c"), &c).map_err(|e| e.to_string())?;
+    }
+    if compile_only {
+        let mut cmd = cc_command(&o, &scratch);
+        cmd.arg("-c").arg("-o").arg(&output).arg(&c_path);
+        return run_cc(&o, cmd);
+    }
+    let mut inputs = vec![c_path];
+    inputs.extend(loader.objects.iter().cloned());
+    link(&o, &scratch, &inputs, &output)
 }
 
 fn main() -> ExitCode {

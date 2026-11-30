@@ -51,6 +51,15 @@ fn c_ident(name: &str) -> String {
     }
 }
 
+/// The storage class of a declaration with the linkage.
+fn linkage(l: Linkage) -> &'static str {
+    match l {
+        Linkage::Local => "static ",
+        Linkage::Export => "",
+        Linkage::Import => "extern ",
+    }
+}
+
 fn c_string(bytes: &[u8]) -> String {
     let mut s = String::from("\"");
     for &b in bytes {
@@ -140,13 +149,15 @@ impl<'a> Emitter<'a> {
             self.function(i, f);
         }
         self.descriptors();
-        self.w("int");
-        self.w("main (int argc, char **argv)");
-        self.w("{");
-        self.w(&format!("  sim_source = {};", c_string(m.source.as_bytes())));
-        self.w("  sim_init (argc, argv);");
-        self.w(&format!("  return sim_main ({});", m.functions[m.main].name));
-        self.w("}");
+        if let Some(main) = m.main {
+            self.w("int");
+            self.w("main (int argc, char **argv)");
+            self.w("{");
+            self.w(&format!("  sim_source = {};", c_string(m.source.as_bytes())));
+            self.w("  sim_init (argc, argv);");
+            self.w(&format!("  return sim_main ({});", m.functions[main].name));
+            self.w("}");
+        }
     }
 
     fn structs(&mut self) {
@@ -209,12 +220,12 @@ impl<'a> Emitter<'a> {
         }
         let ret = self.ty(f.result);
         let sep = if ret.ends_with('*') { "" } else { " " };
-        format!("static {}{}{} ({})", ret, sep, f.name, params.join(", "))
+        format!("{}{}{}{} ({})", linkage(f.linkage), ret, sep, f.name, params.join(", "))
     }
 
     fn prototypes(&mut self) {
         for c in &self.m.classes {
-            self.w(&format!("static const sim_class {};", c.desc));
+            self.w(&format!("{}const sim_class {};", linkage(c.linkage), c.desc));
         }
         for f in &self.m.functions {
             let s = self.signature(f);
@@ -242,6 +253,9 @@ impl<'a> Emitter<'a> {
     fn descriptors(&mut self) {
         let m = self.m;
         for (i, c) in m.classes.iter().enumerate() {
+            if c.linkage == Linkage::Import {
+                continue;
+            }
             let mut chain = Vec::new();
             let mut k = Some(i);
             while let Some(x) = k {
@@ -276,7 +290,8 @@ impl<'a> Emitter<'a> {
                 name
             };
             let prefix = c.prefix.map_or("NULL".to_string(), |p| format!("&{}", m.classes[p].desc));
-            self.w(&format!("static const sim_class {} =", c.desc));
+            let storage = if c.linkage == Linkage::Local { "static " } else { "" };
+            self.w(&format!("{}const sim_class {} =", storage, c.desc));
             self.w(&format!(
                 "  {{ {}, {}, {}, {}, sizeof (struct {}), {}, {}, {}, {} }};",
                 c_string(c.name.as_bytes()),
@@ -312,6 +327,9 @@ impl<'a> Emitter<'a> {
     // ---- Functions ---------------------------------------------------
 
     fn function(&mut self, _id: FuncId, f: &Function) {
+        if f.linkage == Linkage::Import {
+            return;
+        }
         let fx = FnEmitter { e: self, f, last_line: 0, cur_line: 0 };
         let text = fx.emit();
         self.out.push_str(&text);

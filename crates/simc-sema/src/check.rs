@@ -14,14 +14,52 @@ use std::collections::{HashMap, HashSet};
 /// The procedure of SIMULATION that activation statements call.
 const ACTIVATE: &str = "simulation__activate";
 
-/// Checks a program.  The declarations of `library`, the system classes,
-/// enclose it when given.
-pub fn check(prog: &ast::Program, library: Option<&ast::Program>) -> Result<Hir, Diagnostics> {
+/// What is compiled: a program, or a module.
+pub enum Source<'a> {
+    Program(&'a ast::Program),
+    Module(&'a ast::Module),
+}
+
+/// A module an external declaration names, as its interface gives it.
+pub struct LoadedModule {
+    pub name: String,
+    pub hash: String,
+    /// The modules it was compiled against, with their hashes then.
+    pub imports: Vec<(String, String)>,
+    pub decls: ast::Module,
+}
+
+/// Finds the interfaces of the modules external declarations name.
+pub trait Loader {
+    fn load(&mut self, name: &str) -> Result<LoadedModule, String>;
+}
+
+/// Checks a program or module named `name`.  The declarations of `library`,
+/// the system classes, enclose a program when given.
+pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &mut dyn Loader) -> Result<Hir, Diagnostics> {
     let mut c = Checker {
-        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), virtuals: Vec::new(), labels: Vec::new(), switches: Vec::new(), sigs: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
+        hir: Hir {
+            scopes: Vec::new(),
+            vars: Vec::new(),
+            procs: Vec::new(),
+            classes: Vec::new(),
+            virtuals: Vec::new(),
+            labels: Vec::new(),
+            switches: Vec::new(),
+            sigs: Vec::new(),
+            modules: Vec::new(),
+            is_module: matches!(src, Source::Module(_)),
+            main: 0,
+            main_body: Vec::new(),
+            arrays: Vec::new(),
+        },
         diags: Diagnostics::default(),
         unit_names: HashMap::new(),
-        global_names: HashSet::new(),
+        global_names: HashMap::new(),
+        cur_module: 0,
+        loader,
+        loaded: HashMap::new(),
+        expected: HashMap::new(),
         virtual_sig_known: HashSet::new(),
         library: library.is_some(),
         protected: HashMap::new(),
@@ -30,8 +68,22 @@ pub fn check(prog: &ast::Program, library: Option<&ast::Program>) -> Result<Hir,
         const_inits: HashMap::new(),
     };
     let system = c.new_scope(ScopeKind::System, None, false);
+    let prog = match src {
+        Source::Program(p) => p,
+        Source::Module(m) => {
+            let scope = c.new_scope(ScopeKind::Module(0), Some(system), false);
+            c.hir.modules.push(ModuleInfo { name: name.to_string(), hash: String::new(), scope });
+            c.hir.main = scope;
+            let mut work = Work::default();
+            c.declare(scope, &m.decls, &mut work);
+            c.resolve(work.var_types.as_slice(), &work);
+            c.check_bodies(&work);
+            return if c.diags.is_empty() { Ok(c.hir) } else { Err(c.diags) };
+        }
+    };
     let main = c.new_scope(ScopeKind::Main, Some(system), false);
     c.hir.main = main;
+    c.hir.modules.push(ModuleInfo { name: name.to_string(), hash: String::new(), scope: main });
     let body = if let Some(lib) = library {
         // The system classes are declared in the outermost block, the
         // program a block inside it.
@@ -60,13 +112,21 @@ pub fn check(prog: &ast::Program, library: Option<&ast::Program>) -> Result<Hir,
     }
 }
 
-struct Checker {
+struct Checker<'l> {
     hir: Hir,
     diags: Diagnostics,
     /// Generated-code names already used in each function.
     unit_names: HashMap<ScopeId, HashSet<String>>,
-    /// Generated-code names of procedures and classes, which are global.
-    global_names: HashSet<String>,
+    /// Generated-code names of procedures and classes, which are global
+    /// within the module whose symbols they are.
+    global_names: HashMap<ModuleId, HashSet<String>>,
+    /// The module whose declarations are being checked.
+    cur_module: ModuleId,
+    loader: &'l mut dyn Loader,
+    loaded: HashMap<String, ModuleId>,
+    /// The hash each module not yet loaded must have, and the module
+    /// compiled against it.
+    expected: HashMap<String, (String, String)>,
     /// Virtuals whose parameters are settled, by an `is` clause or by the
     /// first matching declaration.
     virtual_sig_known: HashSet<VirtId>,
@@ -102,7 +162,7 @@ fn err<T>(span: Span, msg: impl Into<String>) -> CResult<T> {
     Err(Diagnostic::error(span, msg))
 }
 
-impl Checker {
+impl Checker<'_> {
     fn error(&mut self, span: Span, msg: impl Into<String>) {
         self.diags.error(span, msg);
     }
@@ -117,7 +177,11 @@ impl Checker {
             }
             _ => (id, id),
         };
-        self.hir.scopes.push(Scope { kind, parent, unit, func, names: HashMap::new() });
+        let module = match kind {
+            ScopeKind::Module(m) => m,
+            _ => self.cur_module,
+        };
+        self.hir.scopes.push(Scope { kind, parent, unit, func, module, names: HashMap::new() });
         id
     }
 
@@ -155,7 +219,8 @@ impl Checker {
         let base = parts.join("__");
         let mut n = base.clone();
         let mut k = 2;
-        while !self.global_names.insert(n.clone()) {
+        let used = self.global_names.entry(self.cur_module).or_default();
+        while !used.insert(n.clone()) {
             n = format!("{}_{}", base, k);
             k += 1;
         }
@@ -209,6 +274,18 @@ impl Checker {
                         for id in &seg.names {
                             let v = self.new_var(scope, id, VarKind::Local, true);
                             work.arrays.push((v, ty.as_ref(), &seg.bounds));
+                        }
+                    }
+                }
+                ast::DeclKind::External { names, .. } => {
+                    for id in names {
+                        match self.import(id) {
+                            Ok(m) => {
+                                for (n, b) in self.module_names(m) {
+                                    self.bind(scope, &ast::Ident { name: n, span: id.span }, b);
+                                }
+                            }
+                            Err(d) => self.diags.push(d),
                         }
                     }
                 }
@@ -318,6 +395,61 @@ impl Checker {
                 }
             }
         }
+    }
+
+    /// The module an external declaration names, loaded and checked the
+    /// first time it is named.
+    fn import(&mut self, id: &ast::Ident) -> CResult<ModuleId> {
+        if let Some(&m) = self.loaded.get(&id.name) {
+            return Ok(m);
+        }
+        let lm = self.loader.load(&id.name).map_err(|e| Diagnostic::error(id.span, e))?;
+        if let Some((hash, by)) = self.expected.get(&lm.name) {
+            if *hash != lm.hash {
+                return err(id.span, format!("module {} has changed since {} was compiled; compile {} again", lm.name, by, by));
+            }
+        }
+        for (dep, hash) in &lm.imports {
+            match self.loaded.get(dep) {
+                Some(&dm) if self.hir.modules[dm].hash != *hash => {
+                    return err(id.span, format!("module {} has changed since {} was compiled; compile {} again", dep, lm.name, lm.name));
+                }
+                Some(_) => {}
+                None => {
+                    self.expected.entry(dep.clone()).or_insert((hash.clone(), lm.name.clone()));
+                }
+            }
+        }
+        let m = self.hir.modules.len();
+        let system = 0;
+        let scope = self.new_scope(ScopeKind::Module(m), Some(system), false);
+        self.hir.modules.push(ModuleInfo { name: lm.name.clone(), hash: lm.hash.clone(), scope });
+        self.loaded.insert(lm.name.clone(), m);
+        let saved = std::mem::replace(&mut self.cur_module, m);
+        let mut work = Work::default();
+        self.declare(scope, &lm.decls.decls, &mut work);
+        self.resolve(work.var_types.as_slice(), &work);
+        self.check_bodies(&work);
+        self.cur_module = saved;
+        Ok(m)
+    }
+
+    /// The classes and procedures a module itself declares, which an
+    /// external declaration of it makes visible.
+    fn module_names(&self, m: ModuleId) -> Vec<(String, Binding)> {
+        let scope = self.hir.modules[m].scope;
+        let mut own: Vec<(String, Binding)> = self.hir.scopes[scope]
+            .names
+            .iter()
+            .filter(|(_, b)| match b {
+                Binding::Proc(p) => self.hir.procs[*p].parent == scope,
+                Binding::Class(c) => self.hir.classes[*c].parent == scope,
+                _ => false,
+            })
+            .map(|(n, b)| (n.clone(), *b))
+            .collect();
+        own.sort_by(|a, b| a.0.cmp(&b.0));
+        own
     }
 
     /// Declares the labels of statements belonging to `scope`: those not

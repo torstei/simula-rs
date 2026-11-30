@@ -24,6 +24,44 @@ impl<'a> Parser<'a> {
         Ok(Program { block })
     }
 
+    /// A program, possibly preceded by external declarations, or a module:
+    /// class and procedure declarations with their external declarations.
+    pub fn parse_unit(&mut self) -> Result<Unit, Diagnostics> {
+        self.unit().map_err(Diagnostics::from)
+    }
+
+    fn unit(&mut self) -> PResult<Unit> {
+        let mut externals = Vec::new();
+        while self.is_kw(Kw::External) {
+            externals.push(self.declaration()?);
+            self.expect(&Tok::Semi, "';'")?;
+        }
+        let is_module = *self.peek() == Tok::Eof
+            || (self.starts_declaration() && !(matches!(self.peek(), Tok::Ident(_)) && *self.peek_at(1) == Tok::Kw(Kw::Begin)));
+        if !is_module {
+            let mut block = self.program()?;
+            externals.append(&mut block.decls);
+            block.decls = externals;
+            return Ok(Unit::Program(Program { block }));
+        }
+        let mut decls = externals;
+        while *self.peek() != Tok::Eof {
+            if !self.starts_declaration() {
+                return Err(self.unexpected("a class or procedure declaration"));
+            }
+            let d = self.declaration()?;
+            if !matches!(d.kind, DeclKind::Class(_) | DeclKind::Proc(_) | DeclKind::External { .. }) {
+                return Err(Diagnostic::error(d.span, "a module declares only classes and procedures"));
+            }
+            decls.push(d);
+            if *self.peek() != Tok::Eof {
+                self.expect(&Tok::Semi, "';'")?;
+            }
+            while self.eat(&Tok::Semi) {}
+        }
+        Ok(Unit::Module(Module { decls }))
+    }
+
     fn program(&mut self) -> PResult<Block> {
         let stmt = self.statement()?;
         let block = match stmt.kind {
@@ -208,8 +246,16 @@ impl<'a> Parser<'a> {
 
     fn declaration(&mut self) -> PResult<Decl> {
         let start = self.span();
-        if self.is_kw(Kw::External) {
-            return Err(Diagnostic::error(start, "external declarations are not supported yet"));
+        if self.eat_kw(Kw::External) {
+            let procedure = if self.eat_kw(Kw::Class) {
+                false
+            } else if self.eat_kw(Kw::Procedure) {
+                true
+            } else {
+                return Err(Diagnostic::error(self.span(), "external declarations of other kinds are not supported yet"));
+            };
+            let names = self.ident_list()?;
+            return Ok(Decl { kind: DeclKind::External { procedure, names }, span: start.to(self.prev_span()) });
         }
         if self.is_kw(Kw::Switch) {
             self.bump();
