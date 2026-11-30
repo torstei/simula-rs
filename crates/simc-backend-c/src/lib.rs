@@ -51,6 +51,19 @@ fn c_ident(name: &str) -> String {
     }
 }
 
+/// The C type of a value passed to or from C.
+fn c_type(t: CType) -> &'static str {
+    match t {
+        CType::Void => "void",
+        CType::Long => "long",
+        CType::Double => "double",
+        CType::Char => "char",
+        CType::Ptr(CBase::Long) => "long *",
+        CType::Ptr(CBase::Double) => "double *",
+        CType::Ptr(CBase::Char) => "char *",
+    }
+}
+
 /// The storage class of a declaration with the linkage.
 fn linkage(l: Linkage) -> &'static str {
     match l {
@@ -230,6 +243,11 @@ impl<'a> Emitter<'a> {
         for f in &self.m.functions {
             let s = self.signature(f);
             self.w(&format!("{};", s));
+        }
+        for c in &self.m.c_functions {
+            let params: Vec<&str> = c.params.iter().map(|&t| c_type(t)).collect();
+            let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+            self.w(&format!("extern {} {} ({});", c_type(c.result), c.name, params));
         }
         self.w("");
     }
@@ -712,6 +730,10 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 paren(format!("{} ? {} : {}", self.val(c, true), self.val(t, true), self.val(e, true)))
             }
             Value::Label { frame, index } => format!("(sim_label) {{ (void *) {}, {} }}", self.val(frame, true), index),
+            Value::CallC { f, args } => {
+                let a: Vec<String> = args.iter().map(|x| self.val(x, false)).collect();
+                format!("{} ({})", self.m().c_functions[*f].name, a.join(", "))
+            }
             Value::MakeClosure { f, env } => {
                 format!("(sim_closure) {{ (void (*) (void)) {}, (void *) {} }}", self.m().functions[*f].name, self.val(env, true))
             }

@@ -1,0 +1,10 @@
+external C procedure scale is real procedure cscale(x, k); real x; integer k;;
+
+class cwrap;
+begin
+   external C procedure count_in is
+      integer procedure countchars(t, len, c); text t; integer len; character c;;
+   real procedure twice(x); real x; twice := cscale(x, 2);
+   integer procedure vowels(t); text t;
+      vowels := countchars(t, t.length, 'a') + countchars(t, t.length, 'e');
+end;

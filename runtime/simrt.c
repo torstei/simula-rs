@@ -1221,6 +1221,61 @@ sim_name_assign_error (void)
 	     "is not a variable");
 }
 
+/* ---- External C procedures ------------------------------------------- */
+
+char *
+sim_text_cstr (sim_text t)
+{
+  char *s = malloc (t.length + 1);
+  if (!s)
+    sim_error ("out of memory");
+  if (t.length)
+    memcpy (s, chars (t), t.length);
+  s[t.length] = 0;
+  return s;
+}
+
+char *
+sim_text_chars (sim_text t)
+{
+  return t.obj ? (char *) chars (t) : NULL;
+}
+
+void *
+sim_array_elems (sim_array *a)
+{
+  return a ? a->data : NULL;
+}
+
+void *
+sim_array_elems_copy (sim_array *a)
+{
+  size_t n;
+  void *p;
+  if (!a)
+    return NULL;
+  n = (size_t) a->count * a->elem_size;
+  p = malloc (n ? n : 1);
+  if (!p)
+    sim_error ("out of memory");
+  memcpy (p, a->data, n);
+  return p;
+}
+
+sim_text
+sim_cstr_text (const char *s)
+{
+  size_t n;
+  sim_text t;
+  if (!s)
+    return SIM_NOTEXT;
+  n = strlen (s);
+  t = new_text ((sim_int) n);
+  if (n)
+    memcpy (chars (t), s, n);
+  return t;
+}
+
 /* ---- Procedure parameters -------------------------------------------- */
 
 static const uint32_t closure_refs[] = { offsetof (sim_closure, env), SIM_REFS_END };

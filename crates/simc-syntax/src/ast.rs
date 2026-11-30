@@ -66,6 +66,9 @@ pub enum DeclKind {
     /// `external class a, b;` or `external procedure p;`: the modules of
     /// those names, whose declarations become visible here.
     External { procedure: bool, names: Vec<Ident> },
+    /// `external C procedure name is <procedure heading>;;`: the C function
+    /// `name`, spelt as written, called as the procedure declared.
+    ExternalC { name: String, decl: ProcDecl },
 }
 
 #[derive(Clone, Debug)]

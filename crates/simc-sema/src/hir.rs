@@ -188,6 +188,9 @@ pub struct Proc {
     /// The virtual procedure this declaration matches, if it is an
     /// attribute of a class with a virtual of the same name.
     pub virt: Option<VirtId>,
+    /// For an external C procedure: the C function's name.  Its simple
+    /// parameters by reference are passed as pointers.
+    pub external: Option<String>,
     pub span: Span,
 }
 

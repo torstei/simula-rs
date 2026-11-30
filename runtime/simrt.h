@@ -238,6 +238,19 @@ typedef struct
 
 _Noreturn void sim_name_assign_error (void);
 
+/* ---- External C procedures ------------------------------------------- */
+
+/* Values passed to C as cim passes them.  A NUL-terminated copy of a
+   text, never freed, and the address of its first character (NULL for
+   notext); the address of an array's first element, and of a copy of the
+   elements, never freed; and a C string's characters as a new text (notext
+   for NULL).  */
+char *sim_text_cstr (sim_text t);
+char *sim_text_chars (sim_text t);
+void *sim_array_elems (sim_array *a);
+void *sim_array_elems_copy (sim_array *a);
+sim_text sim_cstr_text (const char *s);
+
 /* ---- Procedure parameters -------------------------------------------- */
 
 /* A procedure as a value: fn takes env as its first parameter, then the
