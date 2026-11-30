@@ -85,6 +85,10 @@ impl<'a> Emitter<'a> {
             Ty::Frame(st) => format!("struct {}", self.m.structs[st].name),
             Ty::Object => "sim_object *".into(),
             Ty::Array => "sim_array *".into(),
+            Ty::Label => "sim_label".into(),
+            Ty::Unwind => "sim_unwind".into(),
+            Ty::Name => "sim_name".into(),
+            Ty::Opaque => "void *".into(),
             Ty::Void => "void".into(),
         }
     }
@@ -99,14 +103,23 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn decl_volatile(&self, t: Ty, name: &str) -> String {
+        let ts = self.ty(t);
+        if ts.ends_with('*') {
+            format!("{}volatile {}", ts, name)
+        } else {
+            format!("volatile {} {}", ts, name)
+        }
+    }
+
     fn zero(&self, t: Ty) -> &'static str {
         match t {
             Ty::Int | Ty::Char => "0",
             Ty::Real => "0.0",
             Ty::Bool => "false",
             Ty::Text => "SIM_NOTEXT",
-            Ty::Ptr(_) | Ty::Object | Ty::Array => "NULL",
-            Ty::Frame(_) => "{ 0 }",
+            Ty::Ptr(_) | Ty::Object | Ty::Array | Ty::Opaque => "NULL",
+            Ty::Frame(_) | Ty::Label | Ty::Unwind | Ty::Name => "{ 0 }",
             Ty::Void => "",
         }
     }
@@ -271,6 +284,8 @@ impl<'a> Emitter<'a> {
                 FieldKind::Prefix(p) => self.ref_paths(*p, format!("{}.", path), out),
                 FieldKind::Outer(_) | FieldKind::Value(Ty::Ptr(_) | Ty::Object | Ty::Array) => out.push(path),
                 FieldKind::Value(Ty::Text) => out.push(format!("{}.obj", path)),
+                FieldKind::Value(Ty::Label) => out.push(format!("{}.frame", path)),
+                FieldKind::Value(Ty::Name) => out.push(format!("{}.env", path)),
                 _ => {}
             }
         }
@@ -335,7 +350,16 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     FrameMode::None => {}
                 }
             }
-            let _ = writeln!(out, "  {} = {};", self.e.decl(l.ty, &name), self.e.zero(l.ty));
+            // Locals that can change between `setjmp` and a `longjmp` back
+            // must be volatile to keep their values.  Variables live in the
+            // frame; texts and records only hold temporaries whose address
+            // is taken.
+            let decl = if f.unwind && !matches!(l.ty, Ty::Text | Ty::Frame(_) | Ty::Unwind) {
+                self.e.decl_volatile(l.ty, &name)
+            } else {
+                self.e.decl(l.ty, &name)
+            };
+            let _ = writeln!(out, "  {} = {};", decl, self.e.zero(l.ty));
         }
         let restores_line = !matches!(f.kind, FuncKind::Main);
         if restores_line {
@@ -361,7 +385,13 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     }
                 }
                 Term::Switch(_, ts) => targets.extend(ts.iter().copied()),
-                Term::Return(_) => {}
+                Term::Setjmp { normal, resume, .. } => {
+                    targets.insert(*resume);
+                    if Some(*normal) != next {
+                        targets.insert(*normal);
+                    }
+                }
+                Term::Return(_) | Term::Unreachable => {}
             }
         }
         for (k, &b) in order.iter().enumerate() {
@@ -412,6 +442,15 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     }
                     let _ = writeln!(out, "    }}");
                 }
+                Term::Setjmp { buf, normal, resume } => {
+                    let b = c_ident(&self.f.locals[*buf].name);
+                    let _ = writeln!(out, "  if (setjmp ({}.jb))", b);
+                    let _ = writeln!(out, "    goto L{};", resume);
+                    if Some(*normal) != next {
+                        let _ = writeln!(out, "  goto L{};", normal);
+                    }
+                }
+                Term::Unreachable => {}
                 Term::Return(v) => {
                     if restores_line {
                         let _ = writeln!(out, "  sim_line = _line;");
@@ -451,7 +490,11 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     stack.push(*e);
                 }
                 Term::Switch(_, ts) => stack.extend(ts.iter().copied()),
-                Term::Return(_) => {}
+                Term::Setjmp { normal, resume, .. } => {
+                    stack.push(*normal);
+                    stack.push(*resume);
+                }
+                Term::Return(_) | Term::Unreachable => {}
             }
         }
         (0..self.f.blocks.len()).filter(|&b| seen[b]).collect()
@@ -478,6 +521,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             Value::Cast(t, _) => Some(*t),
             Value::Call { f, .. } => Some(self.m().functions[*f].result),
             Value::CallVirtual { result, .. } => Some(*result),
+            Value::CallName { ty, .. } => Some(*ty),
             Value::Runtime { name: "sim_chk" | "sim_qua", .. } => Some(Ty::Object),
             _ => None,
         }
@@ -626,6 +670,15 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             }
             Value::Cond(c, t, e) => {
                 paren(format!("{} ? {} : {}", self.val(c, true), self.val(t, true), self.val(e, true)))
+            }
+            Value::Label { frame, index } => format!("(sim_label) {{ (void *) {}, {} }}", self.val(frame, true), index),
+            Value::MakeName { f, env } => {
+                format!("(sim_name) {{ (void (*) (void)) {}, {} }}", self.m().functions[*f].name, self.val(env, false))
+            }
+            Value::CallName { name, ty, op, arg } => {
+                let t = self.e.ty(*ty);
+                let n = self.val(name, true);
+                format!("(({} (*) (void *, sim_int, {})) {}.fn) ({}.env, {}, {})", t, t, n, n, op, self.val(arg, false))
             }
         }
     }

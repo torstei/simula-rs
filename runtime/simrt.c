@@ -920,6 +920,64 @@ sim_fortest_r (sim_real v, sim_real until, sim_real step)
   return (v - until) * sim_signr (step) <= 0;
 }
 
+/* ---- Labels and non-local jumps ------------------------------------- */
+
+static sim_unwind *unwind_top;
+static int goto_index;
+
+void
+sim_unwind_push (sim_unwind *u, void *frame)
+{
+  u->prev = unwind_top;
+  u->frame = frame;
+  unwind_top = u;
+}
+
+void
+sim_unwind_pop (sim_unwind *u)
+{
+  unwind_top = u->prev;
+}
+
+void
+sim_goto (sim_label l)
+{
+  sim_unwind *u;
+  if (!l.frame)
+    sim_error ("goto an undefined label");
+  for (u = unwind_top; u; u = u->prev)
+    if (u->frame == l.frame)
+      {
+	unwind_top = u;
+	goto_index = l.index;
+	longjmp (u->jb, 1);
+      }
+  sim_error ("goto a label whose block is no longer active");
+}
+
+int
+sim_label_index (void)
+{
+  return goto_index;
+}
+
+sim_int
+sim_switch_index (sim_int i, sim_int n)
+{
+  if (i < 1 || i > n)
+    sim_error ("switch index %" PRId64 " outside 1:%" PRId64, i, n);
+  return i - 1;
+}
+
+/* ---- Name parameters ------------------------------------------------- */
+
+void
+sim_name_assign_error (void)
+{
+  sim_error ("assignment to a name parameter whose actual parameter "
+	     "is not a variable");
+}
+
 /* ---- Starting up ------------------------------------------------------- */
 
 void

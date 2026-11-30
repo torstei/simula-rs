@@ -50,6 +50,10 @@ fn ty(m: &Module, t: Ty) -> String {
         Ty::Frame(s) => format!("Frame({})", m.structs[s].name),
         Ty::Object => "Object".into(),
         Ty::Array => "Array".into(),
+        Ty::Label => "Label".into(),
+        Ty::Unwind => "Unwind".into(),
+        Ty::Name => "Name".into(),
+        Ty::Opaque => "Opaque".into(),
         Ty::Void => "Void".into(),
     }
 }
@@ -78,7 +82,17 @@ fn function(m: &Module, f: &Function, out: &mut String) {
         FrameMode::Stack(s) => format!("Stack({})", m.structs[s].name),
         FrameMode::Heap(s) => format!("Heap({})", m.structs[s].name),
     };
-    let _ = writeln!(out, "function {} ({}) : {}   kind {}   frame {}", f.name, params.join(", "), ty(m, f.result), kind, frame);
+    let unwind = if f.unwind { "   unwind" } else { "" };
+    let _ = writeln!(
+        out,
+        "function {} ({}) : {}   kind {}   frame {}{}",
+        f.name,
+        params.join(", "),
+        ty(m, f.result),
+        kind,
+        frame,
+        unwind
+    );
     if !f.locals.is_empty() {
         let locals: Vec<String> = f.locals.iter().map(|l| format!("{}: {}", l.name, ty(m, l.ty))).collect();
         let _ = writeln!(out, "  locals ({})", locals.join(", "));
@@ -103,6 +117,10 @@ fn function(m: &Module, f: &Function, out: &mut String) {
             }
             Some(Term::Return(Some(v))) => format!("Return {}", p.val(v)),
             Some(Term::Return(None)) => "Return".into(),
+            Some(Term::Setjmp { buf, normal, resume }) => {
+                format!("Setjmp {} b{} resume b{}", f.locals[*buf].name, normal, resume)
+            }
+            Some(Term::Unreachable) => "Unreachable".into(),
             None => "<open>".into(),
         };
         let _ = writeln!(out, "       {}", term);
@@ -168,6 +186,9 @@ impl Printer<'_> {
                 format!("[{}]", a.join(", "))
             }
             Value::Cond(c, t, e) => format!("(if {} then {} else {})", self.val(c), self.val(t), self.val(e)),
+            Value::Label { frame, index } => format!("Label({}, {})", self.val(frame), index),
+            Value::MakeName { f, env } => format!("Name({}, {})", self.m.functions[*f].name, self.val(env)),
+            Value::CallName { name, op, arg, .. } => format!("CallName {} ({}, {})", self.val(name), op, self.val(arg)),
         }
     }
 }

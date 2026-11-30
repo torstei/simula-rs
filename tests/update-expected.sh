@@ -1,13 +1,18 @@
 #!/bin/sh
 # Regenerates tests/programs/*.expected by compiling each program with cim,
 # the reference implementation, and NAME.stderr for each program that ends in
-# a run-time error.  Run from anywhere; needs cim on PATH.
+# a run-time error.  Programs whose first line says their expected output is
+# written by hand are skipped.  Run from anywhere; needs cim on PATH.
 set -e
 dir=$(cd "$(dirname "$0")/programs" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for src in "$dir"/*.sim; do
     name=$(basename "$src" .sim)
+    if grep -q '^! Expected output written by hand' "$src"; then
+        echo "skipped $name.sim, whose expected output is written by hand"
+        continue
+    fi
     cp "$src" "$work/"
     if ! (cd "$work" && cim -q "$name.sim" >/dev/null 2>&1); then
         echo "cim failed on $name.sim" >&2

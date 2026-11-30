@@ -1,0 +1,43 @@
+! Expected output written by hand: cim 5.1 crashes on an array element
+! passed by name to an integer formal, and truncates where an assignment
+! through a real formal to an integer actual must round;
+begin
+   integer array a(1:5);
+   integer i;
+   text t;
+
+   procedure swap(x, y); name x, y; integer x, y;
+   begin
+      integer tmp;
+      tmp := x; x := y; y := tmp
+   end;
+
+   procedure inc(x); name x; real x;
+   x := x + 1.6;
+
+   procedure settext(s); name s; text s;
+   s :- copy("abc");
+
+   procedure assign(x); name x; integer x;
+   x := 1;
+
+   for i := 1 step 1 until 5 do a(i) := i;
+   swap(a(1), a(5));
+   outint(a(1), 3); outint(a(5), 3); outimage;
+
+   ! Each use of y evaluates a(i) with the current i;
+   i := 1; a(1) := 3; a(3) := 30;
+   swap(i, a(i));
+   outint(i, 3); outint(a(1), 3); outint(a(3), 3); outimage;
+
+   i := 1;
+   inc(i);
+   outint(i, 3); outimage;
+   inc(a(2));
+   outint(a(2), 3); outimage;
+
+   settext(t);
+   outtext(t); outimage;
+
+   assign(i + 1)
+end

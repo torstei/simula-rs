@@ -24,6 +24,14 @@ pub enum Ty {
     Object,
     /// `sim_array *`.
     Array,
+    /// `sim_label`: a frame and the index of a label in it.
+    Label,
+    /// `sim_unwind`: the record of an unwind point, a local only.
+    Unwind,
+    /// `sim_name`: a thunk and its environment, for a name parameter.
+    Name,
+    /// `void *`, the environment of a thunk.
+    Opaque,
     Void,
 }
 
@@ -115,6 +123,9 @@ pub struct Function {
     pub self_local: Option<LocalId>,
     pub blocks: Vec<Block>,
     pub line: u32,
+    /// Whether the function contains an unwind point, so that its locals
+    /// must survive a `longjmp` back into it.
+    pub unwind: bool,
 }
 
 #[derive(Debug, Default)]
@@ -199,6 +210,15 @@ pub enum Value {
     /// A temporary array of integers, passed by address.
     IntList(Vec<Value>),
     Cond(Box<Value>, Box<Value>, Box<Value>),
+    /// A name parameter's value: the thunk `f` with environment `env`.
+    MakeName { f: FuncId, env: Box<Value> },
+    /// A call of the thunk in `name`, a stable value of type `Name`, for a
+    /// value of type `ty`: `op` 0 gets it, 1 assigns `arg` (by reference
+    /// for a text), 2 assigns a text value.
+    CallName { name: Box<Value>, ty: Ty, op: i64, arg: Box<Value> },
+    /// A label value: the frame or object of the label's block and the
+    /// label's index among the unwind targets of that block.
+    Label { frame: Box<Value>, index: u32 },
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +227,11 @@ pub enum Term {
     Branch(Value, BlockId, BlockId),
     Switch(Value, Vec<BlockId>),
     Return(Option<Value>),
+    /// `setjmp` on the unwind record in the local: `normal` on the way in,
+    /// `resume` when a jump unwinds back to it.
+    Setjmp { buf: LocalId, normal: BlockId, resume: BlockId },
+    /// After a call that does not return.
+    Unreachable,
 }
 
 impl Value {

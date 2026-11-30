@@ -10,6 +10,8 @@ pub type VarId = usize;
 pub type ProcId = usize;
 pub type ClassId = usize;
 pub type VirtId = usize;
+pub type LabelId = usize;
+pub type SwitchId = usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -23,6 +25,9 @@ pub enum Ty {
     /// An array of any number of dimensions; the number is checked at run
     /// time where the declaration is not in sight.
     Array(Elem),
+    /// The value of a designational expression: a label and the activation
+    /// of the block it belongs to.
+    Label,
     Void,
 }
 
@@ -57,7 +62,7 @@ impl Elem {
             Ty::Char => Elem::Char,
             Ty::Text => Elem::Text,
             Ty::Ref(c) => Elem::Ref(c),
-            Ty::Array(_) | Ty::Void => return None,
+            Ty::Array(_) | Ty::Label | Ty::Void => return None,
         })
     }
 }
@@ -96,6 +101,8 @@ pub enum Binding {
     Class(ClassId),
     /// A virtual procedure specified in a class.
     Virtual(VirtId),
+    Label(LabelId),
+    Switch(SwitchId),
     Builtin(crate::builtins::Builtin),
 }
 
@@ -125,6 +132,8 @@ pub enum VarKind {
 pub enum ParamMode {
     Value,
     Ref,
+    /// The actual parameter is evaluated afresh at each use of the formal.
+    Name,
 }
 
 #[derive(Debug)]
@@ -194,6 +203,24 @@ pub struct Class {
     pub span: Span,
 }
 
+/// A label, declared by its occurrence in the statements of a block.
+#[derive(Debug)]
+pub struct Label {
+    pub name: String,
+    pub scope: ScopeId,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct Switch {
+    pub name: String,
+    pub c_name: String,
+    pub scope: ScopeId,
+    /// The designational expressions, selected from 1.
+    pub elems: Vec<Expr>,
+    pub span: Span,
+}
+
 #[derive(Debug)]
 pub struct Hir {
     pub scopes: Vec<Scope>,
@@ -201,6 +228,8 @@ pub struct Hir {
     pub procs: Vec<Proc>,
     pub classes: Vec<Class>,
     pub virtuals: Vec<Virtual>,
+    pub labels: Vec<Label>,
+    pub switches: Vec<Switch>,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
     /// Declared arrays in declaration order; each is created when its
@@ -287,6 +316,10 @@ pub enum StmtKind {
     /// A block with declarations; its variables are initialised on entry.
     Block { scope: ScopeId, body: Vec<Stmt> },
     Inner,
+    /// The position of a label; the labelled statement follows.
+    Label(LabelId),
+    /// A jump to the label a designational expression gives.
+    Goto(Expr),
 }
 
 #[derive(Debug, Clone)]
@@ -308,6 +341,12 @@ pub enum ExprKind {
     /// A variable reached lexically; `via` is the unit through which it was
     /// found (a subclass's unit for an attribute of a prefix).
     Var { var: VarId, via: ScopeId },
+    /// A name parameter, used or assigned through its thunk.
+    NameParam { var: VarId, via: ScopeId },
+    /// The actual parameter for a name parameter of type `ty`: `get` is
+    /// the actual converted to that type, `target` the actual itself when
+    /// it can be assigned to.  The environment is the unit `via`.
+    Thunk { get: Box<Expr>, target: Option<Box<Expr>>, via: ScopeId },
     /// `obj.var`, a remote attribute.
     Field { obj: Box<Expr>, var: VarId },
     /// An array element; the subscripts are integers.
@@ -333,6 +372,10 @@ pub enum ExprKind {
     Is { obj: Box<Expr>, class: ClassId },
     In { obj: Box<Expr>, class: ClassId },
     Cond { cond: Box<Expr>, then: Box<Expr>, els: Box<Expr> },
+    /// A label, in the activation of its block found through `via`.
+    Label { label: LabelId, via: ScopeId },
+    /// `s(index)`: the element of a switch, found through `via`.
+    SwitchElem { switch: SwitchId, via: ScopeId, index: Box<Expr> },
 }
 
 impl Expr {
@@ -341,7 +384,11 @@ impl Expr {
     /// operands before it must be evaluated first.
     pub fn has_effects(&self) -> bool {
         match &self.kind {
-            ExprKind::Call { .. } | ExprKind::VirtualCall { .. } | ExprKind::New { .. } => true,
+            ExprKind::Call { .. }
+            | ExprKind::VirtualCall { .. }
+            | ExprKind::New { .. }
+            | ExprKind::SwitchElem { .. }
+            | ExprKind::NameParam { .. } => true,
             ExprKind::Builtin { f, args } => !f.is_pure() || args.iter().any(|a| a.has_effects()),
             ExprKind::Field { obj, .. } | ExprKind::Convert(obj) => obj.has_effects(),
             ExprKind::Index { array, index } => array.has_effects() || index.iter().any(|i| i.has_effects()),
