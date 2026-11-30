@@ -1,7 +1,7 @@
 ! Expected output written by hand, following the SIMULA Standard where cim
   does not: sysout starts on page 1, as an opened printfile does, close
-  resets the lines per page, and the line goes past the end of the page by
-  the spacing;
+  resets the lines per page, the line goes past the end of the page by
+  the spacing, and outrecord moves the line on by the spacing once;
 begin
    ref(printfile) p;
    outtext("sysout page"); outint(sysout.page, 3); outimage;
@@ -17,4 +17,14 @@ begin
    outtext("page"); outint(p.page, 3); outtext(" line"); outint(p.line, 3); outimage;
    p.close;
    outtext("lines per page after close"); outint(p.linesperpage(0), 4); outimage;
+
+   ! outrecord writes as outimage does, its lines on the pages too;
+   p.linesperpage(2);
+   p.open(blanks(10));
+   p.outtext("one "); p.outrecord;
+   p.outtext("two "); p.outrecord;
+   p.outtext("three"); p.outrecord;
+   outtext("after outrecord: page"); outint(p.page, 3);
+   outtext(" line"); outint(p.line, 3); outimage;
+   p.close;
 end

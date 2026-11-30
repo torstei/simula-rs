@@ -1,0 +1,36 @@
+putfrac(5, 0) [               5]
+putfrac(5, 2) [             .05]
+putfrac(-5, 2) [            -.05]
+putfrac(0, 2) [             .00]
+putfrac(1234567, 0) [       1 234 567]
+putfrac(1234567, 2) [       12 345.67]
+putfrac(1234567, 3) [       1 234.567]
+putfrac(1234567, 4) [       123.456 7]
+putfrac(1234567, 5) [       12.345 67]
+putfrac(1234567, 7) [      .123 456 7]
+putfrac(1234567, 9) [    .001 234 567]
+putfrac(-1234567, 4) [      -123.456 7]
+putfrac(12, -4) [         120 000]
+putfrac(-12, -5) [      -1 200 000]
+putfrac(123456789012, 0) [ 123 456 789 012]
+too short [*****]
+getfrac [123]       123 pos  4
+getfrac [  -1 234 567]  -1234567 pos 13
+getfrac [1 234.56]    123456 pos  9
+getfrac [.5]         5 pos  3
+getfrac [+ 12]        12 pos  5
+getfrac [12 ab]        12 pos  3
+getfrac [-.25]       -25 pos  5
+getfrac [1 234 ]      1234 pos  6
+getfrac [12.34 56]    123456 pos  9
+getfrac [0]         0 pos  2
+getfrac [	7]         7 pos  3
+getfrac [1 234,5]      1234 pos  6
+[   12 345.67|]
+[-.05    |]
+[1 234|]
+[***|]
+       -12   5
+         3   2
+-1 234.567
+    100025        -7

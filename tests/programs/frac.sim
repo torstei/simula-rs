@@ -1,0 +1,60 @@
+begin
+   text t;
+   integer k;
+   ref(outfile) o;
+   ref(infile) i;
+
+   procedure put(i, n); integer i, n;
+   begin
+      t :- blanks(16);
+      t.putfrac(i, n);
+      outtext("putfrac("); outint(i, 0); outtext(", "); outint(n, 0);
+      outtext(") ["); outtext(t); outtext("]"); outimage;
+   end;
+
+   procedure get(s); text s;
+   begin
+      t :- copy(s);
+      outtext("getfrac ["); outtext(s); outtext("]");
+      outint(t.getfrac, 10); outtext(" pos"); outint(t.pos, 3); outimage;
+   end;
+
+   ! Editing: groups of three either side of the decimal mark;
+   put(5, 0); put(5, 2); put(-5, 2); put(0, 2);
+   put(1234567, 0); put(1234567, 2); put(1234567, 3); put(1234567, 4);
+   put(1234567, 5); put(1234567, 7); put(1234567, 9); put(-1234567, 4);
+   put(12, -4); put(-12, -5); put(123456789012, 0);
+   t :- blanks(5); t.putfrac(1234567, 2);
+   outtext("too short ["); outtext(t); outtext("]"); outimage;
+
+   ! De-editing: the digits' value, the decimal mark and blanks ignored;
+   get("123"); get("  -1 234 567"); get("1 234.56"); get(".5"); get("+ 12");
+   get("12 ab"); get("-.25"); get("1 234 "); get("12.34 56"); get("0");
+   get("!9!7"); get("1 234,5");
+
+   ! In a file: outfrac in fields, infrac reading them back;
+   o :- new outfile("frac-test.txt");
+   o.open(blanks(20));
+   o.outfrac(1234567, 2, 12); o.outtext("|"); o.outimage;
+   o.outfrac(-5, 2, -8); o.outtext("|"); o.outimage;
+   o.outfrac(1234, 0, 0); o.outtext("|"); o.outimage;
+   o.outfrac(987654321, 3, 3); o.outtext("|"); o.outimage;
+   o.outfrac(-12, 1, 0); o.outimage;
+   o.outfrac(3, 0, 0); o.outimage;
+   o.close;
+   i :- new infile("frac-test.txt");
+   i.open(blanks(20));
+   for k := 1 step 1 until 4 do
+   begin
+      i.inimage;
+      outtext("["); outtext(i.image.strip); outtext("]"); outimage;
+   end;
+   i.setpos(i.length + 1);
+   outint(i.infrac, 10); outint(i.pos, 4); outimage;
+   outint(i.infrac, 10); outint(i.pos, 4); outimage;
+   i.close;
+
+   ! sysout and sysin;
+   outfrac(-1234567, 3, 0); outimage;
+   outint(infrac, 10); outint(infrac, 10); outimage;
+end

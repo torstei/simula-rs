@@ -1971,6 +1971,8 @@ impl<'h> Lowerer<'h> {
                 | TPutReal
                 | TGetInt
                 | TGetReal
+                | TGetFrac
+                | TPutFrac
                 | FileOutImage
                 | FileBreakOutImage
                 | FileOutChar
@@ -1984,6 +1986,10 @@ impl<'h> Lowerer<'h> {
                 | FileInInt
                 | FileInReal
                 | FileInText
+                | FileInFrac
+                | FileOutFrac
+                | FileInRecord
+                | FileOutRecord
         );
         // A text the operation changes the position of, reached by name, is
         // worked on in a temporary stored back afterwards.
@@ -2086,6 +2092,10 @@ impl<'h> Lowerer<'h> {
             FileOutByte => "sim_file_outbyte",
             FileInBytes => "sim_file_inbytes",
             FileOutBytes => "sim_file_outbytes",
+            FileInFrac => "sim_file_infrac",
+            FileOutFrac => "sim_file_outfrac",
+            FileInRecord => "sim_file_inrecord",
+            FileOutRecord => "sim_file_outrecord",
             FileOutImage => "sim_file_outimage",
             FileBreakOutImage => "sim_file_breakoutimage",
             FileOutChar => "sim_file_outchar",
@@ -2119,6 +2129,8 @@ impl<'h> Lowerer<'h> {
             TPutReal => "sim_t_putreal",
             TGetInt => "sim_t_getint",
             TGetReal => "sim_t_getreal",
+            TGetFrac => "sim_t_getfrac",
+            TPutFrac => "sim_t_putfrac",
         };
         if matches!(f, SysIn | SysOut) {
             return Value::Cast(self.sir_ty(ty), Box::new(rt(name, vals)));

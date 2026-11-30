@@ -447,11 +447,12 @@ sim_t_putchar (sim_text *t, sim_char c)
   chars (*t)[t->pos++ - 1] = c;
 }
 
-/* Right-justifies s in t, or fills t with asterisks if it does not fit.  */
+/* Right-justifies s in t, or fills t with asterisks if it does not fit, as
+   when s is NULL.  */
 static void
 put_right (sim_text *t, const char *s, const char *who)
 {
-  size_t l = strlen (s);
+  size_t l = s ? strlen (s) : SIZE_MAX;
   writable (t, who);
   if (l <= t->length)
     {
@@ -526,6 +527,56 @@ fmt_real (char *cs, sim_real r, sim_int n, const char *who)
       memmove (e + 2 + (3 - elen), e + 2, elen + 1);
       memset (e + 2, '0', 3 - elen);
     }
+}
+
+/* putfrac's grouped item, in buf if it fits in size: the digits of
+   i * 10**-n in groups of three either side of the decimal mark, which
+   comes before the last n digits if n > 0.  */
+static bool
+fmt_frac (char *buf, size_t size, sim_int i, sim_int n)
+{
+  char d[24];
+  uint64_t m = i < 0 ? -(uint64_t) i : (uint64_t) i;
+  int64_t nd, total, whole, frac, len, k;
+  char *p = buf;
+  if (m == 0 && n < 0)
+    n = 0;
+  if (n > (int64_t) size || -n > (int64_t) size)
+    return false;
+  nd = snprintf (d, sizeof d, "%" PRIu64, m);
+  frac = n > 0 ? n : 0;
+  total = n > 0 ? (nd > n ? nd : n) : nd - n;
+  whole = total - frac;
+  len = (i < 0) + total + (whole > 0 ? (whole - 1) / 3 : 0) + (frac > 0 ? 1 + (frac - 1) / 3 : 0);
+  if (len >= (int64_t) size)
+    return false;
+  if (i < 0)
+    *p++ = '-';
+  for (k = 0; k < total; k++)
+    {
+      if (k == whole)
+	*p++ = '.';
+      else if ((k > 0 && k < whole && (whole - k) % 3 == 0) || (k > whole && (k - whole) % 3 == 0))
+	*p++ = ' ';
+      if (n > 0)
+	*p++ = k < total - nd ? '0' : d[k - (total - nd)];
+      else
+	*p++ = k < nd ? d[k] : '0';
+    }
+  *p = '\0';
+  return true;
+}
+
+void
+sim_t_putfrac (sim_text *t, sim_int i, sim_int n)
+{
+  char *buf;
+  writable (t, "putfrac");
+  buf = malloc ((size_t) t->length + 2);
+  if (!buf)
+    sim_error ("out of memory");
+  put_right (t, fmt_frac (buf, (size_t) t->length + 2, i, n) ? buf : NULL, "putfrac");
+  free (buf);
 }
 
 void
@@ -605,6 +656,67 @@ scan_number (const sim_char *s, uint32_t n, uint32_t *i, bool real,
   else
     *iv = strtoll (buf, NULL, 10);
   return true;
+}
+
+/* Scans a grouped item from s[*i..n): blanks, a sign, blanks, and groups of
+   digits single blanks apart, with a decimal mark, the default '.', between
+   two groups or before the first.  Its value is that of the digits alone.  */
+static bool
+scan_frac (const sim_char *s, uint32_t n, uint32_t *i, sim_int *v, const char *who)
+{
+#define DIGIT_AT(j) ((j) < n && s[j] >= '0' && s[j] <= '9')
+#define MARK_AT(j) ((j) < n && s[j] == '.')
+  uint32_t k = *i;
+  uint64_t m = 0;
+  bool neg = false, mark = false;
+  while (k < n && (s[k] == ' ' || s[k] == '\t'))
+    k++;
+  if (k < n && (s[k] == '+' || s[k] == '-'))
+    neg = s[k++] == '-';
+  while (k < n && (s[k] == ' ' || s[k] == '\t'))
+    k++;
+  if (MARK_AT (k) && DIGIT_AT (k + 1))
+    {
+      mark = true;
+      k++;
+    }
+  if (!DIGIT_AT (k))
+    return false;
+  for (;;)
+    {
+      while (DIGIT_AT (k))
+	{
+	  unsigned dig = s[k++] - '0';
+	  if (m > ((uint64_t) INT64_MAX - dig) / 10)
+	    sim_error ("%s: the number is too large", who);
+	  m = m * 10 + dig;
+	}
+      *i = k;
+      if (k < n && s[k] == ' ' && DIGIT_AT (k + 1))
+	k++;
+      else if (!mark && MARK_AT (k) && DIGIT_AT (k + 1))
+	{
+	  mark = true;
+	  k++;
+	}
+      else
+	break;
+    }
+  *v = neg ? -(sim_int) m : (sim_int) m;
+  return true;
+#undef DIGIT_AT
+#undef MARK_AT
+}
+
+sim_int
+sim_t_getfrac (sim_text *t)
+{
+  uint32_t i = 0;
+  sim_int v = 0;
+  if (!scan_frac (chars (*t), t->length, &i, &v, "getfrac"))
+    sim_error ("getfrac: no grouped item found");
+  t->pos = i + 1;
+  return v;
 }
 
 sim_int
@@ -1206,10 +1318,31 @@ sim_file_paging (sim_int h, sim_int lines, sim_int spacing)
 sim_int sim_file_line (sim_int h) { return file_of (h, "line")->line; }
 sim_int sim_file_page (sim_int h) { return file_of (h, "page")->page; }
 
-/* Output: the image is written up to its last non-blank character.  On a
-   printfile it goes on the next line, after a new page if that is past the
-   last, and is followed by as many line ends as the spacing, up to the end
-   of the page; spacing 0 overprints.  */
+/* Writes n characters as a line.  On a printfile the line is the next,
+   after a new page if that is past the last, and is followed by as many
+   line ends as the spacing, up to the end of the page; spacing 0
+   overprints.  */
+static void
+put_line (sim_file *f, const sim_char *c, uint32_t n)
+{
+  if (f->kind == SIM_PRINTFILE && f->line > f->lines)
+    eject (f, 1);
+  fwrite (c, 1, n, f->fp);
+  if (f->kind != SIM_PRINTFILE)
+    fputc ('\n', f->fp);
+  else if (f->spacing == 0)
+    fputc ('\r', f->fp);
+  else
+    {
+      for (sim_int i = 0; i < f->spacing && f->line + i <= f->lines; i++)
+	fputc ('\n', f->fp);
+      f->line += f->spacing;
+    }
+}
+
+/* Output: outimage writes the image up to its last non-blank character and
+   blanks it, outrecord the image up to the position, leaving it as it
+   is.  */
 
 void
 sim_file_outimage (sim_text *img, sim_int h)
@@ -1224,20 +1357,15 @@ sim_file_outimage (sim_text *img, sim_int h)
     }
   while (n > 0 && c[n - 1] == ' ')
     n--;
-  if (f->kind == SIM_PRINTFILE && f->line > f->lines)
-    eject (f, 1);
-  fwrite (c, 1, n, f->fp);
-  if (f->kind != SIM_PRINTFILE)
-    fputc ('\n', f->fp);
-  else if (f->spacing == 0)
-    fputc ('\r', f->fp);
-  else
-    {
-      for (sim_int i = 0; i < f->spacing && f->line + i <= f->lines; i++)
-	fputc ('\n', f->fp);
-      f->line += f->spacing;
-    }
+  put_line (f, c, n);
   memset (c, ' ', img->length);
+  img->pos = 1;
+}
+
+void
+sim_file_outrecord (sim_text *img, sim_int h)
+{
+  put_line (file_of (h, "outrecord"), chars (*img), img->pos - 1);
   img->pos = 1;
 }
 
@@ -1271,11 +1399,11 @@ sim_file_outtext (sim_text *img, sim_int h, sim_text t)
 }
 
 /* Places s in a field of width w: right-justified for w > 0, left for
-   w < 0, exactly as long as s for w = 0.  */
+   w < 0, exactly as long as s for w = 0.  A NULL s is too long for any.  */
 static void
 out_field (sim_text *img, sim_int h, const char *s, sim_int w, const char *who)
 {
-  sim_int l = strlen (s);
+  sim_int l = s ? (sim_int) strlen (s) : INT64_MAX;
   sim_int width = w == 0 ? l : w < 0 ? -w : w;
   sim_char *f;
   if (width > img->length)
@@ -1323,6 +1451,16 @@ sim_file_outreal (sim_text *img, sim_int h, sim_real r, sim_int n, sim_int w)
   char buf[NUMBUF];
   fmt_real (buf, r, n, "outreal");
   out_field (img, h, buf, w, "outreal");
+}
+
+void
+sim_file_outfrac (sim_text *img, sim_int h, sim_int i, sim_int n, sim_int w)
+{
+  char *buf = malloc ((size_t) img->length + 2);
+  if (!buf)
+    sim_error ("out of memory");
+  out_field (img, h, fmt_frac (buf, (size_t) img->length + 2, i, n) ? buf : NULL, w, "outfrac");
+  free (buf);
 }
 
 /* Input: inimage reads the next line into the image, blank-padded; at the
@@ -1421,6 +1559,56 @@ sim_file_inreal (sim_text *img, sim_int h)
   sim_real v = 0;
   in_number (img, h, true, NULL, &v, "inreal");
   return v;
+}
+
+sim_int
+sim_file_infrac (sim_text *img, sim_int h)
+{
+  uint32_t i;
+  sim_int v = 0;
+  if (sim_file_lastitem (img, h))
+    sim_error ("infrac: end of file");
+  i = img->pos - 1;
+  if (!scan_frac (chars (*img), img->length, &i, &v, "infrac"))
+    sim_error ("infrac: no grouped item found");
+  img->pos = i + 1;
+  return v;
+}
+
+/* inrecord reads as much of the line as the image holds, leaving the rest
+   of the image as it is, and gives true if more of the line is left.  At
+   the end of the file it sets endfile and puts !25! first.  */
+bool
+sim_file_inrecord (sim_text *img, sim_int h)
+{
+  sim_file *f = file_of (h, "inrecord");
+  sim_char *c = chars (*img);
+  uint32_t n = 0;
+  int ch;
+  if (f->endfile)
+    sim_error ("inrecord: end of file");
+  ch = getc (f->fp);
+  if (ch == EOF)
+    {
+      f->endfile = true;
+      img->pos = 1;
+      if (img->length)
+	c[img->pos++ - 1] = 25;
+      return false;
+    }
+  while (ch != EOF && ch != '\n')
+    {
+      if (n == img->length)
+	{
+	  ungetc (ch, f->fp);
+	  img->pos = n + 1;
+	  return true;
+	}
+      c[n++] = ch;
+      ch = getc (f->fp);
+    }
+  img->pos = n + 1;
+  return false;
 }
 
 sim_text

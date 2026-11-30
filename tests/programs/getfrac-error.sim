@@ -1,0 +1,8 @@
+begin
+   text t;
+   t :- copy(" 12 345");
+   outint(t.getfrac, 8); outimage;
+   t :- copy(" - x");
+   outint(t.getfrac, 8);
+   outtext("not here"); outimage;
+end
