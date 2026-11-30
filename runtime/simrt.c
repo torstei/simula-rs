@@ -3,6 +3,7 @@
    SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
    See EXCEPTION in this directory.  */
 
+#define _GNU_SOURCE		/* F_OFD_SETLK */
 #include "simrt-int.h"
 #include "cim-callback.h"
 
@@ -17,6 +18,8 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
+#include <time.h>
 #include <unistd.h>
 
 #define IMAGE_LENGTH 80
@@ -632,7 +635,8 @@ sim_t_getreal (sim_text *t)
    text whose pos is the file's position, and a handle to one of these.  */
 typedef struct sim_file
 {
-  FILE *fp;
+  FILE *fp;			/* none for a directfile, which uses fd alone */
+  int fd;
   sim_int kind;
   bool endfile;
   bool std;			/* stdin or stdout, never closed */
@@ -640,6 +644,11 @@ typedef struct sim_file
   /* A printfile's: the line the next image goes on, which may be past
      the last, and the page.  */
   sim_int line, lines, spacing, page;
+  /* A directfile's: the length of an image with its line end, the location
+     of the next image, the highest location, and the lowest outimage may
+     write to.  */
+  sim_int reclen, loc, maxloc, minwrite;
+  bool readonly, writeonly, locked;
 } sim_file;
 
 /* The access modes, kept in one integer by the file object: two bits each,
@@ -657,8 +666,8 @@ enum access
 #define KIND(k) (1u << (k))
 #define IN_KINDS KIND (SIM_INFILE)
 #define OUT_KINDS (KIND (SIM_OUTFILE) | KIND (SIM_PRINTFILE))
-#define ALL_KINDS (KIND (SIM_FILE) | IN_KINDS | OUT_KINDS)
-#define DIRECT_KINDS 0u
+#define DIRECT_KINDS KIND (SIM_DIRECTFILE)
+#define ALL_KINDS (KIND (SIM_FILE) | IN_KINDS | OUT_KINDS | DIRECT_KINDS)
 
 static const struct
 {
@@ -713,28 +722,29 @@ file_of (sim_int h, const char *who)
   return (sim_file *) (intptr_t) h;
 }
 
-static sim_int
-new_file (FILE *fp, sim_int kind, bool std, char *path)
+static sim_file *
+new_file (FILE *fp, int fd, sim_int kind, bool std, char *path)
 {
-  sim_file *f = malloc (sizeof *f);
+  sim_file *f = calloc (1, sizeof *f);
   if (!f)
     sim_error ("out of memory");
   f->fp = fp;
+  f->fd = fd;
   f->kind = kind;
-  f->endfile = false;
   f->std = std;
   f->path = path;
   f->line = 1;
   f->lines = INT64_MAX;
   f->spacing = 1;
   f->page = 1;
-  return (sim_int) (intptr_t) f;
+  return f;
 }
 
 sim_int
 sim_file_std (sim_int kind)
 {
-  return new_file (kind == SIM_INFILE ? stdin : stdout, kind, true, NULL);
+  FILE *fp = kind == SIM_INFILE ? stdin : stdout;
+  return (sim_int) (intptr_t) new_file (fp, fileno (fp), kind, true, NULL);
 }
 
 /* noshared keeps every other open of the file out, shared only noshared
@@ -747,58 +757,313 @@ lock_file (int fd, bool shared)
 }
 
 sim_int
-sim_file_open (sim_text name, sim_int kind, sim_int modes)
+sim_file_open (sim_text name, sim_int kind, sim_int modes, sim_int length)
 {
   char *path = sim_text_cstr (name);
-  bool in = kind == SIM_INFILE;
+  bool in = kind == SIM_INFILE, direct = kind == SIM_DIRECTFILE;
   bool append = !in && access_mode (modes, APPEND) == 1;
   int shared = access_mode (modes, SHARED);
-  int flags = in ? O_RDONLY : O_WRONLY;
+  int create = access_mode (modes, CREATE);
+  int readwrite = access_mode (modes, READWRITE);
+  int flags;
   struct stat st;
-  FILE *fp;
+  FILE *fp = NULL;
+  sim_file *f;
   int fd;
+  if (direct)
+    flags = readwrite == 1 ? O_RDONLY : O_RDWR;
+  else
+    flags = in ? O_RDONLY : O_WRONLY | (append ? O_APPEND : 0);
   if (!in)
-    switch (access_mode (modes, CREATE))
+    switch (create ? create : direct ? 2 : 3)
       {
       case 1:
 	flags |= O_CREAT | O_EXCL;
 	break;
-      case 2:
-	break;
-      default:
+      case 3:
 	flags |= O_CREAT;
 	break;
       }
-  if (append)
-    flags |= O_APPEND;
   fd = open (path, flags, 0666);
   if (fd < 0)
     {
       free (path);
       return 0;
     }
-  /* Truncated only once locked, so as not to destroy what another
-     program is writing.  */
+  /* An outfile is emptied only once locked, so as not to destroy what
+     another program is writing.  */
   if (!lock_file (fd, shared ? shared == 1 : in)
-      || (!in && !append && fstat (fd, &st) == 0 && S_ISREG (st.st_mode) && ftruncate (fd, 0) != 0)
-      || !(fp = fdopen (fd, in ? "r" : append ? "a" : "w")))
+      || fstat (fd, &st) != 0
+      || (!in && !direct && !append && S_ISREG (st.st_mode) && ftruncate (fd, 0) != 0)
+      || (!direct && !(fp = fdopen (fd, in ? "r" : append ? "a" : "w"))))
     {
       close (fd);
       free (path);
       return 0;
     }
-  return new_file (fp, kind, false, path);
+  f = new_file (fp, fd, kind, false, path);
+  if (direct)
+    {
+      f->reclen = length + 1;
+      if (st.st_size % f->reclen)
+	sim_error ("open: %s does not hold images of %lld characters", path, (long long) length);
+      f->loc = 1;
+      f->maxloc = (INT64_MAX - 1) / f->reclen;
+      f->readonly = readwrite == 1;
+      f->writeonly = readwrite == 2;
+      f->minwrite = f->readonly ? INT64_MAX : append ? st.st_size / f->reclen + 1 : 1;
+    }
+  return (sim_int) (intptr_t) f;
 }
 
 bool
 sim_file_close (sim_int h, sim_int modes)
 {
   sim_file *f = file_of (h, "close");
-  bool ok = f->std ? fflush (f->fp) == 0 : fclose (f->fp) == 0;
+  bool ok;
+  if (f->kind == SIM_DIRECTFILE)
+    {
+      if (f->locked)
+	sim_file_unlock (h);
+      ok = close (f->fd) == 0;
+    }
+  else
+    ok = f->std ? fflush (f->fp) == 0 : fclose (f->fp) == 0;
   if (f->path && access_mode (modes, PURGE) == 1)
     unlink (f->path);
   free (f->path);
   free (f);
+  return ok;
+}
+
+/* Secures what has been written: in the system, and on disk for a file
+   there.  */
+bool
+sim_file_checkpoint (sim_int h)
+{
+  sim_file *f;
+  struct stat st;
+  if (!h)
+    return false;
+  f = file_of (h, "checkpoint");
+  if (f->fp && fflush (f->fp) != 0)
+    return false;
+  return fstat (f->fd, &st) == 0 && (!S_ISREG (st.st_mode) || fsync (f->fd) == 0);
+}
+
+/* Directfiles: image i is reclen bytes at (i - 1) * reclen, its characters
+   and a line end, read and written there directly, without buffering, so
+   that what other programs write under lock is seen.  An image never
+   written, or deleted, has a NUL for its line end.  */
+
+static off_t
+image_offset (sim_file *f, sim_int i)
+{
+  return (off_t) (i - 1) * f->reclen;
+}
+
+static sim_int
+direct_lastloc (sim_file *f)
+{
+  struct stat st;
+  if (fstat (f->fd, &st) != 0)
+    sim_error ("lastloc: %s", strerror (errno));
+  return st.st_size / f->reclen;
+}
+
+static bool
+written (sim_file *f, sim_int i)
+{
+  char end = 0;
+  if (pread (f->fd, &end, 1, image_offset (f, i) + f->reclen - 1) < 0)
+    sim_error ("%s: %s", f->path, strerror (errno));
+  return end == '\n';
+}
+
+static void
+check_length (sim_file *f, sim_text *img, const char *who)
+{
+  if (img->length != f->reclen - 1)
+    sim_error ("%s: the image has %" PRIu32 " characters, not %lld as at open",
+	       who, img->length, (long long) (f->reclen - 1));
+}
+
+/* Past lastloc the image is the end of file character; an image not
+   written is NULs, with pos past them, so that inchar skips it.  */
+static void
+direct_inimage (sim_file *f, sim_text *img)
+{
+  sim_char *c = chars (*img);
+  check_length (f, img, "inimage");
+  if (f->writeonly)
+    sim_error ("inimage: the file is writeonly");
+  img->pos = 1;
+  f->endfile = f->loc > direct_lastloc (f);
+  if (f->endfile)
+    {
+      memset (c, ' ', img->length);
+      if (img->length)
+	c[0] = 25;
+    }
+  else
+    {
+      char end = 0;
+      struct iovec v[2] = { {c, img->length}, {&end, 1} };
+      ssize_t n = preadv (f->fd, v, 2, image_offset (f, f->loc));
+      if (n < 0)
+	sim_error ("inimage: %s", strerror (errno));
+      if (n == f->reclen && end != '\n' && end != 0)
+	sim_error ("inimage: %s does not hold images of %lld characters",
+		   f->path, (long long) (f->reclen - 1));
+      if (end != '\n')
+	{
+	  memset (c, 0, img->length);
+	  img->pos = img->length + 1;
+	}
+    }
+  f->loc++;
+}
+
+static void
+direct_outimage (sim_file *f, sim_text *img)
+{
+  char end = '\n';
+  struct iovec v[2] = { {chars (*img), img->length}, {&end, 1} };
+  check_length (f, img, "outimage");
+  if (f->loc > f->maxloc)
+    sim_error ("outimage: file overflow");
+  if (f->readonly)
+    sim_error ("outimage: the file is readonly");
+  if (f->loc < f->minwrite)
+    sim_error ("outimage: location %lld is before the end of the file opened for append",
+	       (long long) f->loc);
+  if (pwritev (f->fd, v, 2, image_offset (f, f->loc)) != f->reclen)
+    sim_error ("outimage: %s", strerror (errno));
+  f->loc++;
+  memset (chars (*img), ' ', img->length);
+  img->pos = 1;
+}
+
+void
+sim_file_locate (sim_int h, sim_int i)
+{
+  sim_file *f = file_of (h, "locate");
+  if (i < 1 || i > f->maxloc)
+    sim_error ("locate: parameter %lld out of range", (long long) i);
+  f->loc = i;
+}
+
+sim_int sim_file_location (sim_int h) { return h ? file_of (h, "location")->loc : 0; }
+sim_int sim_file_lastloc (sim_int h) { return direct_lastloc (file_of (h, "lastloc")); }
+sim_int sim_file_maxloc (sim_int h) { return file_of (h, "maxloc")->maxloc; }
+bool sim_file_locked (sim_int h) { return h && file_of (h, "locked")->locked; }
+
+/* Deleting the last image shortens the file to the last image still
+   written, which lastloc then gives.  */
+bool
+sim_file_deleteimage (sim_int h)
+{
+  sim_file *f;
+  sim_int last;
+  if (!h)
+    return false;
+  f = file_of (h, "deleteimage");
+  last = direct_lastloc (f);
+  if (f->readonly || f->loc < f->minwrite || f->loc > last || !written (f, f->loc))
+    return false;
+  if (f->loc == last)
+    {
+      while (--last > 0 && !written (f, last))
+	;
+      if (ftruncate (f->fd, image_offset (f, last + 1)) != 0)
+	sim_error ("deleteimage: %s", strerror (errno));
+    }
+  else
+    {
+      char *nuls = calloc (1, f->reclen);
+      if (!nuls)
+	sim_error ("out of memory");
+      if (pwrite (f->fd, nuls, f->reclen, image_offset (f, f->loc)) != f->reclen)
+	sim_error ("deleteimage: %s", strerror (errno));
+      free (nuls);
+    }
+  f->loc++;
+  return true;
+}
+
+/* Locks are the open file description's, so that two file objects on one
+   file keep each other out as two programs do.  Where there are none,
+   those of the process stand in: then the objects of one program do not,
+   and closing any of them releases the program's locks on the file.  */
+#ifndef F_OFD_SETLK
+#define F_OFD_SETLK F_SETLK
+#endif
+
+static double
+seconds (void)
+{
+  struct timespec t;
+  clock_gettime (CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+/* 0 when locked, -1 when the time limit runs out, -2 for locations out of
+   range, -3 when the system cannot lock the file.  A readonly file is
+   locked for reading, which keeps out those that lock to write.  */
+sim_int
+sim_file_lock (sim_int h, sim_real t, sim_int i, sim_int j)
+{
+  sim_int lo = i < j ? i : j, hi = i < j ? j : i;
+  struct flock fl;
+  sim_file *f;
+  double end;
+  if (t <= 0)
+    return -1;
+  f = file_of (h, "lock");
+  if (f->locked)
+    sim_file_unlock (h);
+  memset (&fl, 0, sizeof fl);
+  fl.l_type = f->readonly ? F_RDLCK : F_WRLCK;
+  fl.l_whence = SEEK_SET;
+  if (lo != 0 || hi != 0)
+    {
+      if (lo < 1 || hi > f->maxloc)
+	return -2;
+      fl.l_start = image_offset (f, lo);
+      fl.l_len = (off_t) (hi - lo + 1) * f->reclen;
+    }
+  end = seconds () + t;
+  for (;;)
+    {
+      double left;
+      if (fcntl (f->fd, F_OFD_SETLK, &fl) == 0)
+	{
+	  f->locked = true;
+	  return 0;
+	}
+      if (errno != EAGAIN && errno != EACCES && errno != EINTR)
+	return -3;
+      left = end - seconds ();
+      if (left <= 0)
+	return -1;
+      nanosleep (&(struct timespec) {0, (long) ((left < 0.01 ? left : 0.01) * 1e9)}, NULL);
+    }
+}
+
+bool
+sim_file_unlock (sim_int h)
+{
+  bool ok = sim_file_checkpoint (h);
+  sim_file *f = h ? file_of (h, "unlock") : NULL;
+  if (f && f->locked)
+    {
+      struct flock fl;
+      memset (&fl, 0, sizeof fl);
+      fl.l_type = F_UNLCK;
+      fl.l_whence = SEEK_SET;
+      fcntl (f->fd, F_OFD_SETLK, &fl);
+      f->locked = false;
+    }
   return ok;
 }
 
@@ -851,6 +1116,11 @@ sim_file_outimage (sim_text *img, sim_int h)
   sim_file *f = file_of (h, "outimage");
   uint32_t n = img->length;
   sim_char *c = chars (*img);
+  if (f->kind == SIM_DIRECTFILE)
+    {
+      direct_outimage (f, img);
+      return;
+    }
   while (n > 0 && c[n - 1] == ' ')
     n--;
   if (f->kind == SIM_PRINTFILE && f->line > f->lines)
@@ -964,6 +1234,11 @@ sim_file_inimage (sim_text *img, sim_int h)
   sim_char *c = chars (*img);
   uint32_t n = 0;
   int ch;
+  if (f->kind == SIM_DIRECTFILE)
+    {
+      direct_inimage (f, img);
+      return;
+    }
   if (f->endfile)
     sim_error ("inimage: end of file");
   memset (c, ' ', img->length);
@@ -995,6 +1270,9 @@ sim_char
 sim_file_inchar (sim_text *img, sim_int h)
 {
   if (img->pos > img->length)
+    sim_file_inimage (img, h);
+  /* A directfile's images not written are skipped.  */
+  while (img->pos > img->length && img->length > 0 && file_of (h, "inchar")->kind == SIM_DIRECTFILE)
     sim_file_inimage (img, h);
   return chars (*img)[img->pos++ - 1];
 }

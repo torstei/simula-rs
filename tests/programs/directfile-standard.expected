@@ -1,0 +1,29 @@
+more in image 4: false
+inchar from 3:   3si
+deletes image 5, never written: false
+location after two images past the end:  9
+deletes image 3: true
+lastloc:  6
+deletes image 6: true
+lastloc:  2
+another opens it while noshared: false
+lock, no time: -1
+lock outside the file: -2
+lock 1 to 2:  0
+locked: true
+another locks 2 to 3: -1
+so not locked: false
+another locks 3 to 4:  0
+then 1 to 2, releasing 3 to 4: -1
+unlock: true
+locked after unlock: false
+then 1 to 2:  0
+the whole file: -1
+the whole file once the other is closed:  0
+locked again for 3 to 4:  0
+another locks 1 to 2:  0
+location at open for append:  1
+deletes image 1: false
+lastloc:  3
+deletes image 1 when readonly: false
+locks a readonly file:  0

@@ -1,0 +1,14 @@
+begin
+   ref(directfile) d;
+   d :- new directfile("directfile-readonly-error.dat");
+   d.setaccess("anycreate");
+   d.open(blanks(10));
+   d.outtext("written"); d.outimage;
+   d.close;
+   d.setaccess("readonly");
+   d.open(blanks(10));
+   d.inimage;
+   outtext(d.image); outimage;
+   d.outimage;
+   outtext("not here"); outimage
+end

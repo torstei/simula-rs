@@ -1,0 +1,13 @@
+begin
+   ref(outfile) o;
+   ref(directfile) d;
+   o :- new outfile("directfile-size-error.dat");
+   o.open(blanks(10));
+   o.outtext("abcd"); o.outimage;
+   o.close;
+   outtext("wrote 5 characters"); outimage;
+   d :- new directfile("directfile-size-error.dat");
+   d.setaccess("append");
+   d.open(blanks(10));
+   outtext("not here"); outimage
+end

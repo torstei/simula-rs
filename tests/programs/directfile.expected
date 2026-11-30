@@ -1,0 +1,41 @@
+modes: readonly: true
+ readwrite: true
+ append: true
+ noappend: true
+ rewind: false
+ bytesize:8: false
+closed: endfile: true
+closed: location  0
+opens a missing file: false
+opens with anycreate: true
+location  1 lastloc  0
+maxloc: true
+endfile: false
+locked: false
+location  4 lastloc  3
+location  7 lastloc  6
+ 1: [first     ]
+ 2: [second    ]
+ 6: [sixth     ]
+location  7 lastloc  6
+ 2: [SECOND    ]
+location 12 lastloc 11
+sum  4500
+  42fir
+lastitem: false
+deletes image 2: true
+location  3 lastloc 11
+image 2 starts with  0
+endfile past the end: true
+image past the end starts with 25
+endfile at 1: false
+checkpoint: true
+lock, no time -1
+unlock: true
+close: true
+closed: endfile: true
+closed: location  0
+close again: false
+opens again: true
+location  1 lastloc 11
+ 6: [sixth     ]

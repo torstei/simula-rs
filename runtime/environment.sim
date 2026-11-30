@@ -56,7 +56,8 @@ begin
    begin
       if simenv__h = 0 then
       begin
-         simenv__h := simenv__fileopen(simenv__name, simenv__kind, simenv__modes);
+         simenv__h :=
+            simenv__fileopen(simenv__name, simenv__kind, simenv__modes, fileimage.length);
          if simenv__h <> 0 then
          begin
             image :- fileimage;
@@ -106,7 +107,8 @@ begin
    begin
       if simenv__h = 0 then
       begin
-         simenv__h := simenv__fileopen(simenv__name, simenv__kind, simenv__modes);
+         simenv__h :=
+            simenv__fileopen(simenv__name, simenv__kind, simenv__modes, fileimage.length);
          if simenv__h <> 0 then
          begin
             image :- fileimage;
@@ -130,6 +132,9 @@ begin
 
    procedure outimage;
       simenv__outimage(image, simenv__h);
+
+   boolean procedure checkpoint;
+      checkpoint := simenv__checkpoint(simenv__h);
 
    procedure breakoutimage;
       simenv__breakoutimage(image, simenv__h);
@@ -210,6 +215,105 @@ begin
    simenv__kind := 3;
    simenv__lines := simenv__default;
    simenv__spacing := 1
+end;
+
+% The images are addressed by location.  The location, the end of file and
+% the lock are the runtime's; the item procedures are infile's and
+% outfile's, the runtime's inimage and outimage being the directfile's.
+imagefile class directfile;
+begin
+   integer procedure location;
+      location := simenv__location(simenv__h);
+
+   boolean procedure endfile;
+      endfile := simenv__endfile(simenv__h);
+
+   boolean procedure locked;
+      locked := simenv__locked(simenv__h);
+
+   boolean procedure open(fileimage); text fileimage;
+   begin
+      if simenv__h = 0 then
+      begin
+         simenv__h :=
+            simenv__fileopen(simenv__name, simenv__kind, simenv__modes, fileimage.length);
+         if simenv__h <> 0 then
+         begin
+            image :- fileimage;
+            setpos(1)
+         end
+      end;
+      open := simenv__h <> 0
+   end;
+
+   boolean procedure close;
+   begin
+      if simenv__h <> 0 then
+      begin
+         image :- notext;
+         close := simenv__fileclose(simenv__h, simenv__modes);
+         simenv__h := 0
+      end
+   end;
+
+   integer procedure lastloc;
+      lastloc := simenv__lastloc(simenv__h);
+
+   integer procedure maxloc;
+      maxloc := simenv__maxloc(simenv__h);
+
+   procedure locate(i); integer i;
+      simenv__locate(simenv__h, i);
+
+   procedure inimage;
+      simenv__inimage(image, simenv__h);
+
+   procedure outimage;
+      simenv__outimage(image, simenv__h);
+
+   boolean procedure deleteimage;
+      deleteimage := simenv__deleteimage(simenv__h);
+
+   integer procedure lock(t, i, j); real t; integer i, j;
+      lock := simenv__lock(simenv__h, t, i, j);
+
+   boolean procedure unlock;
+      unlock := simenv__unlock(simenv__h);
+
+   boolean procedure checkpoint;
+      checkpoint := simenv__checkpoint(simenv__h);
+
+   character procedure inchar;
+      inchar := simenv__inchar(image, simenv__h);
+
+   boolean procedure lastitem;
+      lastitem := simenv__lastitem(image, simenv__h);
+
+   integer procedure inint;
+      inint := simenv__inint(image, simenv__h);
+
+   real procedure inreal;
+      inreal := simenv__inreal(image, simenv__h);
+
+   text procedure intext(w); integer w;
+      intext :- simenv__intext(image, simenv__h, w);
+
+   procedure outchar(c); character c;
+      simenv__outchar(image, simenv__h, c);
+
+   procedure outtext(t); text t;
+      simenv__outtext(image, simenv__h, t);
+
+   procedure outint(i, w); integer i, w;
+      simenv__outint(image, simenv__h, i, w);
+
+   procedure outfix(r, n, w); real r; integer n, w;
+      simenv__outfix(image, simenv__h, r, n, w);
+
+   procedure outreal(r, n, w); real r; integer n, w;
+      simenv__outreal(image, simenv__h, r, n, w);
+
+   simenv__kind := 4
 end;
 
 % Makes sysin and sysout, reading from standard input and writing to

@@ -1,0 +1,12 @@
+begin
+   ref(directfile) d;
+   d :- new directfile("directfile-length-error.dat");
+   d.setaccess("anycreate");
+   d.open(blanks(10));
+   d.outtext("ten"); d.outimage;
+   outtext("wrote an image of 10"); outimage;
+   d.image :- blanks(5);
+   d.outtext("five");
+   d.outimage;
+   outtext("not here"); outimage
+end

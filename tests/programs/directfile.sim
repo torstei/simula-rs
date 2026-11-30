@@ -1,0 +1,99 @@
+begin
+   ref(directfile) d;
+   integer i, sum;
+
+   procedure report(what, b); text what; boolean b;
+   begin
+      outtext(what);
+      if b then outtext(": true") else outtext(": false");
+      outimage
+   end;
+
+   procedure where;
+   begin
+      outtext("location"); outint(d.location, 3);
+      outtext(" lastloc"); outint(d.lastloc, 3); outimage
+   end;
+
+   ! Prints the image at location i;
+   procedure show(i); integer i;
+   begin
+      d.locate(i); d.inimage;
+      outint(i, 2); outtext(": ["); outtext(d.image); outtext("]"); outimage
+   end;
+
+   d :- new directfile("directfile-test.dat");
+   outtext("modes:");
+   report(" readonly", d.setaccess("readonly"));
+   report(" readwrite", d.setaccess("ReadWrite"));
+   report(" append", d.setaccess("append"));
+   report(" noappend", d.setaccess("noappend"));
+   report(" rewind", d.setaccess("rewind"));
+   report(" bytesize:8", d.setaccess("bytesize:8"));
+   report("closed: endfile", d.endfile);
+   outtext("closed: location"); outint(d.location, 3); outimage;
+
+   ! nocreate is the default: the file must exist;
+   report("opens a missing file", d.open(blanks(10)));
+   d.setaccess("anycreate");
+   report("opens with anycreate", d.open(blanks(10)));
+   where;
+   report("maxloc", d.maxloc = 838488366986797800);
+   report("endfile", d.endfile);
+   report("locked", d.locked);
+
+   d.outtext("first"); d.outimage;
+   d.outtext("second"); d.outimage;
+   d.outint(42, 10); d.outimage;
+   where;
+   d.locate(6); d.outtext("sixth"); d.outimage;
+   where;
+   show(1); show(2); show(6);
+   where;
+
+   ! Overwriting, and items spread over images;
+   d.locate(2); d.outtext("SECOND"); d.outimage;
+   show(2);
+   d.locate(7);
+   for i := 1 step 1 until 9 do d.outint(i * 100, 5);
+   d.outimage;
+   where;
+   d.locate(7);
+   for i := 1 step 1 until 9 do sum := sum + d.inint;
+   outtext("sum"); outint(sum, 6); outimage;
+   d.locate(3);
+   outint(d.inint, 4);
+   d.locate(1);
+   outtext(d.intext(3)); outimage;
+   report("lastitem", d.lastitem);
+
+   ! Deleting an image in the middle;
+   d.locate(2);
+   report("deletes image 2", d.deleteimage);
+   where;
+   d.locate(2); d.inimage;
+   outtext("image 2 starts with"); outint(rank(d.image.sub(1, 1).getchar), 3); outimage;
+
+   ! Past the last image;
+   d.locate(d.lastloc + 1);
+   d.inimage;
+   report("endfile past the end", d.endfile);
+   outtext("image past the end starts with");
+   outint(rank(d.image.sub(1, 1).getchar), 3); outimage;
+   d.locate(1); d.inimage;
+   report("endfile at 1", d.endfile);
+
+   report("checkpoint", d.checkpoint);
+   outtext("lock, no time"); outint(d.lock(0, 0, 0), 3); outimage;
+   report("unlock", d.unlock);
+   report("close", d.close);
+   report("closed: endfile", d.endfile);
+   outtext("closed: location"); outint(d.location, 3); outimage;
+   report("close again", d.close);
+
+   ! The file keeps its images;
+   report("opens again", d.open(blanks(10)));
+   where;
+   show(6);
+   d.close
+end
