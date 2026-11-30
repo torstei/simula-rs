@@ -1,0 +1,81 @@
+begin
+   ref(printfile) p;
+   integer i;
+
+   ! Prints the lines of a file, form feeds and carriage returns shown;
+   procedure show(fname); text fname;
+   begin
+      ref(infile) f;
+      text t;
+      character c;
+      f :- new infile(fname);
+      f.open(blanks(80));
+      f.inimage;
+      while not f.endfile do
+      begin
+         outtext("|");
+         t :- f.image.strip;
+         while t.more do
+         begin
+            c := t.getchar;
+            if c = char(12) then outtext("<FF>")
+            else if c = char(13) then outtext("<CR>")
+            else outchar(c)
+         end;
+         outimage;
+         f.inimage
+      end;
+      f.close
+   end;
+
+   procedure where;
+   begin
+      outtext("page"); outint(p.page, 3);
+      outtext(" line"); outint(p.line, 3); outimage
+   end;
+
+   p :- new printfile("printfile-test.txt");
+   outtext("default lines per page"); outint(p.linesperpage(4), 4); outimage;
+   where;
+   p.open(blanks(10));
+   where;
+
+   ! Three pages of four lines, the last image put out by outtext;
+   for i := 1 step 1 until 9 do begin p.outint(i, 3); p.outimage end;
+   where;
+   p.outtext("0123456789"); p.outtext("next");
+   where;
+
+   ! Double spacing, then overprinting;
+   p.spacing(2); p.outtext("double"); p.outimage;
+   where;
+   p.spacing(0); p.outtext("over"); p.outimage; p.outtext("____"); p.outimage;
+   where;
+   p.spacing(1);
+
+   ! eject: further down this page, a line already passed, past the end;
+   p.eject(4); where;
+   p.outtext("four"); p.outimage;
+   p.eject(2); where;
+   p.outtext("two"); p.outimage;
+   p.eject(9); where;
+   p.outtext("prompt"); p.breakoutimage; where;
+   p.outimage;
+
+   ! close ends the page;
+   p.close;
+   where;
+   show("printfile-test.txt");
+
+   ! No end to the pages, then back to the default;
+   p.linesperpage(0);
+   p.open(blanks(10));
+   outtext("lines per page"); outint(p.linesperpage(-1), 4); outimage;
+   for i := 1 step 1 until 70 do p.outimage;
+   p.outtext("last"); p.outimage;
+   where;
+   if p.linesperpage(0) > 1000000 then outtext("unlimited"); outimage;
+   outtext("lines per page"); outint(p.linesperpage(0), 4); outimage;
+   p.close;
+   where
+end

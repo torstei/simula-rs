@@ -1,0 +1,20 @@
+a opens: true
+b opens: false
+an infile opens: false
+an infile opens once a is closed: true
+read: kept
+b opens while the infile is open: false
+b opens once the infile is closed: true
+shared: true
+a opens: true
+b opens: true
+an infile opens: true
+noshared: true
+i opens: true
+noshared j opens: false
+noshared j opens once i is closed: true
+i opens: false
+purge: true
+an infile opens after the purge: false
+read: read once
+it opens again after the purge: false

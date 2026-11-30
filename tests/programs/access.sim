@@ -1,0 +1,81 @@
+begin
+   ref(outfile) o, n;
+   ref(infile) k;
+
+   procedure report(b); boolean b;
+      if b then outtext(" true") else outtext(" false");
+
+   ! Prints the lines of a file;
+   procedure show(fname); text fname;
+   begin
+      ref(infile) f;
+      f :- new infile(fname);
+      if f.open(blanks(20)) then
+      begin
+         f.inimage;
+         while not f.endfile do
+         begin
+            outtext("|"); outtext(f.image.strip); outimage;
+            f.inimage
+         end;
+         f.close
+      end
+      else
+      begin
+         outtext(fname); outtext(" cannot be opened"); outimage
+      end
+   end;
+
+   ! The modes, in any case, of each kind of file;
+   o :- new outfile("access-test.txt");
+   outtext("outfile:");
+   report(o.setaccess("append")); report(o.setaccess("NoAppend"));
+   report(o.setaccess("CREATE")); report(o.setaccess("nocreate"));
+   report(o.setaccess("anycreate")); report(o.setaccess("shared"));
+   report(o.setaccess("noshared")); report(o.setaccess("rewind"));
+   report(o.setaccess("norewind")); report(o.setaccess("nopurge"));
+   outimage;
+   outtext("not for an outfile:");
+   report(o.setaccess("readonly")); report(o.setaccess("readwrite"));
+   report(o.setaccess("bytesize:8")); report(o.setaccess("append "));
+   report(o.setaccess("")); report(o.setaccess(notext));
+   outimage;
+   k :- new infile("access-test.txt");
+   outtext("infile:");
+   report(k.setaccess("shared")); report(k.setaccess("noshared"));
+   report(k.setaccess("rewind")); report(k.setaccess("nopurge"));
+   outimage;
+   outtext("not for an infile:");
+   report(k.setaccess("append")); report(k.setaccess("create"));
+   report(k.setaccess("writeonly"));
+   outimage;
+   outtext("printfile:");
+   report(new printfile("access-print.txt").setaccess("append"));
+   outimage;
+
+   ! anycreate, the default, makes the file or empties it;
+   o.open(blanks(20)); o.outtext("one"); o.outimage; o.close;
+   o.open(blanks(20)); o.outtext("two"); o.outimage; o.close;
+   show("access-test.txt");
+
+   ! append, set while open, is for the next open;
+   o.open(blanks(20));
+   report(o.setaccess("append"));
+   o.outtext("three"); o.outimage; o.close;
+   o.open(blanks(20)); o.outtext("four"); o.outimage; o.close;
+   outimage;
+   show("access-test.txt");
+   o.setaccess("noappend");
+
+   ! create: the file must not exist, nocreate: it must;
+   o.setaccess("create");
+   outtext("create, existing:"); report(o.open(blanks(20))); outimage;
+   n :- new outfile("access-new.txt");
+   n.setaccess("nocreate");
+   outtext("nocreate, missing:"); report(n.open(blanks(20))); outimage;
+   n.setaccess("create");
+   outtext("create, missing:"); report(n.open(blanks(20))); outimage;
+   n.outtext("new"); n.outimage;
+   n.close;
+   show("access-new.txt")
+end

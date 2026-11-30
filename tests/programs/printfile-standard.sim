@@ -1,0 +1,20 @@
+! Expected output written by hand, following the SIMULA Standard where cim
+  does not: sysout starts on page 1, as an opened printfile does, close
+  resets the lines per page, and the line goes past the end of the page by
+  the spacing;
+begin
+   ref(printfile) p;
+   outtext("sysout page"); outint(sysout.page, 3); outimage;
+
+   p :- new printfile("printfile-standard-test.txt");
+   p.linesperpage(3);
+   p.open(blanks(10));
+   p.outtext("a"); p.outimage;
+   p.outtext("b"); p.outimage;
+   p.spacing(2); p.outtext("c"); p.outimage;
+   outtext("line"); outint(p.line, 3); outimage;
+   p.outtext("d"); p.outimage;
+   outtext("page"); outint(p.page, 3); outtext(" line"); outint(p.line, 3); outimage;
+   p.close;
+   outtext("lines per page after close"); outint(p.linesperpage(0), 4); outimage
+end

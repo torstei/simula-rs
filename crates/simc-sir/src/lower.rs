@@ -1001,9 +1001,10 @@ impl<'h> Lowerer<'h> {
     // ---- Statements --------------------------------------------------
 
     /// The line of a span in the program's source, or 0 for the system
-    /// classes, whose code keeps the line of the statement using it.
+    /// classes and the environment, whose code keeps the line of the
+    /// statement using it.
     fn src_line(&self, span: simc_syntax::Span) -> u32 {
-        if self.file.contains(span.lo) {
+        if self.m.name != simc_sema::ENVIRONMENT && self.file.contains(span.lo) {
             self.file.line(span.lo)
         } else {
             0
@@ -2067,6 +2068,11 @@ impl<'h> Lowerer<'h> {
             FileStd => "sim_file_std",
             FileOpen => "sim_file_open",
             FileClose => "sim_file_close",
+            FileSetAccess => "sim_file_setaccess",
+            FilePaging => "sim_file_paging",
+            FileLine => "sim_file_line",
+            FilePage => "sim_file_page",
+            FileEject => "sim_file_eject",
             FileOutImage => "sim_file_outimage",
             FileBreakOutImage => "sim_file_breakoutimage",
             FileOutChar => "sim_file_outchar",

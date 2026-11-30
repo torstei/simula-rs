@@ -1,0 +1,67 @@
+! Expected output written by hand, following the SIMULA Standard where cim
+  does not: cim 5.1 is built without purge, and does not keep a noshared
+  file, the default for an outfile, to itself;
+begin
+   ref(outfile) a, b;
+   ref(infile) i, j;
+
+   procedure report(what, b); text what; boolean b;
+   begin
+      outtext(what);
+      if b then outtext(": true") else outtext(": false");
+      outimage
+   end;
+
+   ! noshared, the default for an outfile, keeps every other open out;
+   a :- new outfile("access-standard-test.txt");
+   b :- new outfile("access-standard-test.txt");
+   i :- new infile("access-standard-test.txt");
+   report("a opens", a.open(blanks(10)));
+   report("b opens", b.open(blanks(10)));
+   report("an infile opens", i.open(blanks(10)));
+   a.outtext("kept"); a.outimage;
+   a.close;
+   report("an infile opens once a is closed", i.open(blanks(10)));
+   i.inimage;
+   outtext("read: "); outtext(i.image.strip); outimage;
+   report("b opens while the infile is open", b.open(blanks(10)));
+   i.close;
+   report("b opens once the infile is closed", b.open(blanks(10)));
+   b.close;
+
+   ! shared files may be opened together;
+   report("shared", a.setaccess("shared"));
+   b.setaccess("shared");
+   report("a opens", a.open(blanks(10)));
+   report("b opens", b.open(blanks(10)));
+   report("an infile opens", i.open(blanks(10)));
+   a.close; b.close; i.close;
+
+   ! An infile is shared unless noshared;
+   j :- new infile("access-standard-test.txt");
+   report("noshared", j.setaccess("noshared"));
+   report("i opens", i.open(blanks(10)));
+   report("noshared j opens", j.open(blanks(10)));
+   i.close;
+   report("noshared j opens once i is closed", j.open(blanks(10)));
+   report("i opens", i.open(blanks(10)));
+   j.close;
+
+   ! purge, set while open, removes the file at this close;
+   report("purge", a.setaccess("purge"));
+   a.setaccess("noshared");
+   a.open(blanks(10));
+   a.outtext("gone"); a.outimage;
+   a.close;
+   report("an infile opens after the purge", i.open(blanks(10)));
+
+   ! also for an infile;
+   b.setaccess("noshared");
+   b.open(blanks(10)); b.outtext("read once"); b.outimage; b.close;
+   i.setaccess("purge");
+   i.open(blanks(10));
+   i.inimage;
+   outtext("read: "); outtext(i.image.strip); outimage;
+   i.close;
+   report("it opens again after the purge", i.open(blanks(10)))
+end

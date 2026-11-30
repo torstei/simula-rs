@@ -106,6 +106,18 @@ with images of 80 characters.  A program and a module run as if inside
 `inspect sysin do inspect sysout do`, so `outtext(t)` is `sysout.outtext(t)`.
 `directfile` and the byte files are not there yet.
 
+`setaccess` takes the standard's modes, in any case, with its defaults.
+Unlike cim, simc keeps a `noshared` file, the default for an outfile or a
+printfile, to itself: `open` locks it with `flock`, exclusively, and an
+infile, `shared` by default, with a shared lock, so `open` gives false while
+another program, or another file object, holds the file in a way that
+excludes it.  The locks are advisory, so only programs that lock are kept
+out.  `purge` removes the file at `close`, which cim 5.1 is built without.
+
+A printfile breaks its output into pages of 60 lines, with a form feed
+before each new page, as the standard has it; `sysout`'s pages have no end,
+as in cim.
+
 ### Calling C
 
 An external C procedure declares a C function with a Simula heading, as in

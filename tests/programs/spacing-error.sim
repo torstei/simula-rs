@@ -1,0 +1,9 @@
+begin
+   ref(printfile) p;
+   p :- new printfile("spacing-error-test.txt");
+   p.linesperpage(5);
+   p.spacing(5);
+   outtext("spacing 5 of 5"); outimage;
+   p.spacing(6);
+   outtext("not here"); outimage
+end

@@ -158,17 +158,27 @@ sim_real sim_t_getreal (sim_text *t);
 /* ---- Files ------------------------------------------------------------- */
 
 /* What the file classes of the environment (environment.sim) call.  A file
-   has an image, a text whose pos is the file's position, and a handle,
-   0 while closed.  */
+   has an image, a text whose pos is the file's position, a handle, 0 while
+   closed, and the access modes setaccess has set, given to open and close.  */
 enum sim_file_kind
 {
+  SIM_FILE,			/* file or imagefile, never opened */
   SIM_INFILE,
-  SIM_OUTFILE
+  SIM_OUTFILE,
+  SIM_PRINTFILE
 };
 
 sim_int sim_file_std (sim_int kind);	/* stdin or stdout */
-sim_int sim_file_open (sim_text name, sim_int kind);	/* 0 if it cannot */
-bool sim_file_close (sim_int h);
+sim_int sim_file_open (sim_text name, sim_int kind, sim_int modes);	/* 0 if it cannot */
+bool sim_file_close (sim_int h, sim_int modes);
+/* The modes with mode set, or -1 if mode is not one for the kind.  */
+sim_int sim_file_setaccess (sim_int modes, sim_int kind, sim_text mode);
+
+/* A printfile's lines and pages.  */
+void sim_file_paging (sim_int h, sim_int lines, sim_int spacing);
+sim_int sim_file_line (sim_int h);
+sim_int sim_file_page (sim_int h);
+void sim_file_eject (sim_int h, sim_int n);
 
 void sim_file_outimage (sim_text *img, sim_int h);
 void sim_file_breakoutimage (sim_text *img, sim_int h);

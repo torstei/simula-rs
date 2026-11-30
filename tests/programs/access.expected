@@ -1,0 +1,13 @@
+outfile: true true true true true true true true true true
+not for an outfile: false false false false false false
+infile: true true true true
+not for an infile: false false false
+printfile: true
+|two
+ true
+|three
+|four
+create, existing: false
+nocreate, missing: false
+create, missing: true
+|new
