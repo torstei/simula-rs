@@ -132,6 +132,7 @@ impl<'a> Emitter<'a> {
         self.w("#include <stddef.h>");
         self.w("");
         self.structs();
+        self.frame_refs();
         self.prototypes();
         self.texts();
         for (i, f) in m.functions.iter().enumerate() {
@@ -176,6 +177,22 @@ impl<'a> Emitter<'a> {
             self.w("};");
             self.w("");
         }
+    }
+
+    /// The reference offsets of each frame struct, for frames on the heap.
+    fn frame_refs(&mut self) {
+        let m = self.m;
+        for (i, st) in m.structs.iter().enumerate() {
+            if st.class.is_some() {
+                continue;
+            }
+            let mut refs = Vec::new();
+            self.ref_paths(i, String::new(), &mut refs);
+            let mut items: Vec<String> = refs.iter().map(|p| format!("offsetof (struct {}, {})", st.name, p)).collect();
+            items.push("SIM_REFS_END".into());
+            self.w(&format!("static const uint32_t {}_refs[] = {{ {} }};", st.name, items.join(", ")));
+        }
+        self.w("");
     }
 
     fn signature(&self, f: &Function) -> String {
@@ -243,7 +260,7 @@ impl<'a> Emitter<'a> {
             let mut refs = Vec::new();
             self.ref_paths(c.st, String::new(), &mut refs);
             let mut items: Vec<String> = refs.iter().map(|p| format!("offsetof (struct {}, {})", sname, p)).collect();
-            items.push("0".into());
+            items.push("SIM_REFS_END".into());
             self.w(&format!("static const uint32_t {}[] = {{ {} }};", refs_name, items.join(", ")));
             let vtable = if c.vtable.is_empty() {
                 "NULL".to_string()
@@ -342,8 +359,8 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                         let sname = &self.m().structs[st].name;
                         let _ = writeln!(
                             out,
-                            "  struct {} *{} = sim_alloc (sizeof (struct {}), NULL);",
-                            sname, name, sname
+                            "  struct {} *{} = sim_alloc (sizeof (struct {}), {}_refs);",
+                            sname, name, sname, sname
                         );
                         continue;
                     }
@@ -662,7 +679,10 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 format!("{} ({})", name, a.join(", "))
             }
             Value::ClassDesc(c) => format!("&{}", self.m().classes[*c].desc),
-            Value::NewFrame(st) => format!("sim_alloc (sizeof (struct {}), NULL)", self.m().structs[*st].name),
+            Value::NewFrame(st) => {
+                let n = &self.m().structs[*st].name;
+                format!("sim_alloc (sizeof (struct {}), {}_refs)", n, n)
+            }
             Value::SizeOf(t) => format!("sizeof ({})", self.e.ty(*t)),
             Value::IntList(xs) => {
                 let a: Vec<String> = xs.iter().map(|x| self.val(x, false)).collect();

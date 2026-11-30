@@ -1,0 +1,121 @@
+begin
+   ! Live data in every kind of place a reference can be kept, checked
+     after enough garbage to force many collections;
+   class Node(v); integer v;
+   begin
+      ref(Node) next;
+      text tag;
+   end;
+
+   class Keeper;
+   begin
+      ref(Node) held;
+      text t;
+      integer k;
+      held :- new Node(1000);
+      t :- copy("kept by a detached object");
+      detach;
+      while true do
+      begin
+         ! Only this stack refers to these between resumptions;
+         begin
+            ref(Node) local;
+            text ltext;
+            local :- new Node(k);
+            ltext :- blanks(10);
+            ltext.putint(k);
+            detach;
+            if local.v <> k then outtext("local lost");
+            held.v := held.v + 1;
+            k := k + 1
+         end
+      end
+   end;
+
+   ref(Node) list, x;
+   ref(Node) array keep(1:50);
+   text array texts(1:20);
+   ref(Keeper) kp;
+   integer i, j, sum;
+
+   procedure garbage(n); integer n;
+   begin
+      integer k;
+      ref(Node) g;
+      for k := 1 step 1 until n do
+      begin
+         g :- new Node(k);
+         g.tag :- blanks(40);
+         g.next :- new Node(-k)
+      end
+   end;
+
+   ! A procedure declaring a class, so its frame is on the heap, with a
+     name parameter's thunk over the caller's variable;
+   integer procedure frames(n); name n; integer n;
+   begin
+      class Holder(w); integer w;;
+      ref(Holder) a;
+      integer s;
+      a :- new Holder(n);
+      garbage(2000);
+      s := a.w + n;
+      frames := s
+   end;
+
+   for i := 1 step 1 until 200 do
+   begin
+      x :- new Node(i);
+      x.next :- list;
+      x.tag :- copy("node");
+      list :- x;
+      garbage(50)
+   end;
+   for i := 1 step 1 until 50 do keep(i) :- new Node(i * i);
+   for i := 1 step 1 until 20 do
+   begin
+      texts(i) :- blanks(5);
+      texts(i).putint(i)
+   end;
+   kp :- new Keeper;
+   for i := 1 step 1 until 300 do
+   begin
+      resume(kp);
+      garbage(100)
+   end;
+   j := 7;
+   for i := 1 step 1 until 5 do sum := sum + frames(j);
+
+   x :- list; i := 0;
+   while x =/= none do
+   begin
+      if x.tag <> "node" then outtext("tag lost");
+      i := i + x.v;
+      x :- x.next
+   end;
+   outint(i, 8); outimage;
+   i := 0;
+   for j := 1 step 1 until 50 do i := i + keep(j).v;
+   outint(i, 8); outimage;
+   for j := 1 step 1 until 20 do outtext(texts(j).strip);
+   outimage;
+   outint(kp.held.v, 6); outtext(kp.t); outimage;
+   outint(sum, 6); outimage;
+
+   Simulation begin
+      integer done;
+      Process class Worker(n); integer n;
+      begin
+         integer r;
+         for r := 1 step 1 until 20 do
+         begin
+            garbage(30);
+            hold(n)
+         end;
+         done := done + 1
+      end;
+      for i := 1 step 1 until 30 do activate new Worker(i);
+      hold(1000);
+      outint(done, 4); outimage
+   end
+end

@@ -24,6 +24,8 @@ fn uses_library(text: &[u8]) -> bool {
 const RUNTIME: &[(&str, &str)] = &[
     ("simrt.h", include_str!("../../../runtime/simrt.h")),
     ("simrt.c", include_str!("../../../runtime/simrt.c")),
+    ("simrt-int.h", include_str!("../../../runtime/simrt-int.h")),
+    ("gc.c", include_str!("../../../runtime/gc.c")),
     ("switch.S", include_str!("../../../runtime/switch.S")),
     ("switch-x86_64.S", include_str!("../../../runtime/switch-x86_64.S")),
     ("switch-aarch64.S", include_str!("../../../runtime/switch-aarch64.S")),
@@ -151,19 +153,22 @@ fn run() -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
     let result = (|| {
         let c_path = dir.join(format!("{}.c", module));
+        // The runtime in a directory of its own, clear of the program's name.
+        let rt = dir.join("runtime");
+        std::fs::create_dir(&rt).map_err(|e| e.to_string())?;
         std::fs::write(&c_path, &c).map_err(|e| e.to_string())?;
         for (name, text) in RUNTIME {
-            std::fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+            std::fs::write(rt.join(name), text).map_err(|e| e.to_string())?;
         }
         if o.keep_c {
             std::fs::write(output.with_extension("c"), &c).map_err(|e| e.to_string())?;
         }
         let mut cmd = Command::new(&o.cc);
-        cmd.arg("-std=gnu11").arg(format!("-O{}", o.opt)).arg("-I").arg(&dir);
+        cmd.arg("-std=gnu11").arg(format!("-O{}", o.opt)).arg("-I").arg(&rt);
         if o.debug {
             cmd.arg("-g");
         }
-        cmd.arg("-o").arg(&output).arg(&c_path).arg(dir.join("simrt.c")).arg(dir.join("switch.S")).arg("-lm");
+        cmd.arg("-o").arg(&output).arg(&c_path).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S")).arg("-lm");
         let status = cmd.status().map_err(|e| format!("cannot run {}: {}", o.cc, e))?;
         if !status.success() {
             return Err(format!("{} failed on the generated C", o.cc));

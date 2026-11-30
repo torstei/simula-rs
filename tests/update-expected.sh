@@ -21,7 +21,22 @@ for src in "$dir"/*.sim; do
     fi
     input=/dev/null
     [ -f "$dir/$name.input" ] && input="$dir/$name.input"
-    if (cd "$work" && "./$name") < "$input" > "$dir/$name.expected" 2> "$work/stderr"; then
+    # cim reports its collections on standard output at the end.
+    if (cd "$work" && "./$name") < "$input" > "$work/stdout" 2> "$work/stderr"; then
+        status=0
+    else
+        status=1
+    fi
+    awk '{ line[NR] = $0 }
+         END {
+             n = NR
+             if (n > 0 && line[n] ~ /^[0-9]+ garbage collection\(s\) in .* seconds\.$/) {
+                 n--
+                 if (n > 0 && line[n] == "") n--
+             }
+             for (i = 1; i <= n; i++) print line[i]
+         }' "$work/stdout" > "$dir/$name.expected"
+    if [ $status = 0 ]; then
         rm -f "$dir/$name.stderr"
         echo "updated $name.expected"
     else

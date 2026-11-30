@@ -27,6 +27,14 @@ Useful options:
 | `-g`, `-O LEVEL` | passed to the C compiler |
 | `--keep-c` | keep the generated C next to the executable |
 
+Compiled programs read a few environment variables:
+
+| variable | effect |
+|---|---|
+| `SIMULA_STACK_KB` | size of each detachable object's stack (default 256) |
+| `SIMULA_GC_STATS` | report each garbage collection on standard error |
+| `SIMULA_GC_STRESS` | collect before every allocation, to find missing roots |
+
 ## Layout
 
 | path | contents |
@@ -53,6 +61,9 @@ A program that ends in a run-time error has a `NAME.stderr` with cim's message;
 simc's must name the same source line.  Where cim gets a program wrong, its
 first line says the expected output is written by hand, and the script leaves
 it alone.
+
+`SIMULA_GC_STRESS=1 cargo test` runs the same tests collecting before every
+allocation.
 
 With `CC` naming a cross compiler and `SIMC_TEST_RUNNER` an emulator to run
 the programs under, the same tests check another target; see

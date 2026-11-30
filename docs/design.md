@@ -82,11 +82,19 @@ garbage collector, and the prefix chain indexed by depth, so `in`, `is` and
 
 ### Garbage collection
 
-Boehm GC first, using `GC_set_stackbottom` when switching component stacks.
-Later a non-moving mark-sweep collector, precise for heap objects (the class
-and frame descriptors already carry reference maps) and conservative for
-stacks.  Never moving objects means C code may hold plain pointers between
-calls into Simula.
+A non-moving mark-sweep collector of its own (`runtime/gc.c`), precise for
+the heap and conservative for stacks.  Every block carries a header with its
+kind and, for objects and frames, the reference offsets the class and frame
+descriptors give; arrays are scanned by their element kind.  The stacks
+scanned are the running one, the program's own, and those of components
+reachable from what is marked, so an unreachable detached object is
+collected with its stack.  Small blocks come from size classes in 64 KiB
+chunks, large ones from mappings of their own; a table of chunks recognises
+pointers found on stacks.  A collection runs when the bytes allocated since
+the last one (each component's stack counted at 32 KiB) reach the larger of
+4 MiB and the heap in use after it.  Never moving objects means C code may
+hold plain pointers between calls into Simula, as long as they are also on a
+stack or in an object.
 
 ### Separate compilation
 
