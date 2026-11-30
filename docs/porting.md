@@ -121,6 +121,12 @@ the return address register).
 
 ## What else is system-specific
 
+- **The collector** scans a suspended context's stack from its saved stack
+  pointer up to the top of its stack, and the running stack from its
+  current position; both assume stacks grow down.  Registers of suspended
+  contexts are found because `sim_ctx_switch` pushed them; those of the
+  running context because `__builtin_unwind_init` spills them.
+
 - **Stacks** are mapped with `mmap`, with the lowest page made inaccessible
   by `mprotect` as a guard against overflow (`component_start` in
   `simrt.c`).  The size is 256 KiB unless `SIMULA_STACK_KB` says otherwise.

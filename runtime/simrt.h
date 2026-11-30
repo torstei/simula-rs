@@ -20,6 +20,9 @@ typedef uint8_t sim_char;	/* Latin-1, Simula's character set */
 
 typedef struct sim_class sim_class;
 
+/* Ends a list of reference offsets.  */
+#define SIM_REFS_END UINT32_MAX
+
 enum sim_state
 {
   SIM_ATTACHED,
@@ -45,7 +48,8 @@ struct sim_class
   uint32_t depth;		/* length of the prefix chain */
   const sim_class *const *chain;	/* chain[d]: the prefix at depth d+1 */
   uint32_t size;		/* bytes, including the header */
-  const uint32_t *ref_offsets;	/* where the references are; 0 ends */
+  const uint32_t *ref_offsets;	/* where the references are, past the
+				   header; SIM_REFS_END ends */
   void (*const *vtable) (void);	/* virtual procedures by slot */
   void (*const *bodies) (sim_object *);	/* one per prefix level */
   bool may_detach;
@@ -236,7 +240,9 @@ _Noreturn void sim_name_assign_error (void);
 
 /* ---- Memory ---------------------------------------------------------- */
 
-void *sim_alloc (size_t size, const uint32_t *ref_offsets);	/* zeroed */
+/* A zeroed block, freed by the collector once unreachable; ref_offsets says
+   where its references are (SIM_REFS_END ends the list), NULL if none.  */
+void *sim_alloc (size_t size, const uint32_t *ref_offsets);
 
 /* ---- Errors ----------------------------------------------------------- */
 
