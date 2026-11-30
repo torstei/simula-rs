@@ -1,0 +1,181 @@
+% environment.sim -- Simula's file classes, and the system files sysin and
+% sysout.  simc compiles this module, simenv, with every program, and every
+% program and module imports it: a program runs as if inside
+% inspect sysin do inspect sysout do.
+%
+% Copyright (C) 2026 Torstein Tauno Svendsen
+% SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
+% See EXCEPTION in this directory.
+%
+% The editing and the reading and writing are the runtime's (simrt.c),
+% reached through standard procedures named simenv__...; each file passes
+% its image, by address, and its handle, simenv__h, 0 while closed.
+
+class file(simenv__name); value simenv__name; text simenv__name;
+begin
+   integer simenv__h;
+
+   text procedure filename;
+      filename :- copy(simenv__name);
+
+   boolean procedure isopen;
+      isopen := simenv__h <> 0;
+
+   boolean procedure setaccess(mode); text mode;
+      setaccess := false;
+end;
+
+file class imagefile;
+begin
+   text image;
+
+   procedure setpos(i); integer i;
+      image.setpos(i);
+
+   integer procedure pos;
+      pos := image.pos;
+
+   boolean procedure more;
+      more := image.more;
+
+   integer procedure length;
+      length := image.length;
+end;
+
+imagefile class infile;
+begin
+   boolean procedure open(fileimage); text fileimage;
+   begin
+      if simenv__h = 0 then
+      begin
+         simenv__h := simenv__fileopen(simenv__name, 0);
+         if simenv__h <> 0 then
+         begin
+            image :- fileimage;
+            setpos(length + 1)
+         end
+      end;
+      open := simenv__h <> 0
+   end;
+
+   boolean procedure close;
+   begin
+      if simenv__h <> 0 then
+      begin
+         close := simenv__fileclose(simenv__h);
+         simenv__h := 0;
+         image :- notext
+      end
+   end;
+
+   boolean procedure endfile;
+      endfile := simenv__endfile(simenv__h);
+
+   procedure inimage;
+      simenv__inimage(image, simenv__h);
+
+   character procedure inchar;
+      inchar := simenv__inchar(image, simenv__h);
+
+   boolean procedure lastitem;
+      lastitem := simenv__lastitem(image, simenv__h);
+
+   integer procedure inint;
+      inint := simenv__inint(image, simenv__h);
+
+   real procedure inreal;
+      inreal := simenv__inreal(image, simenv__h);
+
+   text procedure intext(w); integer w;
+      intext :- simenv__intext(image, simenv__h, w);
+end;
+
+imagefile class outfile;
+begin
+   boolean procedure open(fileimage); text fileimage;
+   begin
+      if simenv__h = 0 then
+      begin
+         simenv__h := simenv__fileopen(simenv__name, 1);
+         if simenv__h <> 0 then
+         begin
+            image :- fileimage;
+            image := notext;
+            setpos(1)
+         end
+      end;
+      open := simenv__h <> 0
+   end;
+
+   boolean procedure close;
+   begin
+      if simenv__h <> 0 then
+      begin
+         if pos > 1 then outimage;
+         close := simenv__fileclose(simenv__h);
+         simenv__h := 0;
+         image :- notext
+      end
+   end;
+
+   procedure outimage;
+      simenv__outimage(image, simenv__h);
+
+   procedure breakoutimage;
+      simenv__breakoutimage(image, simenv__h);
+
+   procedure outchar(c); character c;
+      simenv__outchar(image, simenv__h, c);
+
+   procedure outtext(t); text t;
+      simenv__outtext(image, simenv__h, t);
+
+   procedure outint(i, w); integer i, w;
+      simenv__outint(image, simenv__h, i, w);
+
+   procedure outfix(r, n, w); real r; integer n, w;
+      simenv__outfix(image, simenv__h, r, n, w);
+
+   procedure outreal(r, n, w); real r; integer n, w;
+      simenv__outreal(image, simenv__h, r, n, w);
+end;
+
+outfile class printfile;
+begin
+   integer simenv__line, simenv__lines, simenv__spacing;
+
+   integer procedure line;
+      line := simenv__line;
+
+   integer procedure linesperpage(n); integer n;
+   begin
+      linesperpage := simenv__lines;
+      simenv__lines := n
+   end;
+
+   procedure spacing(n); integer n;
+      simenv__spacing := n;
+
+   simenv__lines := 66;
+   simenv__spacing := 1;
+end;
+
+% Makes sysin and sysout, reading from standard input and writing to
+% standard output with images of 80 characters, as in cim.
+procedure simenv__start;
+begin
+   ref(infile) i;
+   ref(printfile) o;
+   i :- new infile("SYSIN");
+   i.simenv__h := simenv__filestd(0);
+   i.image :- blanks(80);
+   i.setpos(81);
+   o :- new printfile("SYSOUT");
+   o.simenv__h := simenv__filestd(1);
+   o.image :- blanks(80);
+   simenv__setsysfiles(i, o)
+end;
+
+% Writes what is left in sysout's image.
+procedure simenv__stop;
+   if sysout.pos > 1 then sysout.outimage;
