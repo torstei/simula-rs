@@ -3,7 +3,7 @@
 
 mod interface;
 
-use interface::{FileLoader, Interface};
+use interface::{FileLoader, Interface, ENVIRONMENT, ENVIRONMENT_SOURCE};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -238,11 +238,24 @@ fn run_cc(o: &Opts, mut cmd: Command) -> Result<(), String> {
     }
 }
 
-/// Links `inputs` with the runtime into an executable.
+/// The environment module, compiled to C.
+fn environment_c() -> Result<String, String> {
+    let file = simc_syntax::SourceFile::new("environment.sim", ENVIRONMENT_SOURCE.as_bytes().to_vec());
+    let unit = simc_syntax::parse_unit(&file).map_err(|d| d.render(&file))?;
+    let simc_syntax::ast::Unit::Module(m) = unit else { unreachable!("the environment is a module") };
+    let mut loader = FileLoader::new(Vec::new());
+    let hir = simc_sema::check(simc_sema::Source::Module(&m), ENVIRONMENT, None, &mut loader).map_err(|d| d.render(&file))?;
+    let sir = simc_sir::lower(&hir, ENVIRONMENT, &file);
+    Ok(simc_backend_c::emit(&sir, &simc_backend_c::Options { line_directives: false }))
+}
+
+/// Links `inputs` with the runtime and the environment into an executable.
 fn link(o: &Opts, scratch: &Scratch, inputs: &[PathBuf], output: &Path) -> Result<(), String> {
     let rt = scratch.runtime();
+    let env = rt.join("simenv.c");
+    std::fs::write(&env, environment_c()?).map_err(|e| e.to_string())?;
     let mut cmd = cc_command(o, scratch);
-    cmd.arg("-o").arg(output).args(inputs).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
+    cmd.arg("-o").arg(output).args(inputs).arg(&env).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
     cmd.args(&o.link).arg("-lm");
     run_cc(o, cmd)
 }

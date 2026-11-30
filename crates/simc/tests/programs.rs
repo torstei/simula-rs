@@ -57,7 +57,8 @@ fn programs_match_cim() {
         let args: Vec<String> = std::fs::read_to_string(src.with_extension("args"))
             .map(|t| t.lines().map(String::from).collect())
             .unwrap_or_default();
-        let run = runner(&exe).args(&args).stdin(stdin).output().unwrap();
+        // In the scratch directory, where files the program writes go.
+        let run = runner(&exe).args(&args).current_dir(&work).stdin(stdin).output().unwrap();
         // Bytes: a text cut in the middle of a UTF-8 character is not UTF-8.
         let expected = std::fs::read(src.with_extension("expected")).unwrap_or_default();
         if run.stdout != expected {

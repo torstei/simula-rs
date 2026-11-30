@@ -1,0 +1,6 @@
+external class base;
+
+base class middle;
+begin
+   integer procedure quad(n); integer n; quad := twice(twice(n));
+end;

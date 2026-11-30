@@ -1,23 +1,12 @@
 //! The standard procedures known to the checker: the system procedures,
-//! the procedures of `sysin` and `sysout` (visible as if the program were
-//! inside `inspect sysin do inspect sysout do`), and the text attributes.
+//! the text attributes, and what the file classes of the environment
+//! (runtime/environment.sim) call in the runtime.  The procedures of
+//! `sysin` and `sysout` are those files' attributes.
 
 use crate::hir::Ty;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Builtin {
-    OutInt,
-    OutReal,
-    OutFix,
-    OutText,
-    OutChar,
-    OutImage,
-    InImage,
-    InInt,
-    InReal,
-    InChar,
-    InText,
-    LastItem,
     Blanks,
     Copy,
     Abs,
@@ -54,6 +43,30 @@ pub enum Builtin {
     /// included, and the address of the C argument vector.
     Argc,
     Argv,
+    /// The system files: objects of the environment's infile and
+    /// printfile, typed by the checker.
+    SysIn,
+    SysOut,
+    // The runtime's file operations, for the environment's file classes;
+    // those taking an image take it by address.
+    FileStd,
+    FileOpen,
+    FileClose,
+    FileOutImage,
+    FileBreakOutImage,
+    FileOutChar,
+    FileOutText,
+    FileOutInt,
+    FileOutFix,
+    FileOutReal,
+    FileInImage,
+    FileEndFile,
+    FileInChar,
+    FileLastItem,
+    FileInInt,
+    FileInReal,
+    FileInText,
+    SetSysFiles,
     // Text attributes; the first argument is the text.
     TLength,
     TPos,
@@ -97,18 +110,6 @@ const V: P = T(Ty::Void);
 impl Builtin {
     pub fn global(name: &str) -> Option<Builtin> {
         Some(match name {
-            "outint" => OutInt,
-            "outreal" => OutReal,
-            "outfix" => OutFix,
-            "outtext" => OutText,
-            "outchar" => OutChar,
-            "outimage" => OutImage,
-            "inimage" => InImage,
-            "inint" => InInt,
-            "inreal" => InReal,
-            "inchar" => InChar,
-            "intext" => InText,
-            "lastitem" => LastItem,
             "blanks" => Blanks,
             "copy" => Copy,
             "abs" => Abs,
@@ -140,6 +141,26 @@ impl Builtin {
             "detach" => Detach,
             "argc" => Argc,
             "argv" => Argv,
+            "sysin" => SysIn,
+            "sysout" => SysOut,
+            "simenv__filestd" => FileStd,
+            "simenv__fileopen" => FileOpen,
+            "simenv__fileclose" => FileClose,
+            "simenv__outimage" => FileOutImage,
+            "simenv__breakoutimage" => FileBreakOutImage,
+            "simenv__outchar" => FileOutChar,
+            "simenv__outtext" => FileOutText,
+            "simenv__outint" => FileOutInt,
+            "simenv__outfix" => FileOutFix,
+            "simenv__outreal" => FileOutReal,
+            "simenv__inimage" => FileInImage,
+            "simenv__endfile" => FileEndFile,
+            "simenv__inchar" => FileInChar,
+            "simenv__lastitem" => FileLastItem,
+            "simenv__inint" => FileInInt,
+            "simenv__inreal" => FileInReal,
+            "simenv__intext" => FileInText,
+            "simenv__setsysfiles" => SetSysFiles,
             "resume" => Resume,
             "call" => Call,
             _ => return None,
@@ -172,16 +193,6 @@ impl Builtin {
     /// result type.
     pub fn signature(self) -> (&'static [P], P) {
         match self {
-            OutInt => (&[I, I], V),
-            OutReal | OutFix => (&[R, I, I], V),
-            OutText => (&[X], V),
-            OutChar => (&[C], V),
-            OutImage | InImage => (&[], V),
-            InInt => (&[], I),
-            InReal => (&[], R),
-            InChar => (&[], C),
-            InText => (&[I], X),
-            LastItem => (&[], B),
             Blanks => (&[I], X),
             Copy | Upcase | Lowcase => (&[X], X),
             Abs => (&[Arith], Arith),
@@ -207,6 +218,22 @@ impl Builtin {
             TGetReal => (&[], R),
             Detach => (&[], V),
             Argc | Argv => (&[], I),
+            SysIn | SysOut => (&[], V),
+            FileStd => (&[I], I),
+            FileOpen => (&[X, I], I),
+            FileClose => (&[I], B),
+            FileOutImage | FileBreakOutImage | FileInImage => (&[X, I], V),
+            FileOutChar => (&[X, I, C], V),
+            FileOutText => (&[X, I, X], V),
+            FileOutInt => (&[X, I, I, I], V),
+            FileOutFix | FileOutReal => (&[X, I, R, I, I], V),
+            FileEndFile => (&[I], B),
+            FileInChar => (&[X, I], C),
+            FileLastItem => (&[X, I], B),
+            FileInInt => (&[X, I], I),
+            FileInReal => (&[X, I], R),
+            FileInText => (&[X, I, I], X),
+            SetSysFiles => (&[AnyRef, AnyRef], V),
             Resume | Call => (&[AnyRef], V),
         }
     }

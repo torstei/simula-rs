@@ -99,6 +99,10 @@ pub enum ScopeKind {
     /// The top level of a separately compiled module: its class and
     /// procedure declarations, which have no enclosing frame.
     Module(ModuleId),
+    /// Around every program and module, as if they were inside `inspect
+    /// sysin do inspect sysout do`: the attributes of `class`, those of
+    /// sysout's if `out`, else sysin's.
+    SysFile { class: ClassId, out: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,6 +292,10 @@ pub struct Hir {
     /// Whether a module is compiled rather than a program; `main` is then
     /// its top-level scope, and `main_body` empty.
     pub is_module: bool,
+    /// The environment's procedures making the system files and writing
+    /// what is left in sysout, called at the start and end of a program.
+    pub sys_start: Option<ProcId>,
+    pub sys_stop: Option<ProcId>,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
     /// Declared arrays in declaration order; each is created when its
@@ -340,9 +348,10 @@ impl Hir {
     /// The unit lexically enclosing unit `u`, or `None` at the main block.
     pub fn parent_unit(&self, u: ScopeId) -> Option<ScopeId> {
         let p = self.scopes[u].parent?;
-        match self.scopes[p].kind {
+        let pu = self.scopes[p].unit;
+        match self.scopes[pu].kind {
             ScopeKind::System => None,
-            _ => Some(self.scopes[p].unit),
+            _ => Some(pu),
         }
     }
 

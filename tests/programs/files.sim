@@ -1,0 +1,57 @@
+begin
+   ref(outfile) out;
+   ref(infile) inp;
+   text line;
+   integer i, sum;
+   real r;
+   character c;
+
+   ! Writing a file, then reading it back;
+   out :- new outfile("files-test.txt");
+   if out.isopen then outtext("open before open?") else outtext("closed at first");
+   outimage;
+   if out.open(blanks(40)) then outtext("opened "); outtext(out.filename); outimage;
+   out.outtext("numbers"); out.outimage;
+   for i := 1 step 1 until 5 do out.outint(i * i, 4);
+   out.outimage;
+   out.outfix(3.25, 2, 8); out.outreal(1.5, 3, 12);
+   out.outimage;
+   out.outtext("a line left in the image");
+   if out.close then outtext("closed"); outimage;
+
+   inp :- new infile("files-test.txt");
+   if not inp.open(blanks(40)) then outtext("cannot open");
+   inp.inimage;
+   outtext("["); outtext(inp.image.strip); outtext("]"); outimage;
+   inp.inimage;
+   for i := 1 step 1 until 5 do sum := sum + inp.inint;
+   outint(sum, 5); outimage;
+   r := inp.inreal; outfix(r, 2, 8); outfix(inp.inreal, 3, 8); outimage;
+   inp.inimage;
+   c := inp.inchar;
+   line :- inp.intext(5);
+   outchar(c); outtext(line); outint(inp.pos, 4); outimage;
+   inp.setpos(1);
+   outtext(inp.image.sub(inp.pos, 6)); outint(inp.length, 4); outimage;
+   if inp.lastitem then outtext("no more items") else outtext("more items");
+   outimage;
+   inp.inimage;
+   if inp.endfile then outtext("end of file"); outimage;
+   inp.close;
+
+   if not new infile("no-such-file.txt").open(blanks(10)) then outtext("open fails");
+   outimage;
+
+   ! sysin, from the program's .input file;
+   outint(inint, 4); outint(inint, 4);
+   outfix(inreal, 2, 8); outimage;
+   inimage;
+   outtext("["); outtext(sysin.image.strip); outtext("]"); outimage;
+   if lastitem then outtext("sysin at the end"); outimage;
+
+   ! sysout as an object;
+   sysout.outtext("via sysout"); outint(sysout.pos, 4); outimage;
+   outtext("abc"); sysout.setpos(2); outtext("X"); outimage;
+   outtext("prompt> "); breakoutimage; outtext("after the break"); outimage;
+   inspect sysout do begin outtext("inspected sysout"); outimage end
+end

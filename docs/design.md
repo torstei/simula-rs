@@ -146,7 +146,14 @@ Rust runtime to carry.  SIMSET and SIMULATION are written in Simula
 names them, so their prefixed blocks may stand at any depth; their code
 carries no line numbers of its own, so a run-time error in it names the
 program's line that called it.  Activation statements call a procedure of
-SIMULATION.  File I/O, `sysin`/`sysout` and the text procedures are in C.
+SIMULATION.  The file classes are a module written in Simula as well
+(`runtime/environment.sim`), which every program and module imports
+implicitly and which is compiled with every program; they keep an image and
+a handle, and the reading, writing and editing are in C, as are the text
+procedures.  `sysin` and `sysout` are objects of its classes, made at the
+start of the program, and two scopes around every program and module stand
+for `inspect sysin do inspect sysout do`, so that a module's `outtext` writes
+to the same `sysout` as the program's.
 
 ## The intermediate form (SIR)
 

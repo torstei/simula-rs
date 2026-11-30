@@ -1,0 +1,45 @@
+begin
+   text field, t;
+   text array cells(1:2);
+   integer calls;
+
+   class Holder; begin text buf; buf :- blanks(8) end;
+   ref(Holder) h;
+
+   text procedure middle(s); text s;
+   begin
+      calls := calls + 1;
+      middle :- s.sub(3, 4)
+   end;
+
+   ! Right-justify t in field, as simula-libs' utilities does;
+   procedure rjust(field, t); text field, t;
+   begin
+      field := notext;
+      field.sub(field.length - t.length + 1, t.length) := t
+   end;
+
+   field :- blanks(10);
+   rjust(field, "42");
+   outtext("["); outtext(field); outtext("]"); outimage;
+
+   t :- copy("abcdefgh");
+   middle(t) := "WXYZ";
+   outtext(t); outint(calls, 3); outimage;
+   t.sub(1, 2) := "!";
+   outtext(t); outimage;
+   t.main := "main";
+   outtext(t); outimage;
+
+   cells(1) :- blanks(6); cells(2) :- copy("123456");
+   cells(1).sub(2, 3) := cells(2).sub(4, 3);
+   outtext("["); outtext(cells(1)); outtext("]"); outimage;
+
+   h :- new Holder;
+   h.buf.sub(5, 4) := "tail";
+   outtext("["); outtext(h.buf); outtext("]"); outimage;
+
+   t :- copy("x  y  ");
+   t.strip := "ab";
+   outtext("["); outtext(t); outtext("]"); outimage
+end

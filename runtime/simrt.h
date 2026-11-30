@@ -146,21 +146,41 @@ void sim_t_putreal (sim_text *t, sim_real r, sim_int n);
 sim_int sim_t_getint (sim_text *t);
 sim_real sim_t_getreal (sim_text *t);
 
-/* ---- sysout and sysin ----------------------------------------------- */
+/* ---- Files ------------------------------------------------------------- */
 
-void sim_outint (sim_int i, sim_int w);
-void sim_outreal (sim_real r, sim_int n, sim_int w);
-void sim_outfix (sim_real r, sim_int n, sim_int w);
-void sim_outtext (sim_text t);
-void sim_outchar (sim_char c);
-void sim_outimage (void);
+/* What the file classes of the environment (environment.sim) call.  A file
+   has an image, a text whose pos is the file's position, and a handle,
+   0 while closed.  */
+enum sim_file_kind
+{
+  SIM_INFILE,
+  SIM_OUTFILE
+};
 
-void sim_inimage (void);
-bool sim_lastitem (void);
-sim_int sim_inint (void);
-sim_real sim_inreal (void);
-sim_char sim_inchar (void);
-sim_text sim_intext (sim_int n);
+sim_int sim_file_std (sim_int kind);	/* stdin or stdout */
+sim_int sim_file_open (sim_text name, sim_int kind);	/* 0 if it cannot */
+bool sim_file_close (sim_int h);
+
+void sim_file_outimage (sim_text *img, sim_int h);
+void sim_file_breakoutimage (sim_text *img, sim_int h);
+void sim_file_outchar (sim_text *img, sim_int h, sim_char c);
+void sim_file_outtext (sim_text *img, sim_int h, sim_text t);
+void sim_file_outint (sim_text *img, sim_int h, sim_int i, sim_int w);
+void sim_file_outfix (sim_text *img, sim_int h, sim_real r, sim_int n, sim_int w);
+void sim_file_outreal (sim_text *img, sim_int h, sim_real r, sim_int n, sim_int w);
+
+void sim_file_inimage (sim_text *img, sim_int h);
+bool sim_file_endfile (sim_int h);
+sim_char sim_file_inchar (sim_text *img, sim_int h);
+bool sim_file_lastitem (sim_text *img, sim_int h);
+sim_int sim_file_inint (sim_text *img, sim_int h);
+sim_real sim_file_inreal (sim_text *img, sim_int h);
+sim_text sim_file_intext (sim_text *img, sim_int h, sim_int n);
+
+/* The objects sysin and sysout, made by the environment at the start.  */
+void sim_set_sysfiles (void *in, void *out);
+void *sim_sysin (void);
+void *sim_sysout (void);
 
 /* ---- Arithmetic ------------------------------------------------------ */
 

@@ -56,9 +56,20 @@ compiled against and a hash of all that.  The interface is written next to
 the object file unless `-J` says otherwise, and found in the current
 directory or a directory given with `-I`; it is rewritten only when the
 module has changed, so build tools rebuild only what depends on a real
-change.  A program is linked with the object files of the modules it
-imports, directly or not.  Importing a module compiled against an older
-version of another is an error, naming the module to compile again.
+change.  As in cim, importing a module also makes visible what it imports.
+A program is linked with the object files of the modules it imports,
+directly or not.  Importing a module compiled against an older version of
+another is an error, naming the module to compile again.
+
+### Files
+
+The file classes `file`, `imagefile`, `infile`, `outfile` and `printfile` are
+written in Simula (`runtime/environment.sim`), the reading, writing and
+editing being the runtime's, and `sysin` and `sysout` are objects of
+`infile` and `printfile`, reading standard input and writing standard output
+with images of 80 characters.  A program and a module run as if inside
+`inspect sysin do inspect sysout do`, so `outtext(t)` is `sysout.outtext(t)`.
+`directfile` and the byte files are not there yet.
 
 ### Calling C
 

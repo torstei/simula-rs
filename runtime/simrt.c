@@ -621,53 +621,119 @@ sim_t_getreal (sim_text *t)
   return v;
 }
 
-/* ---- sysout ------------------------------------------------------------ */
+/* ---- Files ------------------------------------------------------------- */
 
-static sim_char out_image[IMAGE_LENGTH];
-static uint32_t out_pos = 1;
+/* The file classes of the environment (environment.sim) keep an image, a
+   text whose pos is the file's position, and a handle to one of these.  */
+typedef struct sim_file
+{
+  FILE *fp;
+  bool endfile;
+  bool std;			/* stdin or stdout, never closed */
+} sim_file;
+
+static sim_file *
+file_of (sim_int h, const char *who)
+{
+  if (!h)
+    sim_error ("%s: the file is not open", who);
+  return (sim_file *) (intptr_t) h;
+}
+
+static sim_int
+new_file (FILE *fp, bool std)
+{
+  sim_file *f = malloc (sizeof *f);
+  if (!f)
+    sim_error ("out of memory");
+  f->fp = fp;
+  f->endfile = false;
+  f->std = std;
+  return (sim_int) (intptr_t) f;
+}
+
+sim_int
+sim_file_std (sim_int kind)
+{
+  return new_file (kind == SIM_INFILE ? stdin : stdout, true);
+}
+
+sim_int
+sim_file_open (sim_text name, sim_int kind)
+{
+  char *path = sim_text_cstr (name);
+  FILE *fp = fopen (path, kind == SIM_INFILE ? "r" : "w");
+  free (path);
+  return fp ? new_file (fp, false) : 0;
+}
+
+bool
+sim_file_close (sim_int h)
+{
+  sim_file *f = file_of (h, "close");
+  bool ok = f->std ? fflush (f->fp) == 0 : fclose (f->fp) == 0;
+  free (f);
+  return ok;
+}
+
+/* Output: the image is written up to its last non-blank character.  */
 
 void
-sim_outimage (void)
+sim_file_outimage (sim_text *img, sim_int h)
 {
-  uint32_t n = IMAGE_LENGTH;
-  while (n > 0 && out_image[n - 1] == ' ')
+  sim_file *f = file_of (h, "outimage");
+  uint32_t n = img->length;
+  sim_char *c = chars (*img);
+  while (n > 0 && c[n - 1] == ' ')
     n--;
-  fwrite (out_image, 1, n, stdout);
-  fputc ('\n', stdout);
-  memset (out_image, ' ', IMAGE_LENGTH);
-  out_pos = 1;
+  fwrite (c, 1, n, f->fp);
+  fputc ('\n', f->fp);
+  memset (c, ' ', img->length);
+  img->pos = 1;
+}
+
+/* The image up to the position, without ending the line.  */
+void
+sim_file_breakoutimage (sim_text *img, sim_int h)
+{
+  sim_file *f = file_of (h, "breakoutimage");
+  sim_char *c = chars (*img);
+  fwrite (c, 1, img->pos - 1, f->fp);
+  fflush (f->fp);
+  memset (c, ' ', img->length);
+  img->pos = 1;
 }
 
 void
-sim_outchar (sim_char c)
+sim_file_outchar (sim_text *img, sim_int h, sim_char c)
 {
-  if (out_pos > IMAGE_LENGTH)
-    sim_outimage ();
-  out_image[out_pos++ - 1] = c;
+  if (img->pos > img->length)
+    sim_file_outimage (img, h);
+  chars (*img)[img->pos++ - 1] = c;
 }
 
 void
-sim_outtext (sim_text t)
+sim_file_outtext (sim_text *img, sim_int h, sim_text t)
 {
-  if (out_pos > 1 && t.length > IMAGE_LENGTH - out_pos + 1)
-    sim_outimage ();
+  if (img->pos > 1 && t.length > img->length - img->pos + 1)
+    sim_file_outimage (img, h);
   for (uint32_t i = 0; i < t.length; i++)
-    sim_outchar (chars (t)[i]);
+    sim_file_outchar (img, h, chars (t)[i]);
 }
 
 /* Places s in a field of width w: right-justified for w > 0, left for
    w < 0, exactly as long as s for w = 0.  */
 static void
-out_field (const char *s, sim_int w, const char *who)
+out_field (sim_text *img, sim_int h, const char *s, sim_int w, const char *who)
 {
   sim_int l = strlen (s);
   sim_int width = w == 0 ? l : w < 0 ? -w : w;
   sim_char *f;
-  if (width > IMAGE_LENGTH)
+  if (width > img->length)
     sim_error ("%s: field width %lld is wider than the image", who, (long long) width);
-  if (out_pos + width - 1 > IMAGE_LENGTH)
-    sim_outimage ();
-  f = out_image + out_pos - 1;
+  if (img->pos + width - 1 > img->length)
+    sim_file_outimage (img, h);
+  f = chars (*img) + img->pos - 1;
   if (l > width)
     {
       sim_warning ("%s: text object too short", who);
@@ -683,125 +749,144 @@ out_field (const char *s, sim_int w, const char *who)
       memcpy (f, s, l);
       memset (f + l, ' ', width - l);
     }
-  out_pos += width;
+  img->pos += width;
 }
 
 void
-sim_outint (sim_int i, sim_int w)
+sim_file_outint (sim_text *img, sim_int h, sim_int i, sim_int w)
 {
   char buf[NUMBUF];
   fmt_int (buf, i);
-  out_field (buf, w, "outint");
+  out_field (img, h, buf, w, "outint");
 }
 
 void
-sim_outfix (sim_real r, sim_int n, sim_int w)
+sim_file_outfix (sim_text *img, sim_int h, sim_real r, sim_int n, sim_int w)
 {
   char buf[NUMBUF];
   fmt_fix (buf, r, n, "outfix");
-  out_field (buf, w, "outfix");
+  out_field (img, h, buf, w, "outfix");
 }
 
 void
-sim_outreal (sim_real r, sim_int n, sim_int w)
+sim_file_outreal (sim_text *img, sim_int h, sim_real r, sim_int n, sim_int w)
 {
   char buf[NUMBUF];
   fmt_real (buf, r, n, "outreal");
-  out_field (buf, w, "outreal");
+  out_field (img, h, buf, w, "outreal");
 }
 
-/* ---- sysin -------------------------------------------------------------- */
-
-static sim_char in_image[IMAGE_LENGTH];
-static uint32_t in_pos = IMAGE_LENGTH + 1;
-static bool in_endfile = false;
+/* Input: inimage reads the next line into the image, blank-padded; at the
+   end of the file it sets endfile and puts !25! first.  */
 
 void
-sim_inimage (void)
+sim_file_inimage (sim_text *img, sim_int h)
 {
-  int c;
+  sim_file *f = file_of (h, "inimage");
+  sim_char *c = chars (*img);
   uint32_t n = 0;
-  if (in_endfile)
+  int ch;
+  if (f->endfile)
     sim_error ("inimage: end of file");
-  memset (in_image, ' ', IMAGE_LENGTH);
-  c = getchar ();
-  if (c == EOF)
+  memset (c, ' ', img->length);
+  img->pos = 1;
+  ch = getc (f->fp);
+  if (ch == EOF)
     {
-      in_endfile = true;
-      in_image[0] = 25;		/* !25!, the end-of-file mark */
-      in_pos = 1;
+      f->endfile = true;
+      if (img->length)
+	c[0] = 25;
       return;
     }
-  while (c != EOF && c != '\n')
+  while (ch != EOF && ch != '\n')
     {
-      if (n >= IMAGE_LENGTH)
+      if (n >= img->length)
 	sim_error ("inimage: line longer than the image");
-      in_image[n++] = c;
-      c = getchar ();
+      c[n++] = ch;
+      ch = getc (f->fp);
     }
-  in_pos = 1;
-}
-
-sim_char
-sim_inchar (void)
-{
-  if (in_pos > IMAGE_LENGTH)
-    sim_inimage ();
-  return in_image[in_pos++ - 1];
 }
 
 bool
-sim_lastitem (void)
+sim_file_endfile (sim_int h)
 {
+  return h ? file_of (h, "endfile")->endfile : true;
+}
+
+sim_char
+sim_file_inchar (sim_text *img, sim_int h)
+{
+  if (img->pos > img->length)
+    sim_file_inimage (img, h);
+  return chars (*img)[img->pos++ - 1];
+}
+
+bool
+sim_file_lastitem (sim_text *img, sim_int h)
+{
+  sim_file *f = file_of (h, "lastitem");
   for (;;)
     {
-      if (in_endfile)
+      if (f->endfile)
 	return true;
-      if (in_pos > IMAGE_LENGTH)
-	sim_inimage ();
-      else if (in_image[in_pos - 1] == ' ' || in_image[in_pos - 1] == '\t')
-	in_pos++;
+      if (img->pos > img->length)
+	sim_file_inimage (img, h);
+      else if (chars (*img)[img->pos - 1] == ' ' || chars (*img)[img->pos - 1] == '\t')
+	img->pos++;
       else
-	return in_endfile;
+	return f->endfile;
     }
 }
 
 static void
-in_number (bool real, sim_int *iv, sim_real *rv, const char *who)
+in_number (sim_text *img, sim_int h, bool real, sim_int *iv, sim_real *rv, const char *who)
 {
   uint32_t i;
-  if (sim_lastitem ())
+  if (sim_file_lastitem (img, h))
     sim_error ("%s: end of file", who);
-  i = in_pos - 1;
-  if (!scan_number (in_image, IMAGE_LENGTH, &i, real, iv, rv))
+  i = img->pos - 1;
+  if (!scan_number (chars (*img), img->length, &i, real, iv, rv))
     sim_error ("%s: no number item found", who);
-  in_pos = i + 1;
+  img->pos = i + 1;
 }
 
 sim_int
-sim_inint (void)
+sim_file_inint (sim_text *img, sim_int h)
 {
   sim_int v = 0;
-  in_number (false, &v, NULL, "inint");
+  in_number (img, h, false, &v, NULL, "inint");
   return v;
 }
 
 sim_real
-sim_inreal (void)
+sim_file_inreal (sim_text *img, sim_int h)
 {
   sim_real v = 0;
-  in_number (true, NULL, &v, "inreal");
+  in_number (img, h, true, NULL, &v, "inreal");
   return v;
 }
 
 sim_text
-sim_intext (sim_int n)
+sim_file_intext (sim_text *img, sim_int h, sim_int n)
 {
   sim_text t = sim_blanks (n);
   for (sim_int i = 0; i < n; i++)
-    chars (t)[i] = sim_inchar ();
+    chars (t)[i] = sim_file_inchar (img, h);
   return t;
 }
+
+/* The system files, and what is to happen at the end of the program.  */
+static void *sysin_obj, *sysout_obj;
+
+void
+sim_set_sysfiles (void *in, void *out)
+{
+  sysin_obj = in;
+  sysout_obj = out;
+}
+
+void *sim_sysin (void) { return sysin_obj; }
+void *sim_sysout (void) { return sysout_obj; }
 
 /* ---- Arithmetic ------------------------------------------------------ */
 
@@ -1474,7 +1559,6 @@ sim_init (int argc, char **argv)
       slash = strrchr (argv[0], '/');
       program_name = slash ? slash + 1 : argv[0];
     }
-  memset (out_image, ' ', IMAGE_LENGTH);
 }
 
 int
@@ -1482,8 +1566,6 @@ sim_main (void (*main_block) (void))
 {
   sim_main_stack_top = __builtin_frame_address (0);
   main_block ();
-  if (out_pos > 1)
-    sim_outimage ();
   fflush (stdout);
   return 0;
 }

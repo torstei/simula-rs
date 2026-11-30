@@ -11,6 +11,10 @@ use simc_syntax::ast::{self, AssignOp, BinOp, Mode, ParamSpec, TypeSpec, UnOp};
 use simc_syntax::{Diagnostic, Diagnostics, Span};
 use std::collections::{HashMap, HashSet};
 
+/// The module of the file classes and system files, which every program
+/// and module imports.
+const ENVIRONMENT: &str = "simenv";
+
 /// The procedure of SIMULATION that activation statements call.
 const ACTIVATE: &str = "simulation__activate";
 
@@ -49,6 +53,8 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
             sigs: Vec::new(),
             modules: Vec::new(),
             is_module: matches!(src, Source::Module(_)),
+            sys_start: None,
+            sys_stop: None,
             main: 0,
             main_body: Vec::new(),
             arrays: Vec::new(),
@@ -60,6 +66,8 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
         loader,
         loaded: HashMap::new(),
         expected: HashMap::new(),
+        top: 0,
+        sys_classes: None,
         virtual_sig_known: HashSet::new(),
         library: library.is_some(),
         protected: HashMap::new(),
@@ -67,23 +75,33 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
         const_values: HashMap::new(),
         const_inits: HashMap::new(),
     };
-    let system = c.new_scope(ScopeKind::System, None, false);
+    c.new_scope(ScopeKind::System, None, false);
+    // Module 0 is the one compiled; its scope follows.
+    c.hir.modules.push(ModuleInfo { name: name.to_string(), hash: String::new(), scope: 0 });
+    let is_env = matches!(src, Source::Module(_)) && name == ENVIRONMENT;
+    if !is_env {
+        c.environment();
+    }
+    let top = c.top;
     let prog = match src {
         Source::Program(p) => p,
         Source::Module(m) => {
-            let scope = c.new_scope(ScopeKind::Module(0), Some(system), false);
-            c.hir.modules.push(ModuleInfo { name: name.to_string(), hash: String::new(), scope });
+            let scope = c.new_scope(ScopeKind::Module(0), Some(top), false);
+            c.hir.modules[0].scope = scope;
             c.hir.main = scope;
             let mut work = Work::default();
             c.declare(scope, &m.decls, &mut work);
             c.resolve(work.var_types.as_slice(), &work);
+            if is_env {
+                c.system_files(scope);
+            }
             c.check_bodies(&work);
             return if c.diags.is_empty() { Ok(c.hir) } else { Err(c.diags) };
         }
     };
-    let main = c.new_scope(ScopeKind::Main, Some(system), false);
+    let main = c.new_scope(ScopeKind::Main, Some(top), false);
     c.hir.main = main;
-    c.hir.modules.push(ModuleInfo { name: name.to_string(), hash: String::new(), scope: main });
+    c.hir.modules[0].scope = main;
     let body = if let Some(lib) = library {
         // The system classes are declared in the outermost block, the
         // program a block inside it.
@@ -127,6 +145,12 @@ struct Checker<'l> {
     /// The hash each module not yet loaded must have, and the module
     /// compiled against it.
     expected: HashMap<String, (String, String)>,
+    /// The scope enclosing programs and modules: inside the implicit
+    /// inspection of sysin and sysout, once the environment is imported.
+    top: ScopeId,
+    /// The environment's infile and printfile, the classes of sysin and
+    /// sysout.
+    sys_classes: Option<(ClassId, ClassId)>,
     /// Virtuals whose parameters are settled, by an `is` clause or by the
     /// first matching declaration.
     virtual_sig_known: HashSet<VirtId>,
@@ -171,7 +195,7 @@ impl Checker<'_> {
     fn new_scope(&mut self, kind: ScopeKind, parent: Option<ScopeId>, own_unit: bool) -> ScopeId {
         let id = self.hir.scopes.len();
         let (unit, func) = match kind {
-            ScopeKind::Block | ScopeKind::Connect { .. } => {
+            ScopeKind::Block | ScopeKind::Connect { .. } | ScopeKind::SysFile { .. } => {
                 let p = &self.hir.scopes[parent.unwrap()];
                 (if own_unit { id } else { p.unit }, p.func)
             }
@@ -282,6 +306,11 @@ impl Checker<'_> {
                         match self.import(id) {
                             Ok(m) => {
                                 for (n, b) in self.module_names(m) {
+                                    // Imported both directly and through
+                                    // another module: the same declaration.
+                                    if self.hir.scopes[scope].names.get(&n) == Some(&b) {
+                                        continue;
+                                    }
                                     self.bind(scope, &ast::Ident { name: n, span: id.span }, b);
                                 }
                             }
@@ -403,6 +432,45 @@ impl Checker<'_> {
         }
     }
 
+    /// Imports the environment: its file classes become visible everywhere,
+    /// and programs and modules go inside `inspect sysin do inspect sysout
+    /// do`.
+    fn environment(&mut self) {
+        let id = ast::Ident { name: ENVIRONMENT.into(), span: Span::default() };
+        let m = match self.import(&id) {
+            Ok(m) => m,
+            Err(d) => {
+                self.diags.push(d);
+                return;
+            }
+        };
+        for (n, b) in self.module_names(m) {
+            self.hir.scopes[0].names.insert(n, b);
+        }
+        let Some((infile, printfile)) = self.sys_classes else { return };
+        let sysin = self.new_scope(ScopeKind::SysFile { class: infile, out: false }, Some(0), false);
+        self.top = self.new_scope(ScopeKind::SysFile { class: printfile, out: true }, Some(sysin), false);
+        let scope = self.hir.modules[m].scope;
+        let proc_named = |c: &Self, n: &str| match c.hir.scopes[scope].names.get(n) {
+            Some(Binding::Proc(p)) => Some(*p),
+            _ => None,
+        };
+        self.hir.sys_start = proc_named(self, "simenv__start");
+        self.hir.sys_stop = proc_named(self, "simenv__stop");
+    }
+
+    /// Notes the environment's infile and printfile, declared in `scope`,
+    /// as the classes of sysin and sysout.
+    fn system_files(&mut self, scope: ScopeId) {
+        let class_named = |c: &Self, n: &str| match c.hir.scopes[scope].names.get(n) {
+            Some(Binding::Class(k)) => Some(*k),
+            _ => None,
+        };
+        if let (Some(i), Some(o)) = (class_named(self, "infile"), class_named(self, "printfile")) {
+            self.sys_classes = Some((i, o));
+        }
+    }
+
     /// The module an external declaration names, loaded and checked the
     /// first time it is named.
     fn import(&mut self, id: &ast::Ident) -> CResult<ModuleId> {
@@ -427,31 +495,30 @@ impl Checker<'_> {
             }
         }
         let m = self.hir.modules.len();
-        let system = 0;
-        let scope = self.new_scope(ScopeKind::Module(m), Some(system), false);
+        let scope = self.new_scope(ScopeKind::Module(m), Some(self.top), false);
         self.hir.modules.push(ModuleInfo { name: lm.name.clone(), hash: lm.hash.clone(), scope });
         self.loaded.insert(lm.name.clone(), m);
         let saved = std::mem::replace(&mut self.cur_module, m);
         let mut work = Work::default();
         self.declare(scope, &lm.decls.decls, &mut work);
         self.resolve(work.var_types.as_slice(), &work);
+        if lm.name == ENVIRONMENT {
+            self.system_files(scope);
+        }
         self.check_bodies(&work);
         self.cur_module = saved;
         Ok(m)
     }
 
-    /// The classes and procedures a module itself declares, which an
-    /// external declaration of it makes visible.
+    /// The classes and procedures an external declaration of a module makes
+    /// visible: those it declares and, as in cim, those of the modules it
+    /// imports.
     fn module_names(&self, m: ModuleId) -> Vec<(String, Binding)> {
         let scope = self.hir.modules[m].scope;
         let mut own: Vec<(String, Binding)> = self.hir.scopes[scope]
             .names
             .iter()
-            .filter(|(_, b)| match b {
-                Binding::Proc(p) => self.hir.procs[*p].parent == scope,
-                Binding::Class(c) => self.hir.classes[*c].parent == scope,
-                _ => false,
-            })
+            .filter(|(_, b)| matches!(b, Binding::Proc(_) | Binding::Class(_)))
             .map(|(n, b)| (n.clone(), *b))
             .collect();
         own.sort_by(|a, b| a.0.cmp(&b.0));
@@ -947,19 +1014,7 @@ impl Checker<'_> {
                 let Some((b, found)) = self.lookup(scope, &id.name) else {
                     return err(id.span, format!("'{}' is not declared", id.name));
                 };
-                let obj = match self.hir.scopes[found].kind {
-                    ScopeKind::Connect { class, var } => {
-                        let vt = self.hir.vars[var].ty;
-                        let mut o = Self::mk(ExprKind::Var { var, via: self.hir.unit(found) }, vt, e.span);
-                        if let Ty::Ref(Some(stat)) = vt {
-                            if !self.hir.is_subclass(stat, class) {
-                                o = Self::mk(ExprKind::Qua { obj: Box::new(o), class }, Ty::Ref(Some(class)), e.span);
-                            }
-                        }
-                        Some(Box::new(o))
-                    }
-                    _ => None,
-                };
+                let obj = self.connected_object(found, e.span).map(|(o, _)| Box::new(o));
                 (id, b, found, obj)
             }
             ast::ExprKind::Dot { obj, attr } => {
@@ -1102,7 +1157,7 @@ impl Checker<'_> {
                         return Some((b, id));
                     }
                 }
-                ScopeKind::Connect { class, .. } => {
+                ScopeKind::Connect { class, .. } | ScopeKind::SysFile { class, .. } => {
                     if let Some(b) = self.lookup_attr(class, name, Some(scope)) {
                         return Some((b, id));
                     }
@@ -1412,7 +1467,7 @@ impl Checker<'_> {
     }
 
     fn assign(&mut self, scope: ScopeId, targets: &[ast::Expr], op: AssignOp, value: &ast::Expr) -> CResult<StmtKind> {
-        let targets: Vec<Expr> = targets.iter().map(|t| self.lvalue(scope, t)).collect::<CResult<_>>()?;
+        let targets: Vec<Expr> = targets.iter().map(|t| self.target(scope, t, op)).collect::<CResult<_>>()?;
         for t in &targets {
             match (op, t.ty) {
                 (AssignOp::Value, Ty::Ref(_)) => return err(t.span, "use ':-' to assign references"),
@@ -1577,6 +1632,19 @@ impl Checker<'_> {
             _ if matches!(x.ty, Ty::Proc(_)) => err(e.span, "a procedure cannot be assigned to"),
             ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::NameParam { .. } => Ok(x),
             _ => err(e.span, "this cannot be assigned to"),
+        }
+    }
+
+    /// The target of an assignment: something that can be assigned to, or
+    /// for a text value assignment any text expression, whose characters
+    /// get the value.
+    fn target(&mut self, scope: ScopeId, e: &ast::Expr, op: AssignOp) -> CResult<Expr> {
+        match self.lvalue(scope, e) {
+            Err(d) if op == AssignOp::Value => match self.expr(scope, e) {
+                Ok(x) if x.ty == Ty::Text => Ok(x),
+                _ => Err(d),
+            },
+            r => r,
         }
     }
 
@@ -1851,8 +1919,8 @@ impl Checker<'_> {
             return err(id.span, msg);
         };
         let via = self.hir.unit(found);
-        if let ScopeKind::Connect { class, var } = self.hir.scopes[found].kind {
-            return self.connected(scope, b, class, var, via, args, id, span);
+        if let Some((obj, _)) = self.connected_object(found, span) {
+            return self.connected(scope, b, obj, args, id, span);
         }
         match b {
             Binding::Var(v) if matches!(self.hir.vars[v].ty, Ty::Proc(_)) => {
@@ -1898,26 +1966,31 @@ impl Checker<'_> {
         }
     }
 
-    /// An attribute of the object inspected in a connection scope.
-    #[allow(clippy::too_many_arguments)]
-    fn connected(
-        &mut self,
-        scope: ScopeId,
-        b: Binding,
-        class: ClassId,
-        var: VarId,
-        via: ScopeId,
-        args: &[ast::Expr],
-        id: &ast::Ident,
-        span: Span,
-    ) -> CResult<Expr> {
-        let vt = self.hir.vars[var].ty;
-        let mut obj = Self::mk(ExprKind::Var { var, via }, vt, span);
-        if let Ty::Ref(Some(stat)) = vt {
-            if stat != class && !self.hir.is_subclass(stat, class) {
-                obj = Self::mk(ExprKind::Qua { obj: Box::new(obj), class }, Ty::Ref(Some(class)), span);
+    /// The object whose attributes a connection scope makes visible, as an
+    /// expression qualified by the scope's class: the object inspected, or
+    /// sysin or sysout.
+    fn connected_object(&self, found: ScopeId, span: Span) -> Option<(Expr, ClassId)> {
+        match self.hir.scopes[found].kind {
+            ScopeKind::Connect { class, var } => {
+                let vt = self.hir.vars[var].ty;
+                let mut obj = Self::mk(ExprKind::Var { var, via: self.hir.unit(found) }, vt, span);
+                if let Ty::Ref(Some(stat)) = vt {
+                    if stat != class && !self.hir.is_subclass(stat, class) {
+                        obj = Self::mk(ExprKind::Qua { obj: Box::new(obj), class }, Ty::Ref(Some(class)), span);
+                    }
+                }
+                Some((obj, class))
             }
+            ScopeKind::SysFile { class, out } => {
+                let f = if out { Builtin::SysOut } else { Builtin::SysIn };
+                Some((Self::mk(ExprKind::Builtin { f, args: Vec::new() }, Ty::Ref(Some(class)), span), class))
+            }
+            _ => None,
         }
+    }
+
+    /// An attribute of the object inspected in a connection scope.
+    fn connected(&mut self, scope: ScopeId, b: Binding, obj: Expr, args: &[ast::Expr], id: &ast::Ident, span: Span) -> CResult<Expr> {
         match b {
             Binding::Var(v) => {
                 let x = Self::mk(ExprKind::Field { obj: Box::new(obj), var: v }, self.hir.vars[v].ty, span);
@@ -1994,6 +2067,16 @@ impl Checker<'_> {
         name: &str,
     ) -> CResult<Expr> {
         let (params, result) = f.signature();
+        if matches!(f, Builtin::SysIn | Builtin::SysOut) {
+            if !args.is_empty() {
+                return err(span, format!("'{}' takes no parameters", name));
+            }
+            let Some((i, o)) = self.sys_classes else {
+                return err(span, format!("'{}' is not declared here", name));
+            };
+            let class = if f == Builtin::SysIn { i } else { o };
+            return Ok(Self::mk(ExprKind::Builtin { f, args: Vec::new() }, Ty::Ref(Some(class)), span));
+        }
         if f == Builtin::Detach {
             if !args.is_empty() {
                 return err(span, "'detach' takes no parameters");
