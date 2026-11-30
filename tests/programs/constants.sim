@@ -1,0 +1,29 @@
+% constants.sim -- constant declarations, radix constants and the comment
+% lines cim allows: a line starting with % and a space.
+%
+begin
+   integer size = 4, twice = 2 * size;
+   real half = 0.5;
+   boolean yes = true;
+   character star = '*';
+   text greeting = "hello";
+   integer array squares(1:twice);
+   integer i;
+
+   class Settings;
+   begin
+      integer version = 3;
+      real scale = half * 4;
+      outfix(scale, 1, 5); outimage
+   end;
+
+   ref(Settings) s;
+%  A comment line inside the block.
+   for i := 1 step 1 until twice do squares(i) := i * i;
+   outint(squares(twice), 4); outint(upperbound(squares, 1), 4); outimage;
+   outfix(half + size, 2, 6); outchar(star);
+   if yes then outtext(greeting); outimage;
+   s :- new Settings;
+   outint(s.version, 3); outimage;
+   outint(16RFF, 5); outint(8R777, 5); outint(2R101101, 5); outint(16Rff, 5); outimage
+end

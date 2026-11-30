@@ -1,0 +1,5 @@
+! error on line 4: 'n' is a constant;
+begin
+   integer n = 3;
+   n := 4
+end

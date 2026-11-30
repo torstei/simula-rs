@@ -26,6 +26,8 @@ pub fn check(prog: &ast::Program, library: Option<&ast::Program>) -> Result<Hir,
         library: library.is_some(),
         protected: HashMap::new(),
         hidden: HashMap::new(),
+        const_values: HashMap::new(),
+        const_inits: HashMap::new(),
     };
     let system = c.new_scope(ScopeKind::System, None, false);
     let main = c.new_scope(ScopeKind::Main, Some(system), false);
@@ -74,6 +76,10 @@ struct Checker {
     /// hidden.
     protected: HashMap<ClassId, HashSet<String>>,
     hidden: HashMap<ClassId, HashSet<String>>,
+    /// The value of each constant, and the assignments storing the
+    /// constants of each scope, made on entry.
+    const_values: HashMap<VarId, Expr>,
+    const_inits: HashMap<ScopeId, Vec<Stmt>>,
 }
 
 /// What pass 1 created and passes 2 and 3 must finish.
@@ -86,6 +92,7 @@ struct Work<'a> {
     classes: Vec<(ClassId, &'a ast::ClassDecl, Vec<&'a ast::Stmt>)>,
     virtuals: Vec<(VirtId, &'a ast::VirtualSpec)>,
     switches: Vec<(SwitchId, &'a [ast::Expr])>,
+    consts: Vec<(VarId, &'a ast::Expr)>,
 }
 
 type CResult<T> = Result<T, Diagnostic>;
@@ -177,7 +184,7 @@ impl Checker {
         self.declare(scope, &block.decls, &mut work);
         self.resolve(work.var_types.as_slice(), &work);
         self.check_bodies(&work);
-        let mut out = Vec::new();
+        let mut out = self.take_const_inits(scope);
         for s in &block.stmts {
             self.stmt(scope, s, &mut out);
         }
@@ -188,9 +195,13 @@ impl Checker {
         for d in decls {
             match &d.kind {
                 ast::DeclKind::Var { ty, names } => {
-                    for id in names {
-                        let v = self.new_var(scope, id, VarKind::Local, true);
+                    for (id, value) in names {
+                        let kind = if value.is_some() { VarKind::Const } else { VarKind::Local };
+                        let v = self.new_var(scope, id, kind, true);
                         work.var_types.push((v, ty));
+                        if let Some(value) = value {
+                            work.consts.push((v, value));
+                        }
                     }
                 }
                 ast::DeclKind::Array { ty, segments } => {
@@ -715,6 +726,32 @@ impl Checker {
             })
     }
 
+    /// Checks a constant's value and records it, with the assignment that
+    /// stores it on entry to its scope.
+    fn constant(&mut self, v: VarId, value: &ast::Expr) -> CResult<()> {
+        let (scope, ty, span) = (self.hir.vars[v].scope, self.hir.vars[v].ty, self.hir.vars[v].span);
+        if !matches!(ty, Ty::Int | Ty::Real | Ty::Bool | Ty::Char | Ty::Text) {
+            return err(span, format!("a constant cannot be of type {}", self.ty_name(ty)));
+        }
+        let x = self.expr(scope, value)?;
+        let x = self.coerce(x, ty)?;
+        if !is_constant(&x) {
+            return err(value.span, "the value of a constant must be a constant expression");
+        }
+        let target = Self::mk(ExprKind::Var { var: v, via: self.hir.unit(scope) }, ty, span);
+        let op = if ty == Ty::Text { AssignOp::Ref } else { AssignOp::Value };
+        let init = Stmt { kind: StmtKind::Assign { targets: vec![target], op, value: x.clone() }, span };
+        self.const_inits.entry(scope).or_default().push(init);
+        self.const_values.insert(v, x);
+        Ok(())
+    }
+
+    /// The assignments storing the constants of `scope`, for the start of
+    /// its statements.
+    fn take_const_inits(&mut self, scope: ScopeId) -> Vec<Stmt> {
+        self.const_inits.remove(&scope).unwrap_or_default()
+    }
+
     /// A procedure identifier as actual parameter for a formal procedure
     /// of signature `sig`: its parameters must be those specified, and its
     /// type too, except that any procedure may stand for an untyped one.
@@ -784,6 +821,11 @@ impl Checker {
     }
 
     fn check_bodies(&mut self, work: &Work) {
+        for &(v, value) in &work.consts {
+            if let Err(d) = self.constant(v, value) {
+                self.diags.push(d);
+            }
+        }
         for &(v, _, bounds) in &work.arrays {
             let scope = self.hir.vars[v].scope;
             let mut bs = Vec::new();
@@ -816,7 +858,7 @@ impl Checker {
         }
         for (id, _, stmts) in &work.classes {
             let cscope = self.hir.classes[*id].scope;
-            let mut body = Vec::new();
+            let mut body = self.take_const_inits(cscope);
             for s in stmts {
                 self.stmt(cscope, s, &mut body);
             }
@@ -1079,7 +1121,7 @@ impl Checker {
         self.hir.classes[id].attrs = (n_before..self.hir.vars.len()).filter(|&v| self.hir.vars[v].scope == cscope).collect();
         self.resolve(work.var_types.as_slice(), &work);
         self.check_bodies(&work);
-        let mut body = Vec::new();
+        let mut body = self.take_const_inits(cscope);
         for st in &b.stmts {
             self.stmt(cscope, st, &mut body);
         }
@@ -1299,6 +1341,13 @@ impl Checker {
                         };
                     }
                     s = self.hir.scopes[k].parent;
+                }
+            }
+        }
+        if let ast::ExprKind::Name(id) = &e.kind {
+            if let Some((Binding::Var(v), _)) = self.lookup(scope, &id.name) {
+                if self.hir.vars[v].kind == VarKind::Const {
+                    return err(e.span, format!("'{}' is a constant", id.name));
                 }
             }
         }
@@ -1593,6 +1642,9 @@ impl Checker {
                 let args = self.args(scope, &params, args, span, &id.name)?;
                 Ok(Self::mk(ExprKind::CallFormal { var: v, via, args }, self.hir.sigs[sig].result, span))
             }
+            Binding::Var(v) if self.const_values.contains_key(&v) && args.is_empty() => {
+                Ok(Expr { span, ..self.const_values[&v].clone() })
+            }
             Binding::Var(v) => {
                 let kind = if self.hir.vars[v].kind == VarKind::Param(ParamMode::Name) {
                     ExprKind::NameParam { var: v, via }
@@ -1792,5 +1844,21 @@ fn collect_labels<'a>(s: &'a ast::Stmt, out: &mut Vec<&'a ast::Ident>) {
             whens.iter().for_each(|w| collect_labels(&w.body, out));
         }
         _ => {}
+    }
+}
+
+/// Whether an expression is made of literals and operators only.
+fn is_constant(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_)
+        | ExprKind::Real(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::Text(_)
+        | ExprKind::Notext => true,
+        ExprKind::Unary { expr, .. } | ExprKind::Convert(expr) => is_constant(expr),
+        ExprKind::Binary { lhs, rhs, .. } => is_constant(lhs) && is_constant(rhs),
+        ExprKind::Cond { cond, then, els } => is_constant(cond) && is_constant(then) && is_constant(els),
+        _ => false,
     }
 }

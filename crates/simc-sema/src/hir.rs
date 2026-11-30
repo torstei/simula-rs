@@ -125,6 +125,9 @@ pub struct Scope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VarKind {
     Local,
+    /// A constant: assigned its value on entry to its block, and replaced
+    /// by the value where used by name.
+    Const,
     /// A procedure or class parameter, with its transmission mode resolved.
     Param(ParamMode),
     /// The result variable of a typed procedure.

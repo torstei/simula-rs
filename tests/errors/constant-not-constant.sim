@@ -1,0 +1,6 @@
+! error on line 4: the value of a constant must be a constant expression;
+begin
+   integer k;
+   integer n = k + 1;
+   outint(n, 3)
+end
