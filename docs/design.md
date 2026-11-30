@@ -118,9 +118,12 @@ offending text.
 
 `libsimrt`, a small C library with the interface in `simrt.h` below.  It is
 written in C rather than Rust so it is easy to embed in C programs and has no
-Rust runtime to carry.  SIMSET and SIMULATION are written in Simula and
-compiled like any other module; file I/O, `sysin`/`sysout` and the text
-procedures are in C.
+Rust runtime to carry.  SIMSET and SIMULATION are written in Simula
+(`runtime/library.sim`) and declared in a block enclosing any program that
+names them, so their prefixed blocks may stand at any depth; their code
+carries no line numbers of its own, so a run-time error in it names the
+program's line that called it.  Activation statements call a procedure of
+SIMULATION.  File I/O, `sysin`/`sysout` and the text procedures are in C.
 
 ## The intermediate form (SIR)
 
@@ -366,11 +369,17 @@ int sim_main (void (*main_block) (void));         /* runs the program as the
 
 - **Components.**  Simula's rules for attached, detached, resumed and
   terminated objects, and the operating chain `detach` returns along, are
-  implemented once in the runtime with stack switching beneath them.  Objects
-  of classes that cannot detach run their bodies on the caller's stack.
-- **Line information.**  Instead of cim's `__cline = n` before every statement,
-  a table per function maps code addresses to Simula lines; in the libgccjit
-  backend debug information provides most of it.
+  implemented once in the runtime with stack switching beneath them.  A
+  class may detach when `detach` applies to an object of a class in its
+  prefix chain; objects of other classes run their bodies on the caller's
+  stack, and `resume` or `call` from them suspends the chain they are part
+  of.  The program is one quasi-parallel system, whose main component is
+  whatever runs when no resumed object does.  The stack switching itself is a
+  few dozen lines of assembly per CPU; [porting.md](porting.md) gives the
+  contract.
+- **Line information.**  Each statement stores its line in `sim_line`, and
+  procedures restore their caller's on return, so run-time errors name the
+  line being executed.
 
 ## Calling between C and Simula
 

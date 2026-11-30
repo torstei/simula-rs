@@ -1,0 +1,288 @@
+! library.sim -- the system classes SIMSET and SIMULATION, declared in a
+  block enclosing each program that names one of them;
+! Copyright (C) 2026 Torstein Tauno Svendsen.
+  SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0.
+  See EXCEPTION in this directory;
+! Names with a double underscore are the classes' own, not part of their
+  interface;
+begin
+   class simset;
+   begin
+      ! Two-way circular lists: a head and the links in it;
+      class linkage;
+      begin
+         ref(linkage) simset__suc, simset__pred;
+
+         ref(link) procedure suc;
+            suc :- if simset__suc in link then simset__suc else none;
+
+         ref(link) procedure pred;
+            pred :- if simset__pred in link then simset__pred else none;
+
+         ref(linkage) procedure prev;
+            prev :- simset__pred;
+      end;
+
+      linkage class head;
+      begin
+         ref(link) procedure first;
+            first :- suc;
+
+         ref(link) procedure last;
+            last :- pred;
+
+         boolean procedure empty;
+            empty := simset__suc == this head;
+
+         integer procedure cardinal;
+         begin
+            integer n;
+            ref(linkage) x;
+            x :- simset__suc;
+            while x =/= this head do
+            begin
+               n := n + 1;
+               x :- x.simset__suc
+            end;
+            cardinal := n
+         end;
+
+         procedure clear;
+            while first =/= none do first.out;
+
+         simset__suc :- simset__pred :- this head
+      end;
+
+      linkage class link;
+      begin
+         procedure out;
+            if simset__suc =/= none then
+            begin
+               simset__suc.simset__pred :- simset__pred;
+               simset__pred.simset__suc :- simset__suc;
+               simset__suc :- simset__pred :- none
+            end;
+
+         procedure follow(x); ref(linkage) x;
+         begin
+            out;
+            if x =/= none then
+            begin
+               if x.simset__suc =/= none then
+               begin
+                  simset__pred :- x;
+                  simset__suc :- x.simset__suc;
+                  simset__suc.simset__pred :- x.simset__suc :- this link
+               end
+            end
+         end;
+
+         procedure precede(x); ref(linkage) x;
+         begin
+            out;
+            if x =/= none then
+            begin
+               if x.simset__suc =/= none then
+               begin
+                  simset__suc :- x;
+                  simset__pred :- x.simset__pred;
+                  simset__pred.simset__suc :- x.simset__pred :- this link
+               end
+            end
+         end;
+
+         procedure into(s); ref(head) s;
+            precede(s);
+      end
+   end;
+
+   simset class simulation;
+   begin
+      ! The sequencing set: event notices in order of time, the first
+        belonging to the current process;
+      link class simulation__event(evtime, proc); real evtime; ref(process) proc;
+      begin
+      end;
+
+      ref(head) simulation__sqs;
+      ref(mainprogram) main;
+
+      link class process;
+      begin
+         ref(simulation__event) simulation__ev;
+         boolean simulation__terminated;
+
+         boolean procedure idle;
+            idle := simulation__ev == none;
+
+         boolean procedure terminated;
+            terminated := simulation__terminated;
+
+         real procedure evtime;
+            if simulation__ev == none then error("evtime: the process is idle")
+            else evtime := simulation__ev.evtime;
+
+         ref(process) procedure nextev;
+         begin
+            ref(simulation__event) e;
+            if simulation__ev =/= none then
+            begin
+               e :- simulation__ev.suc;
+               if e =/= none then nextev :- e.proc
+            end
+         end;
+
+         detach;
+         inner;
+         simulation__terminated := true;
+         passivate;
+         error("a terminated process is resumed")
+      end;
+
+      ! The main program as a process: resuming it continues the main
+        program, the main component of the system;
+      process class mainprogram;
+      begin
+         while true do detach
+      end;
+
+      ref(process) procedure current;
+      begin
+         ref(simulation__event) e;
+         e :- simulation__sqs.first;
+         current :- e.proc
+      end;
+
+      real procedure time;
+      begin
+         ref(simulation__event) e;
+         e :- simulation__sqs.first;
+         time := e.evtime
+      end;
+
+      ! Places an event notice by its time: after those with the same time,
+        or before them if early, for a prior activation;
+      procedure simulation__rank(e, early); ref(simulation__event) e; boolean early;
+      begin
+         ref(simulation__event) x;
+         x :- simulation__sqs.last;
+         if early then
+         begin
+            while x =/= none and then x.evtime >= e.evtime do x :- x.pred
+         end
+         else
+         begin
+            while x =/= none and then x.evtime > e.evtime do x :- x.pred
+         end;
+         if x == none then e.follow(simulation__sqs) else e.follow(x)
+      end;
+
+      procedure hold(t); real t;
+      begin
+         ref(simulation__event) e, n;
+         e :- simulation__sqs.first;
+         if t > 0 then e.evtime := e.evtime + t;
+         n :- e.suc;
+         if n =/= none then
+         begin
+            if n.evtime <= e.evtime then
+            begin
+               e.out;
+               simulation__rank(e, false);
+               resume(current)
+            end
+         end
+      end;
+
+      procedure passivate;
+      begin
+         ref(process) p;
+         p :- current;
+         p.simulation__ev.out;
+         p.simulation__ev :- none;
+         if simulation__sqs.empty then error("passivate: no process is scheduled")
+         else resume(current)
+      end;
+
+      procedure wait(s); ref(head) s;
+      begin
+         current.into(s);
+         passivate
+      end;
+
+      procedure cancel(x); ref(process) x;
+      begin
+         if x == current then passivate
+         else if x =/= none then
+         begin
+            if x.simulation__ev =/= none then
+            begin
+               x.simulation__ev.out;
+               x.simulation__ev :- none
+            end
+         end
+      end;
+
+      procedure accum(a, b, c, d); name a, b, c; real a, b, c, d;
+      begin
+         a := a + c * (time - b);
+         b := time;
+         c := c + d
+      end;
+
+      ! The activation statements: code 0 direct, 1 at, 2 delay, 3 before,
+        4 after;
+      procedure simulation__activate(reac, x, code, t, y, early);
+         boolean reac, early; ref(process) x, y; integer code; real t;
+      begin
+         ref(process) z;
+         ref(simulation__event) old;
+         if x == none then goto done;
+         if x.simulation__terminated then goto done;
+         if reac then old :- x.simulation__ev
+         else if x.simulation__ev =/= none then goto done;
+         z :- current;
+         if code = 2 then
+         begin
+            t := t + time;
+            code := 1
+         end;
+         if code = 1 then
+         begin
+            if t < time then t := time;
+            if t = time and early then code := 0
+         end;
+         if code = 0 then
+         begin
+            x.simulation__ev :- new simulation__event(time, x);
+            x.simulation__ev.precede(simulation__sqs.first)
+         end
+         else if code = 1 then
+         begin
+            x.simulation__ev :- new simulation__event(t, x);
+            simulation__rank(x.simulation__ev, early)
+         end
+         else if (if y == none then true else y.simulation__ev == none) then
+            x.simulation__ev :- none
+         else
+         begin
+            if x == y then goto done;
+            x.simulation__ev :- new simulation__event(y.simulation__ev.evtime, x);
+            if code = 3 then x.simulation__ev.precede(y.simulation__ev)
+            else x.simulation__ev.follow(y.simulation__ev)
+         end;
+         if old =/= none then
+         begin
+            old.out;
+            if simulation__sqs.empty then error("reactivate: no process is scheduled")
+         end;
+         if z =/= current then resume(current);
+      done:
+      end;
+
+      simulation__sqs :- new head;
+      main :- new mainprogram;
+      main.simulation__ev :- new simulation__event(0, main);
+      main.simulation__ev.into(simulation__sqs)
+   end
+end

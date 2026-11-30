@@ -1,0 +1,25 @@
+   0.00  arrive
+   0.50  tick
+   1.00  arrive
+   2.00  arrive
+   3.00  leave
+   3.00  tick
+   4.00  main at 4
+  1
+  14.00  14.00
+q then p
+   5.00
+p cancelled
+   4.50  leave
+   5.00  arrive
+   5.00  arrive
+   5.50  tick
+   6.50  leave
+   7.00  leave
+   7.50  leave
+   7.50  server idle
+  24.00  main at 24
+  5
+    7.50
+ticker terminated
+  4  4  0 empty

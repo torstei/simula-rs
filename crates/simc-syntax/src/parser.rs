@@ -423,8 +423,32 @@ impl<'a> Parser<'a> {
                 self.bump();
                 StmtKind::Goto(self.expr()?)
             }
-            Tok::Kw(Kw::Activate | Kw::Reactivate) => {
-                return Err(Diagnostic::error(start, "activation statements are not supported yet"))
+            Tok::Kw(k @ (Kw::Activate | Kw::Reactivate)) => {
+                self.bump();
+                let obj = self.expr()?;
+                let how = match self.peek() {
+                    Tok::Kw(k2 @ (Kw::At | Kw::Delay)) => {
+                        let at = *k2 == Kw::At;
+                        self.bump();
+                        let time = self.expr()?;
+                        let prior = self.eat(&Tok::Kw(Kw::Prior));
+                        if at {
+                            Activation::At { time, prior }
+                        } else {
+                            Activation::Delay { time, prior }
+                        }
+                    }
+                    Tok::Kw(Kw::Before) => {
+                        self.bump();
+                        Activation::Before(self.expr()?)
+                    }
+                    Tok::Kw(Kw::After) => {
+                        self.bump();
+                        Activation::After(self.expr()?)
+                    }
+                    _ => Activation::Direct,
+                };
+                StmtKind::Activate { reactivate: k == Kw::Reactivate, obj, how }
             }
             Tok::Ident(_) if *self.peek_at(1) == Tok::Colon => {
                 let label = self.ident()?;

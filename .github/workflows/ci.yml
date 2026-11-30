@@ -16,3 +16,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+
+  # The generated code and runtime cross-compiled for AArch64 and run under
+  # QEMU, covering the AArch64 stack switching.
+  test-aarch64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+      - run: cargo test
+        env:
+          CC: aarch64-linux-gnu-gcc
+          SIMC_TEST_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu

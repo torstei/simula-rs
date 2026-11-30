@@ -35,6 +35,7 @@ typedef struct sim_object
   uint32_t gc_bits;
   void *outer;			/* static link: the frame or object the
 				   class is declared in */
+  struct sim_component *comp;	/* own stack, if the class may detach */
 } sim_object;
 
 struct sim_class
@@ -51,7 +52,9 @@ struct sim_class
 };
 
 sim_object *sim_new (const sim_class *cls);	/* allocate */
-void sim_run_bodies (sim_object *obj);	/* run every level's body */
+/* Runs every level's body: on the caller's stack, or on the object's own
+   stack if its class may detach, until it detaches or ends.  */
+void sim_run_bodies (sim_object *obj);
 void sim_inner (sim_object *obj, uint32_t level);	/* run level+1's body */
 
 sim_object *sim_chk (void *x);	/* error if none */
@@ -181,6 +184,14 @@ bool sim_digit (sim_char c);
 /* The test of a step-until element: (v - until) * sign (step) <= 0.  */
 bool sim_fortest_i (sim_int v, sim_int until, sim_int step);
 bool sim_fortest_r (sim_real v, sim_real until, sim_real step);
+
+/* ---- Coroutines -------------------------------------------------------- */
+
+/* Simula's sequencing of objects: x is the object detaching, resumed or
+   called.  */
+void sim_detach (void *x);
+void sim_resume (void *x);
+void sim_call (void *x);
 
 /* ---- Labels and non-local jumps ------------------------------------- */
 

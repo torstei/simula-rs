@@ -1,0 +1,45 @@
+main resumes
+gen   1
+main resumes
+gen   4
+main resumes
+gen   9
+main resumes
+gen ends
+bottom, detaching
+main after new walker
+bottom again
+leaving depth  3
+leaving depth  2
+leaving depth  1
+leaving depth  0
+walker ends
+main after call
+a 1
+b 1
+c 1
+a 2
+b 2
+c 2
+a done
+main back
+b 3
+c done
+main back again
+kick
+d 1
+d 2
+d done
+kicker resumed
+main after kicker
+caller calls
+gen   1
+caller back
+main after caller
+gen   4
+caller ends
+main ends caller
+   41.6562   19.3594   38.0156  30
+  3.50   35.00
+escaping
+escaped

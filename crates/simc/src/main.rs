@@ -3,8 +3,31 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const SIMRT_H: &str = include_str!("../../../runtime/simrt.h");
-const SIMRT_C: &str = include_str!("../../../runtime/simrt.c");
+/// The system classes SIMSET and SIMULATION, written in Simula.
+const LIBRARY: &str = include_str!("../../../runtime/library.sim");
+
+/// Where the library's spans start, apart from the program's.
+const LIBRARY_BASE: u32 = 1 << 31;
+
+/// Whether the program names a system class, as a word in any case.  A
+/// mention in a comment or string only costs compiling the library.
+fn uses_library(text: &[u8]) -> bool {
+    let lower: Vec<u8> = text.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let word = |b: Option<&u8>| b.is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'_');
+    ["simset", "simulation"].iter().any(|name| {
+        let n = name.as_bytes();
+        lower.windows(n.len()).enumerate().any(|(i, w)| w == n && !word(i.checked_sub(1).map(|j| &lower[j])) && !word(lower.get(i + n.len())))
+    })
+}
+
+/// The runtime, written next to the generated C and compiled with it.
+const RUNTIME: &[(&str, &str)] = &[
+    ("simrt.h", include_str!("../../../runtime/simrt.h")),
+    ("simrt.c", include_str!("../../../runtime/simrt.c")),
+    ("switch.S", include_str!("../../../runtime/switch.S")),
+    ("switch-x86_64.S", include_str!("../../../runtime/switch-x86_64.S")),
+    ("switch-aarch64.S", include_str!("../../../runtime/switch-aarch64.S")),
+];
 
 const USAGE: &str = "\
 usage: simc [options] file.sim
@@ -102,7 +125,13 @@ fn run() -> Result<(), String> {
     let o = parse_args().map_err(|e| format!("{}\n{}", e, USAGE))?;
     let file = simc_syntax::SourceFile::read(&o.input).map_err(|e| format!("cannot read {}: {}", o.input.display(), e))?;
     let prog = simc_syntax::parse(&file).map_err(|d| d.render(&file))?;
-    let hir = simc_sema::check(&prog).map_err(|d| d.render(&file))?;
+    let lib_file = simc_syntax::SourceFile::with_base("library.sim", LIBRARY.as_bytes().to_vec(), LIBRARY_BASE);
+    let library = if uses_library(&file.text) {
+        Some(simc_syntax::parse(&lib_file).map_err(|d| d.render(&lib_file))?)
+    } else {
+        None
+    };
+    let hir = simc_sema::check(&prog, library.as_ref()).map_err(|d| d.render_in(&[&file, &lib_file]))?;
     let module = module_name(&o.input);
     let sir = simc_sir::lower(&hir, &module, &file);
     if o.emit_sir {
@@ -123,8 +152,9 @@ fn run() -> Result<(), String> {
     let result = (|| {
         let c_path = dir.join(format!("{}.c", module));
         std::fs::write(&c_path, &c).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("simrt.h"), SIMRT_H).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("simrt.c"), SIMRT_C).map_err(|e| e.to_string())?;
+        for (name, text) in RUNTIME {
+            std::fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+        }
         if o.keep_c {
             std::fs::write(output.with_extension("c"), &c).map_err(|e| e.to_string())?;
         }
@@ -133,7 +163,7 @@ fn run() -> Result<(), String> {
         if o.debug {
             cmd.arg("-g");
         }
-        cmd.arg("-o").arg(&output).arg(&c_path).arg(dir.join("simrt.c")).arg("-lm");
+        cmd.arg("-o").arg(&output).arg(&c_path).arg(dir.join("simrt.c")).arg(dir.join("switch.S")).arg("-lm");
         let status = cmd.status().map_err(|e| format!("cannot run {}: {}", o.cc, e))?;
         if !status.success() {
             return Err(format!("{} failed on the generated C", o.cc));

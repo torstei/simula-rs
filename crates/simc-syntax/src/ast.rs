@@ -131,6 +131,16 @@ pub struct WhenClause {
     pub body: Stmt,
 }
 
+/// Where an activation statement schedules its process.
+#[derive(Clone, Debug)]
+pub enum Activation {
+    Direct,
+    At { time: Expr, prior: bool },
+    Delay { time: Expr, prior: bool },
+    Before(Expr),
+    After(Expr),
+}
+
 #[derive(Clone, Debug)]
 pub enum StmtKind {
     Empty,
@@ -146,6 +156,8 @@ pub enum StmtKind {
     Labeled { label: Ident, stmt: Box<Stmt> },
     Goto(Expr),
     Inspect { obj: Expr, do_: Option<Box<Stmt>>, whens: Vec<WhenClause>, otherwise: Option<Box<Stmt>> },
+    /// `activate x ...` or `reactivate x ...`, for SIMULATION's processes.
+    Activate { reactivate: bool, obj: Expr, how: Activation },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

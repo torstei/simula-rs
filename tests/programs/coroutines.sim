@@ -1,0 +1,150 @@
+begin
+   ref(Gen) g;
+   ref(Walker) w;
+   ref(Player) p1, p2, p3;
+   ref(Caller) c;
+   integer i;
+
+   ! A generator: each resume produces the succ value;
+   class Gen(n); integer n;
+   begin
+      integer k;
+      detach;
+      for k := 1 step 1 until n do
+      begin
+         outtext("gen "); outint(k * k, 3); outimage;
+         detach
+      end;
+      outtext("gen ends"); outimage
+   end;
+
+   ! Detaches deep inside recursive calls: the whole chain is suspended;
+   class Walker;
+   begin
+      procedure walk(depth); integer depth;
+      begin
+         if depth < 3 then walk(depth + 1)
+         else
+         begin
+            outtext("bottom, detaching"); outimage;
+            detach;
+            outtext("bottom again"); outimage
+         end;
+         outtext("leaving depth "); outint(depth, 2); outimage
+      end;
+      walk(0);
+      outtext("walker ends"); outimage
+   end;
+
+   ! Components passing control round with resume;
+   class Player(tag, rounds); text tag; integer rounds;
+   begin
+      ref(Player) succ;
+      integer r;
+      detach;
+      for r := 1 step 1 until rounds do
+      begin
+         outtext(tag); outint(r, 2); outimage;
+         resume(succ)
+      end;
+      outtext(tag); outtext(" done"); outimage
+   end;
+
+   ! Calls another component, which detaches back to it;
+   class Caller;
+   begin
+      ref(Gen) sub;
+      sub :- new Gen(2);
+      outtext("caller calls"); outimage;
+      call(sub);
+      outtext("caller back"); outimage;
+      detach;
+      call(sub);
+      outtext("caller ends"); outimage
+   end;
+
+   ! An object without a stack of its own, resuming a component;
+   class Kicker(target); ref(Player) target;
+   begin
+      outtext("kick"); outimage;
+      resume(target);
+      outtext("kicker resumed"); outimage
+   end;
+
+   ! Reals and integers held in a procedure's locals across detach;
+   class Accumulator;
+   begin
+      procedure run;
+      begin
+         real x, y, z;
+         integer k, m;
+         x := 0.5; y := 1.25; z := 2.0;
+         for k := 1 step 1 until 4 do
+         begin
+            x := x * 2.0 + y;
+            y := y / 2.0 + z;
+            m := m + k * k;
+            detach;
+            z := z + x - y
+         end;
+         outfix(x, 4, 10); outfix(y, 4, 10); outfix(z, 4, 10); outint(m, 4); outimage
+      end;
+      run
+   end;
+
+   class Escaper;
+   begin
+      detach;
+      outtext("escaping"); outimage;
+      goto escaped;
+      outtext("not reached"); outimage
+   end;
+
+   g :- new Gen(3);
+   for i := 1 step 1 until 4 do
+   begin
+      outtext("main resumes"); outimage;
+      resume(g);
+   end;
+
+   w :- new Walker;
+   outtext("main after new walker"); outimage;
+   call(w);
+   outtext("main after call"); outimage;
+
+   p1 :- new Player("a", 2);
+   p2 :- new Player("b", 3);
+   p3 :- new Player("c", 2);
+   p1.succ :- p2; p2.succ :- p3; p3.succ :- p1;
+   resume(p1);
+   outtext("main back"); outimage;
+   resume(p2);
+   outtext("main back again"); outimage;
+   p1 :- new Player("d", 2);
+   p1.succ :- p1;
+   new Kicker(p1);
+   outtext("main after kicker"); outimage;
+
+   c :- new Caller;
+   outtext("main after caller"); outimage;
+   call(c);
+   outtext("main ends caller"); outimage;
+
+   begin
+      ref(Accumulator) acc;
+      real a, b;
+      acc :- new Accumulator;
+      a := 3.5;
+      for i := 1 step 1 until 4 do
+      begin
+         b := b + a * i;
+         call(acc)
+      end;
+      outfix(a, 2, 6); outfix(b, 2, 8); outimage
+   end;
+
+   resume(new Escaper);
+   outtext("not reached"); outimage;
+escaped:
+   outtext("escaped"); outimage
+end

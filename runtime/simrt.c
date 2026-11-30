@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #define IMAGE_LENGTH 80
 #define NUMBUF 400
@@ -80,6 +82,8 @@ sim_alloc (size_t size, const uint32_t *ref_offsets)
 
 /* ---- Objects and classes ------------------------------------------- */
 
+static void component_start (sim_object *x);
+
 sim_object *
 sim_new (const sim_class *cls)
 {
@@ -92,6 +96,11 @@ sim_new (const sim_class *cls)
 void
 sim_run_bodies (sim_object *obj)
 {
+  if (obj->cls->may_detach)
+    {
+      component_start (obj);
+      return;
+    }
   obj->cls->bodies[0] (obj);
   obj->state = SIM_TERMINATED;
 }
@@ -925,6 +934,8 @@ sim_fortest_r (sim_real v, sim_real until, sim_real step)
 static sim_unwind *unwind_top;
 static int goto_index;
 
+static _Noreturn void goto_other_context (sim_label l);
+
 void
 sim_unwind_push (sim_unwind *u, void *frame)
 {
@@ -952,7 +963,7 @@ sim_goto (sim_label l)
 	goto_index = l.index;
 	longjmp (u->jb, 1);
       }
-  sim_error ("goto a label whose block is no longer active");
+  goto_other_context (l);
 }
 
 int
@@ -967,6 +978,261 @@ sim_switch_index (sim_int i, sim_int n)
   if (i < 1 || i > n)
     sim_error ("switch index %" PRId64 " outside 1:%" PRId64, i, n);
   return i - 1;
+}
+
+/* ---- Coroutines -------------------------------------------------------- */
+
+/* A context is a stack with a suspended computation on it: the program's
+   own stack, or the stack of an object whose class may detach.  Switching
+   between them is done by sim_ctx_switch, written in assembly for each
+   target (switch.S).  */
+typedef struct sim_ctx
+{
+  void *sp;			/* while suspended */
+  sim_unwind *unwind;		/* its unwind records, while suspended */
+  uint32_t line;		/* sim_line, while suspended */
+  sim_object *owner;		/* the object it belongs to; NULL for the
+				   program's stack */
+  void *stack;			/* the mapping, guard page first */
+  size_t size;
+  struct sim_ctx *next_free;	/* in the list of stacks to unmap */
+} sim_ctx;
+
+void sim_ctx_switch (void **save, void *to);
+void *sim_ctx_init (void *top, void (*entry) (void *), void *arg);
+
+/* The sequencing state of an object that may detach.  */
+struct sim_component
+{
+  sim_ctx ctx;			/* its own stack */
+  sim_ctx *rp;			/* while detached: the context its operating
+				   chain continues in when reactivated */
+  sim_ctx *ret;			/* while attached: the context to return to
+				   when it detaches or ends */
+};
+
+static sim_ctx main_ctx;
+static sim_ctx *cur = &main_ctx;	/* the context running */
+
+/* The program is one quasi-parallel system: the main component and the
+   detached objects.  operating is the resumed object now running, or NULL
+   while the main component runs; main_rp is where the main component
+   continues when it is reactivated.  */
+static sim_object *operating;
+static sim_ctx *main_rp;
+
+/* Stacks of terminated objects, released once no longer in use, and
+   released stacks kept for reuse.  */
+static sim_ctx *to_free;
+#define STACK_CACHE 64
+static void *stack_cache[STACK_CACHE];
+static int stack_cache_n;
+
+/* A jump to a label in another context, made once that context runs.  */
+static bool goto_pending;
+static sim_label goto_target;
+
+static size_t
+stack_size (void)
+{
+  static size_t size;
+  const char *s;
+  if (!size)
+    {
+      s = getenv ("SIMULA_STACK_KB");
+      size = (s && atol (s) > 0 ? (size_t) atol (s) : 256) * 1024;
+    }
+  return size;
+}
+
+static void
+after_switch (void)
+{
+  while (to_free)
+    {
+      sim_ctx *c = to_free;
+      to_free = c->next_free;
+      if (stack_cache_n < STACK_CACHE)
+	stack_cache[stack_cache_n++] = c->stack;
+      else
+	munmap (c->stack, c->size);
+      c->stack = NULL;
+    }
+  if (goto_pending)
+    {
+      goto_pending = false;
+      sim_goto (goto_target);
+    }
+}
+
+/* Suspends the running context and continues `to`.  */
+static void
+transfer (sim_ctx *to)
+{
+  sim_ctx *from = cur;
+  from->unwind = unwind_top;
+  from->line = sim_line;
+  cur = to;
+  unwind_top = to->unwind;
+  sim_line = to->line;
+  sim_ctx_switch (&from->sp, to->sp);
+  after_switch ();
+}
+
+/* Ends the object whose body has run to completion, or that a jump has
+   left, and continues `to`.  */
+static void
+terminate (sim_object *x)
+{
+  if (x->state == SIM_RESUMED)
+    operating = NULL;
+  x->state = SIM_TERMINATED;
+  x->comp->ctx.next_free = to_free;
+  to_free = &x->comp->ctx;
+}
+
+static void
+component_entry (void *arg)
+{
+  sim_object *x = arg;
+  sim_ctx *to;
+  after_switch ();
+  x->cls->bodies[0] (x);
+  to = x->state == SIM_RESUMED ? main_rp : x->comp->ret;
+  terminate (x);
+  transfer (to);
+  abort ();
+}
+
+static void
+component_start (sim_object *x)
+{
+  struct sim_component *c = sim_alloc (sizeof *c, NULL);
+  size_t page = (size_t) sysconf (_SC_PAGESIZE);
+  int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#ifdef MAP_NORESERVE
+  flags |= MAP_NORESERVE;
+#endif
+  c->ctx.size = stack_size () + page;
+  if (stack_cache_n)
+    c->ctx.stack = stack_cache[--stack_cache_n];
+  else
+    {
+      c->ctx.stack = mmap (NULL, c->ctx.size, PROT_READ | PROT_WRITE, flags, -1, 0);
+      if (c->ctx.stack == MAP_FAILED)
+	sim_error ("out of memory for the stack of an object of class %s", x->cls->name);
+      mprotect (c->ctx.stack, page, PROT_NONE);
+    }
+  c->ctx.sp = sim_ctx_init ((char *) c->ctx.stack + c->ctx.size, component_entry, x);
+  c->ctx.line = sim_line;
+  c->ctx.owner = x;
+  x->comp = c;
+  x->state = SIM_ATTACHED;
+  c->ret = cur;
+  transfer (&c->ctx);
+}
+
+static const char *
+state_name (const sim_object *o)
+{
+  switch (o->state)
+    {
+    case SIM_ATTACHED:
+      return "attached";
+    case SIM_DETACHED:
+      return "detached";
+    case SIM_RESUMED:
+      return "resumed";
+    default:
+      return "terminated";
+    }
+}
+
+void
+sim_detach (void *x)
+{
+  sim_object *o = x;
+  if (!o->comp)
+    sim_error ("detach: an object of class %s cannot detach", o->cls->name);
+  switch (o->state)
+    {
+    case SIM_ATTACHED:
+      o->state = SIM_DETACHED;
+      o->comp->rp = cur;
+      transfer (o->comp->ret);
+      break;
+    case SIM_RESUMED:
+      o->state = SIM_DETACHED;
+      o->comp->rp = cur;
+      operating = NULL;
+      transfer (main_rp);
+      break;
+    default:
+      sim_error ("detach: the object of class %s is %s", o->cls->name, state_name (o));
+    }
+}
+
+void
+sim_resume (void *x)
+{
+  sim_object *o = sim_chk (x);
+  if (o->state == SIM_RESUMED)
+    return;
+  if (o->state != SIM_DETACHED)
+    sim_error ("resume: the object of class %s is %s", o->cls->name, state_name (o));
+  if (operating)
+    {
+      operating->state = SIM_DETACHED;
+      operating->comp->rp = cur;
+    }
+  else
+    main_rp = cur;
+  operating = o;
+  o->state = SIM_RESUMED;
+  transfer (o->comp->rp);
+}
+
+void
+sim_call (void *x)
+{
+  sim_object *o = sim_chk (x);
+  if (o->state != SIM_DETACHED)
+    sim_error ("call: the object of class %s is %s", o->cls->name, state_name (o));
+  o->state = SIM_ATTACHED;
+  o->comp->ret = cur;
+  transfer (o->comp->rp);
+}
+
+static bool
+has_frame (const sim_unwind *u, const void *frame)
+{
+  for (; u; u = u->prev)
+    if (u->frame == frame)
+      return true;
+  return false;
+}
+
+/* A jump to a label outside the running context: the objects whose
+   operating chains it leaves are terminated, back to the context holding
+   the label's activation, which then makes the jump.  */
+static void
+goto_other_context (sim_label l)
+{
+  sim_ctx *c = cur;
+  while (c->owner)
+    {
+      sim_object *x = c->owner;
+      sim_ctx *next = x->state == SIM_RESUMED ? main_rp : x->comp->ret;
+      terminate (x);
+      if (has_frame (next->unwind, l.frame))
+	{
+	  goto_pending = true;
+	  goto_target = l;
+	  transfer (next);
+	}
+      c = next;
+    }
+  sim_error ("goto a label whose block is no longer active");
 }
 
 /* ---- Name parameters ------------------------------------------------- */

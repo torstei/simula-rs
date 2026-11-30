@@ -2,6 +2,10 @@
 //! its output with the `.expected` file produced by cim.  A program with a
 //! `.stderr` file must end in a run-time error on the line cim names there;
 //! every other program must succeed.
+//!
+//! `SIMC_TEST_RUNNER`, if set, is a command the programs are run under, such
+//! as `qemu-aarch64 -L /usr/aarch64-linux-gnu` together with `CC` naming a
+//! cross compiler.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,7 +37,13 @@ fn programs_match_cim() {
         }
         let input = src.with_extension("input");
         let stdin = if input.exists() { Stdio::from(std::fs::File::open(&input).unwrap()) } else { Stdio::null() };
-        let run = Command::new(&exe).stdin(stdin).output().unwrap();
+        let run = match std::env::var("SIMC_TEST_RUNNER") {
+            Ok(r) if !r.trim().is_empty() => {
+                let mut words = r.split_whitespace();
+                Command::new(words.next().unwrap()).args(words).arg(&exe).stdin(stdin).output().unwrap()
+            }
+            _ => Command::new(&exe).stdin(stdin).output().unwrap(),
+        };
         let expected = std::fs::read_to_string(src.with_extension("expected")).unwrap_or_default();
         let actual = String::from_utf8_lossy(&run.stdout);
         if actual != expected {

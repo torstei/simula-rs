@@ -1,0 +1,40 @@
+Simset begin
+   Link class Item(v); integer v;;
+
+   procedure show(h); ref(Head) h;
+   begin
+      ref(Item) x;
+      x :- h.first;
+      while x =/= none do
+      begin
+         outint(x.v, 3);
+         x :- x.suc
+      end;
+      outint(h.cardinal, 5); outimage
+   end;
+
+   ref(Head) a, b;
+   ref(Item) i3, i;
+   integer k;
+   a :- new Head; b :- new Head;
+   for k := 1 step 1 until 5 do new Item(k).into(a);
+   show(a);
+   i3 :- a.first.suc.suc;
+   i3.out;
+   show(a);
+   i3.into(b);
+   new Item(10).precede(i3);
+   new Item(20).follow(i3);
+   show(b);
+   i :- a.last;
+   i.follow(a);
+   show(a);
+   if a.first.pred == none then outtext("first has no pred");
+   outimage;
+   if i3.prev.prev == b then outtext("prev reaches the head");
+   outimage;
+   a.clear;
+   show(a);
+   if a.empty and not b.empty then outtext("a empty, b not");
+   outimage
+end

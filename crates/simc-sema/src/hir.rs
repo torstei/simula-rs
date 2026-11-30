@@ -200,6 +200,10 @@ pub struct Class {
     pub virtuals: Vec<VirtId>,
     /// Number of virtual slots, the prefixes' included.
     pub n_slots: u32,
+    /// A prefixed block: an anonymous class whose body is the block,
+    /// generated where the block stands.  Its prefix may be declared
+    /// elsewhere, so the block keeps a static link of its own.
+    pub block: bool,
     pub span: Span,
 }
 

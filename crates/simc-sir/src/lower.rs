@@ -41,6 +41,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
         text_pool: HashMap::new(),
         label_index: HashMap::new(),
         unwind_units: HashSet::new(),
+        detaching: HashSet::new(),
     };
     l.analyse();
     l.layout();
@@ -74,6 +75,9 @@ struct Lowerer<'h> {
     label_index: HashMap<hir::LabelId, u32>,
     /// Units with an unwind point: those with labels in `label_index`.
     unwind_units: HashSet<ScopeId>,
+    /// Classes whose objects detach, so that objects of every class with
+    /// one of them in its prefix chain need a stack of their own.
+    detaching: HashSet<ClassId>,
 }
 
 /// Per-function lowering state.
@@ -182,7 +186,13 @@ impl<'h> Lowerer<'h> {
                 self.has_nested.insert(self.hir.parent_unit(s).unwrap());
             }
         }
-        let mut uses = Uses { hir: self.hir, vars: Vec::new(), nonlocal: HashSet::new(), thunk_units: Vec::new() };
+        let mut uses = Uses {
+            hir: self.hir,
+            vars: Vec::new(),
+            nonlocal: HashSet::new(),
+            thunk_units: Vec::new(),
+            detaching: HashSet::new(),
+        };
         uses.stmts(&self.hir.main_body, self.hir.main);
         for p in &self.hir.procs {
             uses.stmts(&p.body, p.scope);
@@ -203,7 +213,8 @@ impl<'h> Lowerer<'h> {
                 uses.expr(e, ELSEWHERE);
             }
         }
-        let Uses { vars, nonlocal, thunk_units, .. } = uses;
+        let Uses { vars, nonlocal, thunk_units, detaching, .. } = uses;
+        self.detaching = detaching;
         self.has_nested.extend(thunk_units);
         for (var, from) in vars {
             let vu = self.hir.vars[var].unit;
@@ -324,6 +335,10 @@ impl<'h> Lowerer<'h> {
                 None => ("_h".to_string(), FieldKind::Header),
             };
             let mut fields = vec![first];
+            if c.block {
+                let outer = self.unit_struct.get(&self.hir.unit(c.parent)).copied();
+                fields.push(("_block_outer".to_string(), FieldKind::Outer(outer)));
+            }
             for (v, var) in self.hir.vars.iter().enumerate() {
                 if var.unit == c.scope {
                     self.var_field.insert(v, fields.len());
@@ -340,7 +355,7 @@ impl<'h> Lowerer<'h> {
                 body: 0,
                 ctor: 0,
                 vtable: Vec::new(),
-                may_detach: false,
+                may_detach: !c.block && self.hir.chain(self.m.classes.len()).iter().any(|k| self.detaching.contains(k)),
             });
         }
     }
@@ -365,12 +380,12 @@ impl<'h> Lowerer<'h> {
     fn declare_functions(&mut self) {
         let m = self.m.name.clone();
         for p in &self.hir.procs {
-            let line = self.file.line(p.span.lo);
+            let line = self.src_line(p.span);
             let f = self.placeholder(format!("{}__{}", m, p.c_name), FuncKind::Proc, line);
             self.proc_func.push(f);
         }
         for (i, c) in self.hir.classes.iter().enumerate() {
-            let line = self.file.line(c.span.lo);
+            let line = self.src_line(c.span);
             let body = self.placeholder(
                 format!("{}_body__{}", m, c.c_name),
                 FuncKind::ClassBody { class: i, level: c.depth },
@@ -394,7 +409,7 @@ impl<'h> Lowerer<'h> {
             self.m.classes[i].vtable = vtable;
         }
         for sw in &self.hir.switches {
-            let line = self.file.line(sw.span.lo);
+            let line = self.src_line(sw.span);
             let f = self.placeholder(format!("{}_switch__{}", m, sw.c_name), FuncKind::Proc, line);
             self.switch_func.push(f);
         }
@@ -597,8 +612,7 @@ impl<'h> Lowerer<'h> {
         fx.emit(Stmt::Assign(Place::Local(s), Value::Cast(Ty::Ptr(st), Box::new(obj.clone()))));
         fx.f.self_local = Some(s);
         fx.own = Some(Value::use_local(s));
-        let outer = self.unit_struct.get(&self.hir.unit(c.parent)).copied();
-        fx.parent = Some(Value::Use(Place::ObjOuter { base: Box::new(obj.clone()), outer }));
+        fx.parent = Some(self.outer_of(Value::use_local(s), c.scope));
         fx.obj = Some(obj.clone());
         self.make_arrays(&mut fx, c.scope);
         self.unwind_point(&mut fx);
@@ -623,10 +637,17 @@ impl<'h> Lowerer<'h> {
             Value::Cast(Ty::Ptr(st), Box::new(rt("sim_new", vec![Value::ClassDesc(i)]))),
         ));
         let as_obj = Value::Cast(Ty::Object, Box::new(Value::use_local(o)));
+        // The header's link serves every level of the prefix chain, all
+        // declared in one block; a prefixed block has its own besides.
+        let prefix_unit = self.hir.unit(self.hir.classes[self.hir.chain(i)[0]].parent);
+        let link = self.walk(Value::Use(Place::Env), parent_unit, prefix_unit);
         fx.emit(Stmt::Assign(
-            Place::ObjOuter { base: Box::new(as_obj.clone()), outer: Some(self.unit_struct[&parent_unit]) },
-            Value::Use(Place::Env),
+            Place::ObjOuter { base: Box::new(as_obj.clone()), outer: Some(self.unit_struct[&prefix_unit]) },
+            link,
         ));
+        if c.block {
+            fx.emit(Stmt::Assign(Place::Field { base: Box::new(Value::use_local(o)), st, field: 1 }, Value::Use(Place::Env)));
+        }
         let mut pi = 0;
         for k in self.hir.chain(i) {
             let kc = &self.hir.classes[k];
@@ -649,6 +670,9 @@ impl<'h> Lowerer<'h> {
 
     fn outer_of(&self, p: Value, u: ScopeId) -> Value {
         match self.hir.scopes[u].kind {
+            ScopeKind::Class(c) if self.hir.classes[c].block => {
+                Value::Use(Place::Field { base: Box::new(p), st: self.unit_struct[&u], field: 1 })
+            }
             ScopeKind::Class(_) => {
                 let outer = self.hir.parent_unit(u).and_then(|pu| self.unit_struct.get(&pu).copied());
                 Value::Use(Place::ObjOuter { base: Box::new(Value::Cast(Ty::Object, Box::new(p))), outer })
@@ -715,9 +739,21 @@ impl<'h> Lowerer<'h> {
 
     // ---- Statements --------------------------------------------------
 
+    /// The line of a span in the program's source, or 0 for the system
+    /// classes, whose code keeps the line of the statement using it.
+    fn src_line(&self, span: simc_syntax::Span) -> u32 {
+        if self.file.contains(span.lo) {
+            self.file.line(span.lo)
+        } else {
+            0
+        }
+    }
+
     fn line(&self, fx: &mut Fx, span: simc_syntax::Span) {
-        let line = self.file.line(span.lo);
-        fx.emit(Stmt::Line(line));
+        let line = self.src_line(span);
+        if line != 0 {
+            fx.emit(Stmt::Line(line));
+        }
     }
 
     fn stmts(&mut self, fx: &mut Fx, ss: &[hir::Stmt]) {
@@ -1221,7 +1257,7 @@ impl<'h> Lowerer<'h> {
     /// (op 0) or to assign `v` to it (op 1, or 2 for a text value).
     fn thunk(&mut self, e: &hir::Expr, get: &hir::Expr, target: Option<&hir::Expr>, via: ScopeId) -> FuncId {
         let name = format!("{}_thunk{}", self.m.name, self.m.functions.len());
-        let id = self.placeholder(name, FuncKind::Proc, self.file.line(e.span.lo));
+        let id = self.placeholder(name, FuncKind::Proc, self.src_line(e.span));
         let mut fx = self.new_fx(id, via);
         let ty = self.sir_ty(e.ty);
         fx.f.env = Some(Ty::Opaque);
@@ -1464,6 +1500,9 @@ impl<'h> Lowerer<'h> {
             Error => "sim_user_error",
             LowerBound => "sim_lowerbound",
             UpperBound => "sim_upperbound",
+            Detach => "sim_detach",
+            Resume => "sim_resume",
+            Call => "sim_call",
             TLength => "sim_t_length",
             TPos => "sim_t_pos",
             TSetPos => "sim_t_setpos",
@@ -1510,6 +1549,8 @@ struct Uses<'h> {
     nonlocal: HashSet<hir::LabelId>,
     /// The units that thunks take as environment.
     thunk_units: Vec<ScopeId>,
+    /// The classes whose objects `detach` is applied to.
+    detaching: HashSet<ClassId>,
 }
 
 impl Uses<'_> {
@@ -1583,6 +1624,11 @@ impl Uses<'_> {
                     self.expr(o, func);
                 }
                 args.iter().for_each(|a| self.expr(a, func));
+            }
+            E::Builtin { f: Builtin::Detach, args } => {
+                if let hir::ExprKind::This { class, .. } = args[0].kind {
+                    self.detaching.insert(class);
+                }
             }
             E::New { args, .. } | E::Builtin { args, .. } => args.iter().for_each(|a| self.expr(a, func)),
             E::Binary { lhs, rhs, .. } => {

@@ -46,6 +46,10 @@ pub enum Builtin {
     Error,
     LowerBound,
     UpperBound,
+    /// The checker supplies the object: the innermost enclosing one.
+    Detach,
+    Resume,
+    Call,
     // Text attributes; the first argument is the text.
     TLength,
     TPos,
@@ -72,6 +76,8 @@ pub enum P {
     T(Ty),
     Arith,
     AnyArray,
+    /// A reference to an object of any class.
+    AnyRef,
 }
 
 use Builtin::*;
@@ -127,6 +133,9 @@ impl Builtin {
             "error" => Error,
             "lowerbound" => LowerBound,
             "upperbound" => UpperBound,
+            "detach" => Detach,
+            "resume" => Resume,
+            "call" => Call,
             _ => return None,
         })
     }
@@ -190,6 +199,8 @@ impl Builtin {
             TPutInt => (&[I], V),
             TPutFix | TPutReal => (&[R, I], V),
             TGetReal => (&[], R),
+            Detach => (&[], V),
+            Resume | Call => (&[AnyRef], V),
         }
     }
 
