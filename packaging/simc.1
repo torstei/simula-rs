@@ -1,0 +1,121 @@
+.\" simc.1 -- manual page for simc.
+.\" Copyright (C) 2026 Torstein Tauno Svendsen
+.\" SPDX-License-Identifier: GPL-2.0-or-later
+.TH SIMC 1 "2026" "simula-rs" "User Commands"
+.SH NAME
+simc \- compile Simula programs and modules to native code through C
+.SH SYNOPSIS
+.B simc
+[\fIoptions\fR] \fIfile\fB.sim\fR [\fIfile\fB.o\fR ...]
+.br
+.B simc
+[\fIoptions\fR] \fIfile\fB.o\fR ...
+.SH DESCRIPTION
+.B simc
+compiles a Simula 67 program (the 1986 standard) to an executable, linking
+it with the modules it imports and any object files and libraries given; or
+compiles a module, a file of class and procedure declarations, to an object
+file and an interface file (\fB.simi\fR); or links object files into a
+program.
+.PP
+The generated C is compiled with the C compiler, together with the runtime,
+which is built into
+.BR simc .
+A program or module imports a module with
+.BR "external class \fIname\fB;" ,
+which looks for \fIname\fB.simi\fR in the current directory and the
+directories given with
+.BR \-I .
+A procedure declared
+.B external C procedure
+calls a C function, linked from an object or C file given on the command
+line.
+.SH OPTIONS
+.TP
+.BI \-o " file"
+The name of the output: by default the source file's name without
+.BR .sim ,
+or with
+.B .o
+for
+.BR \-c .
+.TP
+.B \-c
+Compile only, to an object file.  A module is always compiled this way, and
+also gets its interface.
+.TP
+.BI \-I " dir"
+Look for the interfaces of imported modules in \fIdir\fR, after the current
+directory.  May be repeated.
+.TP
+.BI \-J " dir\fR, " \-\-interface\-dir " dir"
+Write a module's interface in \fIdir\fR; by default it goes next to the
+object file.
+.TP
+.B \-\-interface\-only
+Check a module and write only its interface.
+.TP
+.BI \-l " lib\fR, " \-L " dir"
+Passed on to the linker.
+.TP
+.BI \-\-write\-headers " dir"
+Write simc's C headers,
+.B simrt.h
+and
+.BR cim\-callback.h ,
+into \fIdir\fR, for compiling C code that calls back into Simula, and stop.
+.TP
+.BR \-S ", " \-\-emit\-c
+Write the generated C and stop
+.RB ( "\-o \-"
+for standard output).
+.TP
+.B \-\-emit\-sir
+Write the intermediate form and stop.
+.TP
+.B \-\-no\-line
+Leave out
+.B #line
+directives from the generated C.
+.TP
+.BI \-\-cc " cc"
+The C compiler to use: by default \fB$CC\fR, or \fBcc\fR.
+.TP
+.B \-g
+Pass
+.B \-g
+to the C compiler.
+.TP
+.BI \-O " level"
+The optimisation level for the C compiler; 1 by default.
+.TP
+.B \-\-keep\-c
+Keep the generated C file next to the output.
+.TP
+.BR \-h ", " \-\-help
+Show a summary of the options.
+.SH ENVIRONMENT
+Compiled programs read:
+.TP
+.B SIMULA_STACK_KB
+The size of the stack of each object that may detach, in KiB; 256 by
+default.
+.TP
+.B SIMULA_GC_STATS
+If set to a value other than 0, report each garbage collection on standard
+error.
+.TP
+.B SIMULA_GC_STRESS
+If set to a value other than 0, collect before every allocation.
+.SH EXAMPLES
+.nf
+simc hello.sim && ./hello
+
+simc \-c shapes.sim       # shapes.o and shapes.simi
+simc main.sim            # main.sim says: external class shapes;
+.fi
+.SH SEE ALSO
+.BR cc (1),
+.BR cim (1)
+.PP
+https://github.com/torstei/simula-rs

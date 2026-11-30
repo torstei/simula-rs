@@ -1,0 +1,74 @@
+name: Release
+
+# A tag vX.Y.Z builds the Debian packages for amd64 and arm64, attaches them
+# to a GitHub release, and adds them to the apt repository on the gh-pages
+# branch, served by GitHub Pages and signed with APT_SIGNING_KEY.
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The tag names the version in Cargo.toml
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -q "^version = \"$version\"$" Cargo.toml || {
+            echo "tag $GITHUB_REF_NAME does not match the version in Cargo.toml" >&2
+            exit 1
+          }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: cargo test --release
+      - run: cargo build --release
+      - run: packaging/build-deb.sh "$VERSION" ${{ matrix.arch }} target/release/simc dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: dist/*.deb
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          path: dist
+          merge-multiple: true
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --title "simc ${GITHUB_REF_NAME#v}" --generate-notes
+      - name: Apt repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          echo "$APT_SIGNING_KEY" | gpg --batch --import
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch origin gh-pages; then
+            git worktree add pages origin/gh-pages
+            git -C pages switch -c gh-pages
+          else
+            git worktree add --orphan -b gh-pages pages
+          fi
+          packaging/update-apt-repo.sh pages dist/*.deb
+          git -C pages add .nojekyll index.html simula-rs.gpg simula-rs.asc dists pool
+          git -C pages commit -m "simc ${GITHUB_REF_NAME#v}"
+          git -C pages push origin gh-pages

@@ -1,0 +1,24 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: simula-rs
+Upstream-Contact: Torstein Tauno Svendsen <torstei@gmail.com>
+Source: https://github.com/torstei/simula-rs
+
+Files: *
+Copyright: 2026 Torstein Tauno Svendsen
+License: GPL-2+
+
+Files: runtime/*
+Copyright: 2026 Torstein Tauno Svendsen
+License: GPL-2+ with GCC-exception-2.0
+ The runtime, built into simc and compiled into every program it compiles,
+ carries the libgcc linking exception: programs compiled with simc may be
+ distributed under any terms.  See /usr/share/doc/simc/EXCEPTION.
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify it
+ under the terms of the GNU General Public License as published by the Free
+ Software Foundation; either version 2 of the License, or (at your option)
+ any later version.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in /usr/share/common-licenses/GPL-2.

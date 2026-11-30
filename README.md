@@ -5,6 +5,27 @@ libgccjit, with calling Simula from C designed in from the start.
 
 See [docs/design.md](docs/design.md) for the design.
 
+## Installing
+
+Debian packages for amd64 and arm64 (Ubuntu 24.04, Debian 13 or later) are in
+an apt repository on GitHub Pages:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://torstei.github.io/simula-rs/simula-rs.gpg \
+  | sudo tee /etc/apt/keyrings/simula-rs.gpg > /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/simula-rs.gpg] https://torstei.github.io/simula-rs stable main" \
+  | sudo tee /etc/apt/sources.list.d/simula-rs.list
+sudo apt update
+sudo apt install simc
+```
+
+The repository is signed with `packaging/simula-rs.asc`; the packages are
+also attached to each [release](https://github.com/torstei/simula-rs/releases).
+A tag `vX.Y.Z` matching the version in `Cargo.toml` makes a release: the
+release workflow builds and tests the packages, attaches them, and adds them
+to the repository.
+
 ## Building and running
 
 ```sh
@@ -123,6 +144,7 @@ Compiled programs read a few environment variables:
 | `tests/programs` | Simula programs with the output cim gives for them |
 | `tests/errors` | Simula programs simc must reject, with the error expected |
 | `tests/modules` | programs with the modules they import, and the output cim gives |
+| `packaging` | the Debian package, the man page, and the apt repository's scripts |
 
 ## Testing
 
