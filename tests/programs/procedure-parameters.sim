@@ -1,0 +1,98 @@
+begin
+   real procedure integral(f, a, b, n);
+      procedure f is real procedure f(x); real x;;
+      real a, b; integer n;
+   begin
+      real h, s; integer i;
+      h := (b - a) / n;
+      for i := 0 step 1 until n - 1 do s := s + f(a + (i + 0.5) * h);
+      integral := s * h
+   end;
+
+   ! A formal procedure passed on;
+   real procedure twohalves(f); procedure f is real procedure f(x); real x;;
+      twohalves := integral(f, 0, 0.5, 50) + integral(f, 0.5, 1, 50);
+
+   real procedure sq(x); real x; sq := x * x;
+   real procedure cube(x); real x; cube := x * x * x;
+
+   procedure apply(p, v); procedure p is procedure p(k); integer k;; integer v;
+      p(v);
+   procedure show(k); integer k; begin outtext("show"); outint(k, 4); outimage end;
+   integer procedure twice(k); integer k;
+   begin
+      outtext("twice"); outint(2 * k, 4); outimage;
+      twice := 2 * k
+   end;
+
+   ! Parameterless, and a name parameter in the specification;
+   procedure repeat(n, body); integer n; procedure body is procedure body;;
+   begin
+      integer i;
+      for i := 1 step 1 until n do body
+   end;
+   procedure bump(x, by); name x; integer x; procedure by is procedure by(v); name v; integer v;;
+      by(x);
+   procedure incr(v); name v; integer v; v := v + 1;
+
+   ! Text and reference parameters;
+   procedure each(t, act); text t; procedure act is procedure act(c); character c;;
+   begin
+      t.setpos(1);
+      while t.more do act(t.getchar)
+   end;
+   procedure putup(c); character c; outchar(char(rank(c) - 32));
+
+   class Shape;
+   virtual: procedure area is real procedure area;;
+   begin
+      procedure report(f); procedure f is real procedure f;;
+      begin outfix(f, 2, 8); outimage end;
+      procedure discard(f); procedure f is procedure f;;
+      begin outtext("discarding"); outimage; f end;
+      report(area);
+      discard(area)
+   end;
+   Shape class Square(s); real s;
+   begin
+      real procedure area;
+      begin outtext("area"); outimage; area := s * s end;
+   end;
+
+   procedure visit(n, f); ref(Node) n; procedure f is procedure f(x); ref(Node) x;;
+   begin
+      while n =/= none do begin f(n); n :- n.next end
+   end;
+   class Node(v); integer v; begin ref(Node) next; end;
+   procedure printnode(x); ref(Node) x; outint(x.v, 3);
+
+   ! A procedure local to another, using its variables;
+   integer procedure counter(n); integer n;
+   begin
+      integer total;
+      procedure add(k); integer k; total := total + k * n;
+      apply(add, 1); apply(add, 2); apply(add, 3);
+      counter := total
+   end;
+
+   ! A typed formal passed on for an untyped one;
+   procedure passtyped(g); procedure g is integer procedure g(k); integer k;;
+      apply(g, 7);
+
+   integer count;
+   procedure tick; count := count + 1;
+   ref(Node) list;
+   integer i;
+
+   outfix(integral(sq, 0, 1, 100), 4, 8); outfix(twohalves(cube), 4, 8); outimage;
+   apply(show, 5);
+   apply(twice, 6);
+   repeat(4, tick); outint(count, 3); outimage;
+   i := 10; bump(i, incr); outint(i, 3); outimage;
+   each("hello", putup); outimage;
+   new Square(3);
+   for i := 1 step 1 until 4 do begin ref(Node) x; x :- new Node(i); x.next :- list; list :- x end;
+   visit(list, printnode); outimage;
+   outint(counter(10), 5); outimage;
+   passtyped(twice)
+end

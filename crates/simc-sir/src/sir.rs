@@ -32,6 +32,9 @@ pub enum Ty {
     Name,
     /// `void *`, the environment of a thunk.
     Opaque,
+    /// `sim_closure`: a procedure and its environment, for a procedure
+    /// parameter.
+    Closure,
     Void,
 }
 
@@ -216,6 +219,14 @@ pub enum Value {
     /// value of type `ty`: `op` 0 gets it, 1 assigns `arg` (by reference
     /// for a text), 2 assigns a text value.
     CallName { name: Box<Value>, ty: Ty, op: i64, arg: Box<Value> },
+    /// A procedure parameter's value: the function `f`, whose first
+    /// parameter is the environment, with `env`.
+    MakeClosure { f: FuncId, env: Box<Value> },
+    /// The procedure bound to a virtual slot of the object `obj`, a stable
+    /// value, with the object as environment.
+    VirtualClosure { obj: Box<Value>, slot: u32 },
+    /// A call through the closure `closure`, a stable value.
+    CallClosure { closure: Box<Value>, params: Vec<Ty>, result: Ty, args: Vec<Value> },
     /// A label value: the frame or object of the label's block and the
     /// label's index among the unwind targets of that block.
     Label { frame: Box<Value>, index: u32 },

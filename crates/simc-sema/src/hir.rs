@@ -12,6 +12,7 @@ pub type ClassId = usize;
 pub type VirtId = usize;
 pub type LabelId = usize;
 pub type SwitchId = usize;
+pub type SigId = usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -28,6 +29,8 @@ pub enum Ty {
     /// The value of a designational expression: a label and the activation
     /// of the block it belongs to.
     Label,
+    /// A formal procedure of the signature given.
+    Proc(SigId),
     Void,
 }
 
@@ -62,7 +65,7 @@ impl Elem {
             Ty::Char => Elem::Char,
             Ty::Text => Elem::Text,
             Ty::Ref(c) => Elem::Ref(c),
-            Ty::Array(_) | Ty::Label | Ty::Void => return None,
+            Ty::Array(_) | Ty::Label | Ty::Proc(_) | Ty::Void => return None,
         })
     }
 }
@@ -225,6 +228,27 @@ pub struct Switch {
     pub span: Span,
 }
 
+/// The signature of a formal procedure, from its specification, or of a
+/// formal switch: a function from an integer to a label.
+#[derive(Debug)]
+pub struct Sig {
+    pub result: Ty,
+    /// Formal parameters, belonging to no unit's storage.
+    pub params: Vec<VarId>,
+    pub switch: bool,
+}
+
+/// A procedure given as actual parameter, found through `via`.
+#[derive(Debug, Clone, Copy)]
+pub enum ProcActual {
+    Decl { proc: ProcId, via: ScopeId },
+    /// A virtual procedure, bound by the class of the object found.
+    Virtual { virt: VirtId, via: ScopeId },
+    /// A formal procedure or switch passed on.
+    Formal { var: VarId, via: ScopeId },
+    Switch { switch: SwitchId, via: ScopeId },
+}
+
 #[derive(Debug)]
 pub struct Hir {
     pub scopes: Vec<Scope>,
@@ -234,6 +258,7 @@ pub struct Hir {
     pub virtuals: Vec<Virtual>,
     pub labels: Vec<Label>,
     pub switches: Vec<Switch>,
+    pub sigs: Vec<Sig>,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
     /// Declared arrays in declaration order; each is created when its
@@ -378,6 +403,11 @@ pub enum ExprKind {
     Cond { cond: Box<Expr>, then: Box<Expr>, els: Box<Expr> },
     /// A label, in the activation of its block found through `via`.
     Label { label: LabelId, via: ScopeId },
+    /// A call of the formal procedure `var`.
+    CallFormal { var: VarId, via: ScopeId, args: Vec<Expr> },
+    /// A procedure as actual parameter for a formal of type `ty`; `adapt`
+    /// when a typed procedure stands for an untyped formal.
+    ProcValue { actual: ProcActual, adapt: bool },
     /// `s(index)`: the element of a switch, found through `via`.
     SwitchElem { switch: SwitchId, via: ScopeId, index: Box<Expr> },
 }
@@ -392,7 +422,8 @@ impl Expr {
             | ExprKind::VirtualCall { .. }
             | ExprKind::New { .. }
             | ExprKind::SwitchElem { .. }
-            | ExprKind::NameParam { .. } => true,
+            | ExprKind::NameParam { .. }
+            | ExprKind::CallFormal { .. } => true,
             ExprKind::Builtin { f, args } => !f.is_pure() || args.iter().any(|a| a.has_effects()),
             ExprKind::Field { obj, .. } | ExprKind::Convert(obj) => obj.has_effects(),
             ExprKind::Index { array, index } => array.has_effects() || index.iter().any(|i| i.has_effects()),

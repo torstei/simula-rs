@@ -1,0 +1,33 @@
+begin
+   integer i;
+   switch sw := one, two, three;
+
+   procedure jump(s, k); switch s; integer k;
+   begin
+      outtext("jumping"); outint(k, 2); outimage;
+      goto s(k)
+   end;
+
+   procedure passon(s, k); switch s; integer k;
+      jump(s, k);
+
+   procedure local(k); integer k;
+   begin
+      switch inner2 := a, b;
+      jump(inner2, k);
+   a: outtext("local a"); outimage; goto out;
+   b: outtext("local b"); outimage;
+   out:
+   end;
+
+   i := 0;
+next:
+   i := i + 1;
+   if i > 3 then goto done;
+   if i = 2 then passon(sw, i) else jump(sw, i);
+one: outtext("one"); outimage; goto next;
+two: outtext("two"); outimage; goto next;
+three: outtext("three"); outimage; goto next;
+done:
+   local(1); local(2)
+end

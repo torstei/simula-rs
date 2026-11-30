@@ -18,7 +18,7 @@ const ACTIVATE: &str = "simulation__activate";
 /// enclose it when given.
 pub fn check(prog: &ast::Program, library: Option<&ast::Program>) -> Result<Hir, Diagnostics> {
     let mut c = Checker {
-        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), virtuals: Vec::new(), labels: Vec::new(), switches: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
+        hir: Hir { scopes: Vec::new(), vars: Vec::new(), procs: Vec::new(), classes: Vec::new(), virtuals: Vec::new(), labels: Vec::new(), switches: Vec::new(), sigs: Vec::new(), main: 0, main_body: Vec::new(), arrays: Vec::new() },
         diags: Diagnostics::default(),
         unit_names: HashMap::new(),
         global_names: HashSet::new(),
@@ -379,6 +379,9 @@ impl Checker {
                 Ok((_, ParamMode::Name)) if matches!(self.hir.scopes[scope].kind, ScopeKind::Class(_)) => {
                     self.error(prm.name.span, "a class parameter cannot be called by name");
                 }
+                Ok((Ty::Proc(_), _)) if matches!(self.hir.scopes[scope].kind, ScopeKind::Class(_)) => {
+                    self.error(prm.name.span, "a class parameter cannot be a procedure");
+                }
                 Ok((ty, mode)) => {
                     self.hir.vars[v].ty = ty;
                     self.hir.vars[v].kind = VarKind::Param(mode);
@@ -465,10 +468,7 @@ impl Checker {
             return Ok(());
         }
         let ok = virt.params.len() == proc_.params.len()
-            && virt.params.iter().zip(&proc_.params).all(|(&a, &b)| {
-                let (a, b) = (&self.hir.vars[a], &self.hir.vars[b]);
-                a.ty == b.ty && a.kind == b.kind
-            });
+            && self.same_params(&virt.params, &proc_.params);
         if !ok {
             return err(p.name.span, format!("the parameters of '{}' do not match its virtual specification", proc_.name));
         }
@@ -498,13 +498,32 @@ impl Checker {
         Ok(Ty::Array(Elem::of(elem).unwrap()))
     }
 
-    fn param(&self, scope: ScopeId, p: &ast::Param) -> CResult<(Ty, ParamMode)> {
+    fn param(&mut self, scope: ScopeId, p: &ast::Param) -> CResult<(Ty, ParamMode)> {
         let ty = match &p.spec {
             ParamSpec::Simple(ts) => self.type_spec(scope, ts)?,
             ParamSpec::Array(ts) => self.array_type(scope, ts.as_ref())?,
-            ParamSpec::Proc(..) => return err(p.name.span, "procedure parameters are not supported yet"),
+            ParamSpec::Proc(result, decl) => {
+                if p.mode == Mode::Value {
+                    return err(p.name.span, "a procedure parameter cannot be called by value");
+                }
+                let Some(decl) = decl else {
+                    return err(p.name.span, format!("specify the parameters of '{}' with an 'is' clause", p.name.name));
+                };
+                let sig = self.signature(scope, result.as_ref(), decl, p.name.span)?;
+                // By name and by reference are the same for a procedure.
+                return Ok((Ty::Proc(sig), ParamMode::Ref));
+            }
             ParamSpec::Label => Ty::Label,
-            ParamSpec::Switch => return err(p.name.span, "switch parameters are not supported yet"),
+            ParamSpec::Switch => {
+                if p.mode == Mode::Value {
+                    return err(p.name.span, "a switch parameter cannot be called by value");
+                }
+                let index = ast::Ident { name: "index".into(), span: p.name.span };
+                let iv = self.new_var(0, &index, VarKind::Param(ParamMode::Value), false);
+                self.hir.vars[iv].ty = Ty::Int;
+                self.hir.sigs.push(Sig { result: Ty::Label, params: vec![iv], switch: true });
+                return Ok((Ty::Proc(self.hir.sigs.len() - 1), ParamMode::Ref));
+            }
         };
         let mode = match p.mode {
             Mode::Name => ParamMode::Name,
@@ -520,6 +539,119 @@ impl Checker {
             },
         };
         Ok((ty, mode))
+    }
+
+    /// The signature an `is` clause gives, checked against the type before
+    /// `procedure` if any.
+    fn signature(&mut self, scope: ScopeId, result: Option<&TypeSpec>, decl: &ast::ProcDecl, span: Span) -> CResult<SigId> {
+        let mut params = Vec::new();
+        for prm in &decl.params {
+            let (ty, mode) = self.param(scope, prm)?;
+            // Formal parameters of a specification belong to no unit's
+            // storage; the system scope keeps them out of every frame.
+            let pv = self.new_var(0, &prm.name, VarKind::Param(mode), false);
+            self.hir.vars[pv].ty = ty;
+            params.push(pv);
+        }
+        let ty = match &decl.result {
+            Some(ts) => self.type_spec(scope, ts)?,
+            None => Ty::Void,
+        };
+        if let Some(ts) = result {
+            if self.type_spec(scope, ts)? != ty {
+                return err(span, "the 'is' clause gives a different type");
+            }
+        }
+        self.hir.sigs.push(Sig { result: ty, params, switch: false });
+        Ok(self.hir.sigs.len() - 1)
+    }
+
+    /// Whether two types are the same, comparing procedure signatures by
+    /// their parts.
+    fn same_ty(&self, a: Ty, b: Ty) -> bool {
+        match (a, b) {
+            (Ty::Proc(x), Ty::Proc(y)) => {
+                let (x, y) = (&self.hir.sigs[x], &self.hir.sigs[y]);
+                x.switch == y.switch && self.same_ty(x.result, y.result) && self.same_params(&x.params, &y.params)
+            }
+            _ => a == b,
+        }
+    }
+
+    fn same_params(&self, a: &[VarId], b: &[VarId]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(&a, &b)| {
+                let (a, b) = (&self.hir.vars[a], &self.hir.vars[b]);
+                a.kind == b.kind && self.same_ty(a.ty, b.ty)
+            })
+    }
+
+    /// A procedure identifier as actual parameter for a formal procedure
+    /// of signature `sig`: its parameters must be those specified, and its
+    /// type too, except that any procedure may stand for an untyped one.
+    fn proc_actual(&mut self, scope: ScopeId, e: &ast::Expr, sig: SigId) -> CResult<Expr> {
+        let ast::ExprKind::Name(id) = &e.kind else {
+            return err(e.span, "expected a procedure identifier");
+        };
+        let Some((b, found)) = self.lookup(scope, &id.name) else {
+            return err(id.span, format!("'{}' is not declared", id.name));
+        };
+        if matches!(self.hir.scopes[found].kind, ScopeKind::Connect { .. }) {
+            return err(id.span, "a procedure attribute of an inspected object cannot be passed as a parameter");
+        }
+        let via = self.hir.unit(found);
+        let want_switch = self.hir.sigs[sig].switch;
+        let is_switch = match b {
+            Binding::Switch(_) => true,
+            Binding::Var(var) => matches!(self.hir.vars[var].ty, Ty::Proc(s) if self.hir.sigs[s].switch),
+            _ => false,
+        };
+        if is_switch != want_switch {
+            let what = if want_switch { "switch" } else { "procedure" };
+            return err(id.span, format!("'{}' is not a {}", id.name, what));
+        }
+        if let Binding::Switch(switch) = b {
+            if self.hir.switches[switch].scope != found {
+                return err(id.span, "switches of a prefix are not supported yet");
+            }
+            return Ok(Self::mk(ExprKind::ProcValue { actual: ProcActual::Switch { switch, via }, adapt: false }, Ty::Proc(sig), e.span));
+        }
+        let (actual, params, result) = match b {
+            Binding::Proc(p) => {
+                let pr = &self.hir.procs[p];
+                let actual = match pr.virt {
+                    Some(virt) => ProcActual::Virtual { virt, via },
+                    None => ProcActual::Decl { proc: p, via },
+                };
+                (actual, pr.params.clone(), pr.result)
+            }
+            Binding::Virtual(virt) => {
+                let v = &self.hir.virtuals[virt];
+                (ProcActual::Virtual { virt, via }, v.params.clone(), v.result)
+            }
+            Binding::Var(var) => match self.hir.vars[var].ty {
+                Ty::Proc(s) => {
+                    let s = &self.hir.sigs[s];
+                    (ProcActual::Formal { var, via }, s.params.clone(), s.result)
+                }
+                _ => return err(id.span, format!("'{}' is not a procedure", id.name)),
+            },
+            Binding::Builtin(_) => {
+                return err(id.span, "a standard procedure cannot be passed as a parameter")
+            }
+            _ => return err(id.span, format!("'{}' is not a procedure", id.name)),
+        };
+        let want = &self.hir.sigs[sig];
+        if !self.same_params(&params, &want.params.clone()) {
+            return err(id.span, format!("the parameters of '{}' are not those specified", id.name));
+        }
+        let want_result = want.result;
+        let widening = matches!((result, want_result), (Ty::Ref(Some(a)), Ty::Ref(Some(b))) if self.hir.is_subclass(a, b));
+        let adapt = want_result == Ty::Void && result != Ty::Void;
+        if !adapt && !widening && !self.same_ty(result, want_result) {
+            return err(id.span, format!("'{}' does not have the type specified", id.name));
+        }
+        Ok(Self::mk(ExprKind::ProcValue { actual, adapt }, Ty::Proc(sig), e.span))
     }
 
     fn check_bodies(&mut self, work: &Work) {
@@ -655,6 +787,7 @@ impl Checker {
             Ty::Ref(Some(c)) => format!("ref({})", self.hir.classes[c].name),
             Ty::Array(e) => format!("{} array", self.ty_name(e.ty())),
             Ty::Label => "label".into(),
+            Ty::Proc(_) => "procedure".into(),
             Ty::Void => "no value".into(),
         }
     }
@@ -699,6 +832,7 @@ impl Checker {
                 let e = self.expr_void(scope, e, true)?;
                 match e.kind {
                     ExprKind::Call { .. }
+                    | ExprKind::CallFormal { .. }
                     | ExprKind::VirtualCall { .. }
                     | ExprKind::Builtin { .. }
                     | ExprKind::New { .. } => {}
@@ -1039,6 +1173,7 @@ impl Checker {
         match x.kind {
             _ if matches!(x.ty, Ty::Array(_)) => err(e.span, "an array cannot be assigned to"),
             _ if x.ty == Ty::Label => err(e.span, "a label cannot be assigned to"),
+            _ if matches!(x.ty, Ty::Proc(_)) => err(e.span, "a procedure cannot be assigned to"),
             ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::NameParam { .. } => Ok(x),
             _ => err(e.span, "this cannot be assigned to"),
         }
@@ -1281,8 +1416,12 @@ impl Checker {
         }
         let mut out = Vec::new();
         for (&p, a) in params.iter().zip(args) {
-            let x = self.expr(scope, a)?;
             let (ty, kind) = (self.hir.vars[p].ty, self.hir.vars[p].kind);
+            if let Ty::Proc(sig) = ty {
+                out.push(self.proc_actual(scope, a, sig)?);
+                continue;
+            }
+            let x = self.expr(scope, a)?;
             if kind != VarKind::Param(ParamMode::Name) {
                 out.push(self.coerce(x, ty)?);
                 continue;
@@ -1314,6 +1453,12 @@ impl Checker {
             return self.connected(scope, b, class, var, via, args, id, span);
         }
         match b {
+            Binding::Var(v) if matches!(self.hir.vars[v].ty, Ty::Proc(_)) => {
+                let Ty::Proc(sig) = self.hir.vars[v].ty else { unreachable!() };
+                let params = self.hir.sigs[sig].params.clone();
+                let args = self.args(scope, &params, args, span, &id.name)?;
+                Ok(Self::mk(ExprKind::CallFormal { var: v, via, args }, self.hir.sigs[sig].result, span))
+            }
             Binding::Var(v) => {
                 let kind = if self.hir.vars[v].kind == VarKind::Param(ParamMode::Name) {
                     ExprKind::NameParam { var: v, via }
