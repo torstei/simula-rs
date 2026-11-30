@@ -9,5 +9,5 @@ begin
    d :- new directfile("directfile-size-error.dat");
    d.setaccess("append");
    d.open(blanks(10));
-   outtext("not here"); outimage
+   outtext("not here"); outimage;
 end

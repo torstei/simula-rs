@@ -10,5 +10,5 @@ begin
    d.inimage;
    outtext(d.image); outimage;
    d.outimage;
-   outtext("not here"); outimage
+   outtext("not here"); outimage;
 end

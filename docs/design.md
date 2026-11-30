@@ -169,9 +169,9 @@ procedures.  Its code, too, carries no line numbers.  The handle knows the
 kind of file, so that the item procedures shared by all kinds, calling
 `inimage` or `outimage` when the image is used up, reach a printfile's
 paging or a directfile's locations, which the handle keeps while the file
-is open.  A directfile reads and writes its images where they are in the
-file, without buffering, so that what other programs write under lock is
-seen.  `sysin` and `sysout` are objects of
+is open.  A directfile and a directbytefile read and write where the
+images or bytes are in the file, without buffering, so that what other
+programs write under lock is seen.  `sysin` and `sysout` are objects of
 its classes, made at the start of the program, and two scopes around every
 program and module stand for `inspect sysin do inspect sysout do`, so that a
 module's `outtext` writes to the same `sysout` as the program's.

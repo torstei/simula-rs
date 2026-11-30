@@ -1,0 +1,12 @@
+begin
+   ref(outbytefile) o;
+   ref(inbytefile) i;
+   o :- new outbytefile("inbyte-error.dat");
+   o.open; o.outbyte(65); o.close;
+   i :- new inbytefile("inbyte-error.dat");
+   i.open;
+   outint(i.inbyte, 4); outint(i.inbyte, 4); outimage;
+   if i.endfile then outtext("end of file"); outimage;
+   outint(i.inbyte, 4);
+   outtext("not here"); outimage;
+end

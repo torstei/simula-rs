@@ -98,17 +98,16 @@ another is an error, naming the module to compile again.
 
 ### Files
 
-The file classes `file`, `imagefile`, `infile`, `outfile`, `printfile` and
-`directfile` are written in Simula (`runtime/environment.sim`), the reading, writing and
+The file classes of the standard, from `file` to `directbytefile`, are
+written in Simula (`runtime/environment.sim`), the reading, writing and
 editing being the runtime's, and `sysin` and `sysout` are objects of
 `infile` and `printfile`, reading standard input and writing standard output
 with images of 80 characters.  A program and a module run as if inside
 `inspect sysin do inspect sysout do`, so `outtext(t)` is `sysout.outtext(t)`.
-The byte files are not there yet.
 
 `setaccess` takes the standard's modes, in any case, with its defaults.
-Unlike cim, simc keeps a `noshared` file, the default for an outfile, a
-printfile or a directfile, to itself: `open` locks it with `flock`, exclusively, and an
+Unlike cim, simc keeps a `noshared` file, the default for every file but
+the infiles, to itself: `open` locks it with `flock`, exclusively, and an
 infile, `shared` by default, with a shared lock, so `open` gives false while
 another program, or another file object, holds the file in a way that
 excludes it.  The locks are advisory, so only programs that lock are kept
@@ -129,6 +128,10 @@ two directfile objects on one file keep each other out as two programs
 do; a `noshared` file, the default, is the program's alone already, so
 locking is for files made `shared`.  `checkpoint` waits until what was
 written is on disk.
+
+The bytes of the byte files are octets: `bytesize` is 8 once the file has
+been opened, and `setaccess` takes `bytesize:8` and `bytesize:0`, the
+default, alone.  A directbytefile locks bytes as a directfile locks images.
 
 ### Calling C
 

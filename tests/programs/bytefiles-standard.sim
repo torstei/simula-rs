@@ -1,0 +1,70 @@
+! Expected output written by hand, following the SIMULA Standard where cim
+  does not: cim gives a bytesize before the first open, does not lock,
+  reads nothing in a directbytefile's intext, moves on past lastloc in
+  inbyte, keeps the location and maxloc of a closed directbytefile, and
+  starts one opened for append on its last byte;
+begin
+   ref(outbytefile) o;
+   ref(directbytefile) a, b;
+   text t;
+   integer k;
+
+   procedure report(what, x); text what; boolean x;
+   begin
+      outtext(what);
+      if x then outtext(": true") else outtext(": false");
+      outimage;
+   end;
+
+   procedure number(what, n); text what; integer n;
+   begin
+      outtext(what); outtext(":"); outint(n, 4); outimage;
+   end;
+
+   o :- new outbytefile("bytefiles-standard-test.dat");
+   number("bytesize before open", o.bytesize);
+   o.open; o.outtext("abcdef"); o.close;
+
+   ! intext fills the text from the location, as far as lastloc;
+   a :- new directbytefile("bytefiles-standard-test.dat");
+   a.open;
+   a.locate(2);
+   t :- a.intext(blanks(3));
+   outtext("["); outtext(t); outtext("]"); number(" location", a.location);
+   t :- a.intext(blanks(10));
+   outtext("["); outtext(t); outtext("]"); number(" location", a.location);
+   report("endfile", a.endfile);
+
+   ! inbyte past lastloc gives 0 and stays;
+   number("inbyte past lastloc", a.inbyte);
+   number("location", a.location);
+   a.close;
+   number("location when closed", a.location);
+   number("maxloc when closed", a.maxloc);
+
+   ! append keeps the bytes there were, the file starting at byte 1;
+   a.setaccess("append");
+   a.open;
+   number("location at open for append", a.location);
+   a.locate(a.lastloc + 1);
+   a.outtext("gh");
+   a.locate(1);
+   outtext("["); outtext(a.intext(blanks(10))); outtext("]"); outimage;
+   a.close;
+
+   ! Locks on bytes of a shared file;
+   a.setaccess("noappend");
+   a.setaccess("shared");
+   b :- new directbytefile("bytefiles-standard-test.dat");
+   b.setaccess("shared");
+   a.open;
+   b.open;
+   number("lock bytes 1 to 4", a.lock(1, 1, 4));
+   number("another locks 4 to 8", b.lock(0.05, 4, 8));
+   number("another locks 5 to 8", b.lock(0.05, 5, 8));
+   number("lock past maxloc", a.lock(1, 1, a.maxloc + 1));
+   report("locked after a failed lock", a.locked);
+   a.close;
+   number("another locks the whole file", b.lock(0.05, 0, 0));
+   b.close;
+end

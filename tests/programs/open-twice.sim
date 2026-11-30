@@ -1,0 +1,39 @@
+begin
+   procedure report(what, first, second); text what; boolean first, second;
+   begin
+      outtext(what);
+      if first then outtext(": opens") else outtext(": does not open");
+      if second then outtext(", and again") else outtext(", not again");
+      outimage;
+   end;
+
+   ref(outfile) o;
+   ref(printfile) p;
+   ref(infile) i;
+   ref(directfile) d;
+   ref(outbytefile) ob;
+   ref(inbytefile) ib;
+   ref(directbytefile) db;
+
+   o :- new outfile("open-twice.txt");
+   report("outfile", o.open(blanks(10)), o.open(blanks(10)));
+   o.close;
+   p :- new printfile("open-twice-print.txt");
+   report("printfile", p.open(blanks(10)), p.open(blanks(10)));
+   p.close;
+   i :- new infile("open-twice.txt");
+   report("infile", i.open(blanks(10)), i.open(blanks(10)));
+   i.close;
+   d :- new directfile("open-twice.txt");
+   report("directfile", d.open(blanks(10)), d.open(blanks(10)));
+   d.close;
+   ob :- new outbytefile("open-twice.dat");
+   report("outbytefile", ob.open, ob.open);
+   ob.close;
+   ib :- new inbytefile("open-twice.dat");
+   report("inbytefile", ib.open, ib.open);
+   ib.close;
+   db :- new directbytefile("open-twice.dat");
+   report("directbytefile", db.open, db.open);
+   db.close;
+end

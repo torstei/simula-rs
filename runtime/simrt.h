@@ -166,7 +166,10 @@ enum sim_file_kind
   SIM_INFILE,
   SIM_OUTFILE,
   SIM_PRINTFILE,
-  SIM_DIRECTFILE
+  SIM_DIRECTFILE,
+  SIM_INBYTEFILE,
+  SIM_OUTBYTEFILE,
+  SIM_DIRECTBYTEFILE
 };
 
 sim_int sim_file_std (sim_int kind);	/* stdin or stdout */
@@ -186,6 +189,12 @@ bool sim_file_deleteimage (sim_int h);
 sim_int sim_file_lock (sim_int h, sim_real t, sim_int i, sim_int j);
 bool sim_file_unlock (sim_int h);
 bool sim_file_locked (sim_int h);
+
+/* Bytes, and a directbytefile's texts of bytes.  */
+sim_int sim_file_inbyte (sim_int h);
+void sim_file_outbyte (sim_int h, sim_int x);
+sim_text sim_file_inbytes (sim_int h, sim_text t);
+void sim_file_outbytes (sim_int h, sim_text t);
 
 /* A printfile's lines and pages.  */
 void sim_file_paging (sim_int h, sim_int lines, sim_int spacing);

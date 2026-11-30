@@ -16,5 +16,5 @@ begin
    p.outtext("d"); p.outimage;
    outtext("page"); outint(p.page, 3); outtext(" line"); outint(p.line, 3); outimage;
    p.close;
-   outtext("lines per page after close"); outint(p.linesperpage(0), 4); outimage
+   outtext("lines per page after close"); outint(p.linesperpage(0), 4); outimage;
 end

@@ -8,5 +8,5 @@ begin
    d.image :- blanks(5);
    d.outtext("five");
    d.outimage;
-   outtext("not here"); outimage
+   outtext("not here"); outimage;
 end

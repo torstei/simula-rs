@@ -9,7 +9,7 @@ begin
    begin
       outtext(what);
       if b then outtext(": true") else outtext(": false");
-      outimage
+      outimage;
    end;
 
    ! noshared, the default for an outfile, keeps every other open out;
@@ -63,5 +63,5 @@ begin
    i.inimage;
    outtext("read: "); outtext(i.image.strip); outimage;
    i.close;
-   report("it opens again after the purge", i.open(blanks(10)))
+   report("it opens again after the purge", i.open(blanks(10)));
 end

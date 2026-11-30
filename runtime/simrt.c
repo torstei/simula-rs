@@ -660,13 +660,15 @@ enum access
   CREATE,			/* 1 create, 2 nocreate, 3 anycreate */
   READWRITE,			/* 1 readonly, 2 writeonly, 3 readwrite */
   REWIND,			/* 1 rewind, 2 norewind */
-  PURGE				/* 1 purge, 2 nopurge */
+  PURGE,			/* 1 purge, 2 nopurge */
+  BYTESIZE			/* 1 bytesize:8, 2 bytesize:0, the same */
 };
 
 #define KIND(k) (1u << (k))
-#define IN_KINDS KIND (SIM_INFILE)
-#define OUT_KINDS (KIND (SIM_OUTFILE) | KIND (SIM_PRINTFILE))
-#define DIRECT_KINDS KIND (SIM_DIRECTFILE)
+#define IN_KINDS (KIND (SIM_INFILE) | KIND (SIM_INBYTEFILE))
+#define OUT_KINDS (KIND (SIM_OUTFILE) | KIND (SIM_PRINTFILE) | KIND (SIM_OUTBYTEFILE))
+#define DIRECT_KINDS (KIND (SIM_DIRECTFILE) | KIND (SIM_DIRECTBYTEFILE))
+#define BYTE_KINDS (KIND (SIM_INBYTEFILE) | KIND (SIM_OUTBYTEFILE) | KIND (SIM_DIRECTBYTEFILE))
 #define ALL_KINDS (KIND (SIM_FILE) | IN_KINDS | OUT_KINDS | DIRECT_KINDS)
 
 static const struct
@@ -692,7 +694,16 @@ static const struct
   {"NOREWIND", REWIND, 2, IN_KINDS | OUT_KINDS},
   {"PURGE", PURGE, 1, ALL_KINDS},
   {"NOPURGE", PURGE, 2, ALL_KINDS},
+  /* Bytes are octets, the default size.  */
+  {"BYTESIZE:8", BYTESIZE, 1, BYTE_KINDS},
+  {"BYTESIZE:0", BYTESIZE, 2, BYTE_KINDS},
 };
+
+static bool
+direct_kind (sim_int kind)
+{
+  return kind == SIM_DIRECTFILE || kind == SIM_DIRECTBYTEFILE;
+}
 
 static int
 access_mode (sim_int modes, enum access a)
@@ -760,7 +771,7 @@ sim_int
 sim_file_open (sim_text name, sim_int kind, sim_int modes, sim_int length)
 {
   char *path = sim_text_cstr (name);
-  bool in = kind == SIM_INFILE, direct = kind == SIM_DIRECTFILE;
+  bool in = kind == SIM_INFILE || kind == SIM_INBYTEFILE, direct = direct_kind (kind);
   bool append = !in && access_mode (modes, APPEND) == 1;
   int shared = access_mode (modes, SHARED);
   int create = access_mode (modes, CREATE);
@@ -821,7 +832,7 @@ sim_file_close (sim_int h, sim_int modes)
 {
   sim_file *f = file_of (h, "close");
   bool ok;
-  if (f->kind == SIM_DIRECTFILE)
+  if (direct_kind (f->kind))
     {
       if (f->locked)
 	sim_file_unlock (h);
@@ -888,6 +899,19 @@ check_length (sim_file *f, sim_text *img, const char *who)
 	       who, img->length, (long long) (f->reclen - 1));
 }
 
+/* For writing n images or bytes at the location.  */
+static void
+check_write (sim_file *f, sim_int n, const char *who)
+{
+  if (f->loc > f->maxloc - n + 1)
+    sim_error ("%s: file overflow", who);
+  if (f->readonly)
+    sim_error ("%s: the file is readonly", who);
+  if (f->loc < f->minwrite)
+    sim_error ("%s: location %lld is before the end of the file opened for append",
+	       who, (long long) f->loc);
+}
+
 /* Past lastloc the image is the end of file character; an image not
    written is NULs, with pos past them, so that inchar skips it.  */
 static void
@@ -930,13 +954,7 @@ direct_outimage (sim_file *f, sim_text *img)
   char end = '\n';
   struct iovec v[2] = { {chars (*img), img->length}, {&end, 1} };
   check_length (f, img, "outimage");
-  if (f->loc > f->maxloc)
-    sim_error ("outimage: file overflow");
-  if (f->readonly)
-    sim_error ("outimage: the file is readonly");
-  if (f->loc < f->minwrite)
-    sim_error ("outimage: location %lld is before the end of the file opened for append",
-	       (long long) f->loc);
+  check_write (f, 1, "outimage");
   if (pwritev (f->fd, v, 2, image_offset (f, f->loc)) != f->reclen)
     sim_error ("outimage: %s", strerror (errno));
   f->loc++;
@@ -989,6 +1007,89 @@ sim_file_deleteimage (sim_int h)
     }
   f->loc++;
   return true;
+}
+
+/* An inbytefile's end of file is found by the inbyte that finds no byte,
+   and gives 0.  A directbytefile's byte never written is 0, and there is
+   none past lastloc.  */
+sim_int
+sim_file_inbyte (sim_int h)
+{
+  sim_file *f = file_of (h, "inbyte");
+  int c;
+  if (f->kind == SIM_DIRECTBYTEFILE)
+    {
+      unsigned char b = 0;
+      if (f->writeonly)
+	sim_error ("inbyte: the file is writeonly");
+      if (f->loc > direct_lastloc (f))
+	return 0;
+      if (pread (f->fd, &b, 1, f->loc - 1) < 0)
+	sim_error ("inbyte: %s", strerror (errno));
+      f->loc++;
+      return b;
+    }
+  if (f->endfile)
+    sim_error ("inbyte: end of file");
+  c = getc (f->fp);
+  if (c == EOF)
+    {
+      f->endfile = true;
+      return 0;
+    }
+  return c;
+}
+
+void
+sim_file_outbyte (sim_int h, sim_int x)
+{
+  sim_file *f = file_of (h, "outbyte");
+  unsigned char b = x;
+  if (x < 0 || x > 255)
+    sim_error ("outbyte: illegal byte value %lld", (long long) x);
+  if (f->kind == SIM_DIRECTBYTEFILE)
+    {
+      check_write (f, 1, "outbyte");
+      if (pwrite (f->fd, &b, 1, f->loc - 1) != 1)
+	sim_error ("outbyte: %s", strerror (errno));
+      f->loc++;
+    }
+  else if (putc (b, f->fp) == EOF)
+    sim_error ("outbyte: %s", strerror (errno));
+}
+
+/* A directbytefile's intext fills t with the bytes up to lastloc, and gives
+   the part filled.  */
+sim_text
+sim_file_inbytes (sim_int h, sim_text t)
+{
+  sim_file *f = file_of (h, "intext");
+  sim_int n = direct_lastloc (f) - f->loc + 1;
+  if (f->writeonly)
+    sim_error ("intext: the file is writeonly");
+  if (n > t.length)
+    n = t.length;
+  if (n > 0)
+    {
+      writable (&t, "intext");
+      n = pread (f->fd, chars (t), n, f->loc - 1);
+      if (n < 0)
+	sim_error ("intext: %s", strerror (errno));
+      f->loc += n;
+    }
+  return sim_t_sub (t, 1, n > 0 ? n : 0);
+}
+
+void
+sim_file_outbytes (sim_int h, sim_text t)
+{
+  sim_file *f = file_of (h, "outtext");
+  if (t.length == 0)
+    return;
+  check_write (f, t.length, "outtext");
+  if (pwrite (f->fd, chars (t), t.length, f->loc - 1) != (ssize_t) t.length)
+    sim_error ("outtext: %s", strerror (errno));
+  f->loc += t.length;
 }
 
 /* Locks are the open file description's, so that two file objects on one

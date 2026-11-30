@@ -6,5 +6,5 @@ begin
    d.locate(1);
    outtext("located 1"); outimage;
    d.locate(0);
-   outtext("not here"); outimage
+   outtext("not here"); outimage;
 end

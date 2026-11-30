@@ -16,14 +16,14 @@ begin
          while not f.endfile do
          begin
             outtext("|"); outtext(f.image.strip); outimage;
-            f.inimage
+            f.inimage;
          end;
-         f.close
+         f.close;
       end
       else
       begin
-         outtext(fname); outtext(" cannot be opened"); outimage
-      end
+         outtext(fname); outtext(" cannot be opened"); outimage;
+      end;
    end;
 
    ! The modes, in any case, of each kind of file;
@@ -77,5 +77,5 @@ begin
    outtext("create, missing:"); report(n.open(blanks(20))); outimage;
    n.outtext("new"); n.outimage;
    n.close;
-   show("access-new.txt")
+   show("access-new.txt");
 end

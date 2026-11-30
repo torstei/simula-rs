@@ -1,0 +1,7 @@
+outfile: opens, not again
+printfile: opens, not again
+infile: opens, not again
+directfile: opens, not again
+outbytefile: opens, not again
+inbytefile: opens, not again
+directbytefile: opens, not again
