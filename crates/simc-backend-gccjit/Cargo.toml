@@ -1,0 +1,10 @@
+[package]
+name = "simc-backend-gccjit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+links = "gccjit"
+
+[dependencies]
+simc-sir = { path = "../simc-sir" }

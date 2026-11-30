@@ -37,6 +37,19 @@ target/release/simc hello.sim        # produces ./hello
 `simc` needs a C compiler (`cc`, or `$CC`, or `--cc`).  The runtime in
 `runtime/` is built into `simc` and compiled together with each program.
 
+A second backend generates code through libgccjit instead of C, in the
+compiler's own process, with debug information pointing at the Simula
+source.  It needs libgccjit's development files (`libgccjit-14-dev` or
+later) to build, and is left out unless asked for:
+
+```sh
+cargo build --release --features simc/gccjit
+target/release/simc --backend gccjit hello.sim
+```
+
+The runtime stays C, so a C compiler still compiles it and links the
+program.  `SIMC_BACKEND=gccjit` makes it the default.
+
 Useful options:
 
 | option | effect |
@@ -51,7 +64,8 @@ Useful options:
 | `-S`, `--emit-c` | write the generated C instead of compiling it (`-o -` for stdout) |
 | `--emit-sir` | write the intermediate form |
 | `--no-line` | leave out `#line` directives in the C |
-| `-g`, `-O LEVEL` | passed to the C compiler |
+| `--backend c\|gccjit` | generate code through C (the default) or libgccjit |
+| `-g`, `-O LEVEL` | debug information and optimisation level |
 | `--keep-c` | keep the generated C next to the executable |
 
 ### Texts and characters
@@ -184,6 +198,7 @@ Compiled programs read a few environment variables:
 | `crates/simc-sema` | name resolution and type checking into the HIR |
 | `crates/simc-sir` | the intermediate form, the lowering into it, and its dump |
 | `crates/simc-backend-c` | C generation from SIR |
+| `crates/simc-backend-gccjit` | native code from SIR through libgccjit |
 | `crates/simc` | the driver |
 | `runtime/` | `libsimrt`: `simrt.h` and `simrt.c`, and the stack switching for coroutines in `switch*.S` ([porting](docs/porting.md)) |
 | `tests/programs` | Simula programs with the output cim gives for them |
@@ -215,6 +230,9 @@ Each program in `tests/errors` must fail to compile: its first line,
 
 `SIMULA_GC_STRESS=1 cargo test` runs the same tests collecting before every
 allocation.
+
+`SIMC_BACKEND=gccjit cargo test -p simc --features simc/gccjit` runs them
+all through the libgccjit backend.
 
 With `CC` naming a cross compiler and `SIMC_TEST_RUNNER` an emulator to run
 the programs under, the same tests check another target; see

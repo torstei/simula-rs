@@ -130,7 +130,7 @@ A Cargo workspace:
 | `simc-sema` | scopes, class prefix chains, virtuals, qualification and type checking, parameter modes |
 | `simc-sir` | the intermediate form below, the lowering from the checked AST, escape and `may_detach` analysis |
 | `simc-backend-c` | C text generation |
-| `simc-backend-gccjit` | libgccjit generation, through the `gccjit` crate (behind a Cargo feature) |
+| `simc-backend-gccjit` | libgccjit generation, through its own bindings of `libgccjit.h` (behind a Cargo feature) |
 | `simc-interface` | reading and writing module interface files |
 | `simc` | the driver: command line, invoking the C compiler or libgccjit, linking |
 
@@ -492,6 +492,17 @@ void Counter__body_1 (sim_object *self_)
 The C backend comes first because readable output is invaluable while the
 compiler itself is buggy.  The libgccjit backend then gives the same GCC code
 quality with real debug information, no text step, and in-process compilation.
+
+libgccjit is stricter than C, so its backend does by hand what C does
+implicitly: it converts values as C's assignment and arithmetic conversions
+would, turns conditional values into blocks and struct values into
+temporaries, and computes the offsets of references in each struct for the
+collector from the struct's layout under the C ABI, since libgccjit has no
+`offsetof`.  The runtime's interface comes from `simrt.h` itself: the build
+reads every prototype in it, and measures the runtime structs the generated
+code shares with a probe compiled by the C compiler, so neither can drift
+from the header.  The runtime is C either way, compiled and linked by the C
+compiler.
 LLVM remains possible if precise garbage collection through stack maps or the
 LLVM tools become worth the dependency.
 

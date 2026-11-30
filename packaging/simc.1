@@ -83,6 +83,17 @@ Leave out
 .B #line
 directives from the generated C.
 .TP
+.BI \-\-backend " backend"
+Generate code through C
+.RB ( c ,
+the default) or through libgccjit
+.RB ( gccjit ),
+if
+.B simc
+is built with it;
+.B $SIMC_BACKEND
+sets the default.  The runtime is compiled with the C compiler either way.
+.TP
 .BI \-\-cc " cc"
 The C compiler to use: by default \fB$CC\fR, or \fBcc\fR.
 .TP
