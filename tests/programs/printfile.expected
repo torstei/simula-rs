@@ -1,0 +1,38 @@
+default lines per page  60
+page  0 line  0
+page  1 line  1
+page  3 line  2
+page  3 line  3
+page  3 line  5
+page  4 line  1
+page  4 line  4
+page  5 line  2
+page  6 line  1
+page  6 line  1
+page  6 line  0
+|  1
+|  2
+|  3
+|  4
+|<FF>  5
+|  6
+|  7
+|  8
+|<FF>  9
+|0123456789
+|nextdouble
+|
+|<FF>over<CR>____<CR>
+|
+|
+|four
+|<FF>
+|two
+|<FF>prompt
+|
+|
+lines per page  60
+page  1 line 72
+unlimited
+lines per page  60
+page  2 line  0

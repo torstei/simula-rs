@@ -1,0 +1,9 @@
+begin
+   ref(printfile) p;
+   p :- new printfile("eject-error-test.txt");
+   p.open(blanks(10));
+   p.eject(1);
+   outtext("eject 1"); outimage;
+   p.eject(0);
+   outtext("not here"); outimage
+end

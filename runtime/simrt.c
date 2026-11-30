@@ -6,12 +6,17 @@
 #include "simrt-int.h"
 #include "cim-callback.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define IMAGE_LENGTH 80
@@ -628,9 +633,77 @@ sim_t_getreal (sim_text *t)
 typedef struct sim_file
 {
   FILE *fp;
+  sim_int kind;
   bool endfile;
   bool std;			/* stdin or stdout, never closed */
+  char *path;			/* for purge */
+  /* A printfile's: the line the next image goes on, which may be past
+     the last, and the page.  */
+  sim_int line, lines, spacing, page;
 } sim_file;
+
+/* The access modes, kept in one integer by the file object: two bits each,
+   0 leaving a mode at the default for the file's kind.  */
+enum access
+{
+  SHARED,			/* 1 shared, 2 noshared */
+  APPEND,			/* 1 append, 2 noappend */
+  CREATE,			/* 1 create, 2 nocreate, 3 anycreate */
+  READWRITE,			/* 1 readonly, 2 writeonly, 3 readwrite */
+  REWIND,			/* 1 rewind, 2 norewind */
+  PURGE				/* 1 purge, 2 nopurge */
+};
+
+#define KIND(k) (1u << (k))
+#define IN_KINDS KIND (SIM_INFILE)
+#define OUT_KINDS (KIND (SIM_OUTFILE) | KIND (SIM_PRINTFILE))
+#define ALL_KINDS (KIND (SIM_FILE) | IN_KINDS | OUT_KINDS)
+#define DIRECT_KINDS 0u
+
+static const struct
+{
+  const char *name;
+  enum access access;
+  int value;
+  unsigned kinds;		/* those the mode is recognised for */
+} access_modes[] = {
+  {"SHARED", SHARED, 1, ALL_KINDS},
+  {"NOSHARED", SHARED, 2, ALL_KINDS},
+  {"APPEND", APPEND, 1, OUT_KINDS | DIRECT_KINDS},
+  {"NOAPPEND", APPEND, 2, OUT_KINDS | DIRECT_KINDS},
+  {"CREATE", CREATE, 1, OUT_KINDS | DIRECT_KINDS},
+  {"NOCREATE", CREATE, 2, OUT_KINDS | DIRECT_KINDS},
+  {"ANYCREATE", CREATE, 3, OUT_KINDS | DIRECT_KINDS},
+  {"READONLY", READWRITE, 1, DIRECT_KINDS},
+  {"WRITEONLY", READWRITE, 2, DIRECT_KINDS},
+  {"READWRITE", READWRITE, 3, DIRECT_KINDS},
+  /* A file opened by name starts at its beginning, so rewinding is a
+     matter for tapes, and recognised without effect.  */
+  {"REWIND", REWIND, 1, IN_KINDS | OUT_KINDS},
+  {"NOREWIND", REWIND, 2, IN_KINDS | OUT_KINDS},
+  {"PURGE", PURGE, 1, ALL_KINDS},
+  {"NOPURGE", PURGE, 2, ALL_KINDS},
+};
+
+static int
+access_mode (sim_int modes, enum access a)
+{
+  return (modes >> (2 * a)) & 3;
+}
+
+sim_int
+sim_file_setaccess (sim_int modes, sim_int kind, sim_text mode)
+{
+  for (size_t i = 0; i < sizeof access_modes / sizeof access_modes[0]; i++)
+    if (strlen (access_modes[i].name) == mode.length
+	&& strncasecmp ((const char *) chars (mode), access_modes[i].name, mode.length) == 0
+	&& (access_modes[i].kinds & KIND (kind)))
+      {
+	int shift = 2 * access_modes[i].access;
+	return (modes & ~((sim_int) 3 << shift)) | ((sim_int) access_modes[i].value << shift);
+      }
+  return -1;
+}
 
 static sim_file *
 file_of (sim_int h, const char *who)
@@ -641,42 +714,136 @@ file_of (sim_int h, const char *who)
 }
 
 static sim_int
-new_file (FILE *fp, bool std)
+new_file (FILE *fp, sim_int kind, bool std, char *path)
 {
   sim_file *f = malloc (sizeof *f);
   if (!f)
     sim_error ("out of memory");
   f->fp = fp;
+  f->kind = kind;
   f->endfile = false;
   f->std = std;
+  f->path = path;
+  f->line = 1;
+  f->lines = INT64_MAX;
+  f->spacing = 1;
+  f->page = 1;
   return (sim_int) (intptr_t) f;
 }
 
 sim_int
 sim_file_std (sim_int kind)
 {
-  return new_file (kind == SIM_INFILE ? stdin : stdout, true);
+  return new_file (kind == SIM_INFILE ? stdin : stdout, kind, true, NULL);
+}
+
+/* noshared keeps every other open of the file out, shared only noshared
+   ones.  The locks are advisory, so only programs that lock are kept out;
+   a file that cannot be locked at all is opened without.  */
+static bool
+lock_file (int fd, bool shared)
+{
+  return flock (fd, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0 || errno != EWOULDBLOCK;
 }
 
 sim_int
-sim_file_open (sim_text name, sim_int kind)
+sim_file_open (sim_text name, sim_int kind, sim_int modes)
 {
   char *path = sim_text_cstr (name);
-  FILE *fp = fopen (path, kind == SIM_INFILE ? "r" : "w");
-  free (path);
-  return fp ? new_file (fp, false) : 0;
+  bool in = kind == SIM_INFILE;
+  bool append = !in && access_mode (modes, APPEND) == 1;
+  int shared = access_mode (modes, SHARED);
+  int flags = in ? O_RDONLY : O_WRONLY;
+  struct stat st;
+  FILE *fp;
+  int fd;
+  if (!in)
+    switch (access_mode (modes, CREATE))
+      {
+      case 1:
+	flags |= O_CREAT | O_EXCL;
+	break;
+      case 2:
+	break;
+      default:
+	flags |= O_CREAT;
+	break;
+      }
+  if (append)
+    flags |= O_APPEND;
+  fd = open (path, flags, 0666);
+  if (fd < 0)
+    {
+      free (path);
+      return 0;
+    }
+  /* Truncated only once locked, so as not to destroy what another
+     program is writing.  */
+  if (!lock_file (fd, shared ? shared == 1 : in)
+      || (!in && !append && fstat (fd, &st) == 0 && S_ISREG (st.st_mode) && ftruncate (fd, 0) != 0)
+      || !(fp = fdopen (fd, in ? "r" : append ? "a" : "w")))
+    {
+      close (fd);
+      free (path);
+      return 0;
+    }
+  return new_file (fp, kind, false, path);
 }
 
 bool
-sim_file_close (sim_int h)
+sim_file_close (sim_int h, sim_int modes)
 {
   sim_file *f = file_of (h, "close");
   bool ok = f->std ? fflush (f->fp) == 0 : fclose (f->fp) == 0;
+  if (f->path && access_mode (modes, PURGE) == 1)
+    unlink (f->path);
+  free (f->path);
   free (f);
   return ok;
 }
 
-/* Output: the image is written up to its last non-blank character.  */
+/* Paging: eject (n) goes to line n of the page, of the next page if the
+   current one is past it.  */
+
+static void
+eject (sim_file *f, sim_int n)
+{
+  if (n > f->lines)
+    n = 1;
+  if (n <= f->line)
+    {
+      fputc ('\f', f->fp);
+      f->page++;
+      f->line = 1;
+    }
+  for (; f->line < n; f->line++)
+    fputc ('\n', f->fp);
+}
+
+void
+sim_file_eject (sim_int h, sim_int n)
+{
+  sim_file *f = file_of (h, "eject");
+  if (n <= 0)
+    sim_error ("eject: parameter %lld out of range", (long long) n);
+  eject (f, n);
+}
+
+void
+sim_file_paging (sim_int h, sim_int lines, sim_int spacing)
+{
+  sim_file *f = file_of (h, "paging");
+  f->lines = lines;
+  f->spacing = spacing;
+}
+
+sim_int sim_file_line (sim_int h) { return file_of (h, "line")->line; }
+sim_int sim_file_page (sim_int h) { return file_of (h, "page")->page; }
+
+/* Output: the image is written up to its last non-blank character.  On a
+   printfile it goes on the next line, after a new page if that is past the
+   last, and is followed by as many line ends as the spacing, up to the end
+   of the page; spacing 0 overprints.  */
 
 void
 sim_file_outimage (sim_text *img, sim_int h)
@@ -686,8 +853,19 @@ sim_file_outimage (sim_text *img, sim_int h)
   sim_char *c = chars (*img);
   while (n > 0 && c[n - 1] == ' ')
     n--;
+  if (f->kind == SIM_PRINTFILE && f->line > f->lines)
+    eject (f, 1);
   fwrite (c, 1, n, f->fp);
-  fputc ('\n', f->fp);
+  if (f->kind != SIM_PRINTFILE)
+    fputc ('\n', f->fp);
+  else if (f->spacing == 0)
+    fputc ('\r', f->fp);
+  else
+    {
+      for (sim_int i = 0; i < f->spacing && f->line + i <= f->lines; i++)
+	fputc ('\n', f->fp);
+      f->line += f->spacing;
+    }
   memset (c, ' ', img->length);
   img->pos = 1;
 }

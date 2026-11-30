@@ -119,9 +119,8 @@ impl Interface {
 /// its own, after the system classes' at 2^31.
 const FIRST_BASE: u32 = (1 << 31) + (1 << 26);
 
-/// The environment: the module of the file classes and system files, which
-/// every program and module imports, built into simc.
-pub const ENVIRONMENT: &str = "simenv";
+pub use simc_sema::ENVIRONMENT;
+/// The environment's source, built into simc.
 pub const ENVIRONMENT_SOURCE: &str = include_str!("../../../runtime/environment.sim");
 
 /// Finds interfaces in the directories of `-I` options, and the

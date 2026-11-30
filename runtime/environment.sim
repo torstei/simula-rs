@@ -9,11 +9,14 @@
 %
 % The editing and the reading and writing are the runtime's (simrt.c),
 % reached through standard procedures named simenv__...; each file passes
-% its image, by address, and its handle, simenv__h, 0 while closed.
+% its image, by address, and its handle, simenv__h, 0 while closed.  A
+% file's kind, simenv__kind, is numbered as simrt.h's enum sim_file_kind
+% numbers it, and its access modes, simenv__modes, are the runtime's to
+% read.
 
 class file(simenv__name); value simenv__name; text simenv__name;
 begin
-   integer simenv__h;
+   integer simenv__h, simenv__kind, simenv__modes;
 
    text procedure filename;
       filename :- copy(simenv__name);
@@ -22,7 +25,12 @@ begin
       isopen := simenv__h <> 0;
 
    boolean procedure setaccess(mode); text mode;
-      setaccess := false;
+   begin
+      integer m;
+      m := simenv__setaccess(simenv__modes, simenv__kind, mode);
+      if m >= 0 then simenv__modes := m;
+      setaccess := m >= 0
+   end;
 end;
 
 file class imagefile;
@@ -48,7 +56,7 @@ begin
    begin
       if simenv__h = 0 then
       begin
-         simenv__h := simenv__fileopen(simenv__name, 0);
+         simenv__h := simenv__fileopen(simenv__name, simenv__kind, simenv__modes);
          if simenv__h <> 0 then
          begin
             image :- fileimage;
@@ -62,7 +70,7 @@ begin
    begin
       if simenv__h <> 0 then
       begin
-         close := simenv__fileclose(simenv__h);
+         close := simenv__fileclose(simenv__h, simenv__modes);
          simenv__h := 0;
          image :- notext
       end
@@ -88,6 +96,8 @@ begin
 
    text procedure intext(w); integer w;
       intext :- simenv__intext(image, simenv__h, w);
+
+   simenv__kind := 1
 end;
 
 imagefile class outfile;
@@ -96,7 +106,7 @@ begin
    begin
       if simenv__h = 0 then
       begin
-         simenv__h := simenv__fileopen(simenv__name, 1);
+         simenv__h := simenv__fileopen(simenv__name, simenv__kind, simenv__modes);
          if simenv__h <> 0 then
          begin
             image :- fileimage;
@@ -112,7 +122,7 @@ begin
       if simenv__h <> 0 then
       begin
          if pos > 1 then outimage;
-         close := simenv__fileclose(simenv__h);
+         close := simenv__fileclose(simenv__h, simenv__modes);
          simenv__h := 0;
          image :- notext
       end
@@ -138,41 +148,85 @@ begin
 
    procedure outreal(r, n, w); real r; integer n, w;
       simenv__outreal(image, simenv__h, r, n, w);
+
+   simenv__kind := 2
 end;
 
+% Where the next image goes, the line and the page, is the runtime's while
+% the file is open: outimage, also when outchar or the like calls it, starts
+% a new page after the last line.  The page length and the spacing set while
+% closed take effect at open.
 outfile class printfile;
 begin
-   integer simenv__line, simenv__lines, simenv__spacing;
+   integer simenv__lines, simenv__spacing, simenv__lastpage;
+   integer simenv__default = 60, simenv__maxint = 9223372036854775807;
 
    integer procedure line;
-      line := simenv__line;
+      if simenv__h <> 0 then line := simenv__line(simenv__h);
+
+   integer procedure page;
+      page := if simenv__h <> 0 then simenv__page(simenv__h) else simenv__lastpage;
 
    integer procedure linesperpage(n); integer n;
    begin
       linesperpage := simenv__lines;
-      simenv__lines := n
+      simenv__lines :=
+         if n > 0 then n else if n < 0 then simenv__maxint else simenv__default;
+      if simenv__h <> 0 then simenv__paging(simenv__h, simenv__lines, simenv__spacing)
    end;
 
    procedure spacing(n); integer n;
+   begin
+      if n < 0 or n > simenv__lines then error("spacing: parameter out of range");
       simenv__spacing := n;
+      if simenv__h <> 0 then simenv__paging(simenv__h, simenv__lines, simenv__spacing)
+   end;
 
-   simenv__lines := 66;
-   simenv__spacing := 1;
+   procedure eject(n); integer n;
+      simenv__eject(simenv__h, n);
+
+   boolean procedure open(fileimage); text fileimage;
+   begin
+      if (this printfile qua outfile).open(fileimage) then
+      begin
+         simenv__paging(simenv__h, simenv__lines, simenv__spacing);
+         open := true
+      end
+   end;
+
+   boolean procedure close;
+   begin
+      if simenv__h <> 0 then
+      begin
+         if pos > 1 then outimage;
+         if simenv__lines < simenv__maxint then eject(simenv__lines);
+         simenv__lastpage := page;
+         close := (this printfile qua outfile).close;
+         simenv__spacing := 1;
+         simenv__lines := simenv__default
+      end
+   end;
+
+   simenv__kind := 3;
+   simenv__lines := simenv__default;
+   simenv__spacing := 1
 end;
 
 % Makes sysin and sysout, reading from standard input and writing to
-% standard output with images of 80 characters, as in cim.
+% standard output with images of 80 characters and, as in cim, no end to
+% sysout's pages.
 procedure simenv__start;
 begin
    ref(infile) i;
    ref(printfile) o;
    i :- new infile("SYSIN");
-   i.simenv__h := simenv__filestd(0);
+   i.simenv__h := simenv__filestd(1);
    i.image :- blanks(80);
    i.setpos(81);
    o :- new printfile("SYSOUT");
-   o.simenv__h := simenv__filestd(1);
+   o.simenv__h := simenv__filestd(3);
    o.image :- blanks(80);
+   o.linesperpage(-1);
    simenv__setsysfiles(i, o)
 end;
 

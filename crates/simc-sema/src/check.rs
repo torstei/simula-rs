@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 /// The module of the file classes and system files, which every program
 /// and module imports.
-const ENVIRONMENT: &str = "simenv";
+pub const ENVIRONMENT: &str = "simenv";
 
 /// The procedure of SIMULATION that activation statements call.
 const ACTIVATE: &str = "simulation__activate";
