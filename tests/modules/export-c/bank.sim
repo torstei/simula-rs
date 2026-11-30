@@ -1,0 +1,25 @@
+export integer procedure square(n); integer n;
+begin square := n * n end;
+
+procedure helper; ;
+
+export procedure report(title); text title;
+begin outtext("Report: "); outtext(title); outimage end;
+
+export class account(owner, balance); text owner; real balance;
+virtual: procedure describe;
+begin
+   integer deposits;
+   procedure deposit(amount); real amount;
+   begin balance := balance + amount; deposits := deposits + 1 end;
+   real procedure current; current := balance;
+   text procedure holder; holder :- copy(owner);
+   procedure describe;
+   begin outtext(owner); outtext(" has "); outfix(balance, 2, 8); outimage end;
+end;
+
+export account class savings(rate); real rate;
+begin
+   procedure describe;
+   begin outtext(owner); outtext(" saves at "); outfix(rate, 1, 5); outimage end;
+end;

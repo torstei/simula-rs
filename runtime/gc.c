@@ -359,6 +359,8 @@ mark_roots (void)
   mark (sim_sysout ());
   for (struct cim_callback_s *cb = sim_callbacks; cb; cb = cb->next)
     mark (cb->proc.env);
+  for (struct sim_handle_s *h = sim_handles; h; h = h->next)
+    mark (h->obj);
 }
 
 /* ---- Sweeping ---------------------------------------------------------- */

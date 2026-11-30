@@ -319,6 +319,11 @@ fn run() -> Result<(), String> {
         let imports = hir.modules[1..].iter().map(|m| (m.name.clone(), m.hash.clone())).collect();
         let iface = Interface { name: module.clone(), object, imports, source: file.text.clone() };
         iface.write(&dir.join(format!("{}.simi", module)))?;
+        if !sir.exports.is_empty() && !o.interface_only {
+            let h = output.with_file_name(format!("{}.h", module));
+            let source = input.file_name().unwrap_or_default().to_string_lossy();
+            std::fs::write(&h, simc_backend_c::header(&sir, &source)).map_err(|e| format!("{}: {}", h.display(), e))?;
+        }
         if o.interface_only {
             return Ok(());
         }

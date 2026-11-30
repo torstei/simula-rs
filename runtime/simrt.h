@@ -271,6 +271,26 @@ void *sim_array_elems (sim_array *a);
 void *sim_array_elems_copy (sim_array *a);
 sim_text sim_cstr_text (const char *s);
 
+/* ---- C calling Simula --------------------------------------------------- */
+
+/* What a module's generated header of exports also declares: starting and
+   stopping the runtime from a C program, and handles, which keep objects
+   alive for the collector until freed.  */
+#ifndef SIMC_API
+#define SIMC_API
+typedef struct sim_handle_s *sim_handle;
+void sim_start_at (int argc, char **argv, void *stack_top);
+#define sim_start(argc, argv) \
+  sim_start_at ((argc), (argv), __builtin_frame_address (0))
+void sim_stop (void);
+void sim_handle_free (sim_handle h);
+#endif
+
+sim_handle sim_handle_new (sim_object *x);	/* NULL for none */
+sim_object *sim_handle_get (sim_handle h);	/* none for NULL */
+/* A text as a new C string, owned by the caller; NULL for notext.  */
+char *sim_text_cstr_or_null (sim_text t);
+
 /* ---- Procedure parameters -------------------------------------------- */
 
 /* A procedure as a value: fn takes env as its first parameter, then the

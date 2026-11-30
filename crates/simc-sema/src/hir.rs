@@ -132,6 +132,21 @@ pub struct Scope {
     pub names: HashMap<String, Binding>,
 }
 
+/// A class or procedure a module exports to C.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Export {
+    Proc(ProcId),
+    Class(ClassId),
+}
+
+/// A procedure attribute exported with its class: a procedure declared at
+/// that level, or a virtual procedure, called by the object's class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Proc(ProcId),
+    Virtual(VirtId),
+}
+
 /// A module whose declarations the compilation uses: first the program or
 /// module compiled, then those it imports.
 #[derive(Debug)]
@@ -296,6 +311,10 @@ pub struct Hir {
     /// what is left in sysout, called at the start and end of a program.
     pub sys_start: Option<ProcId>,
     pub sys_stop: Option<ProcId>,
+    /// What the module compiled exports to C, and the procedure attributes
+    /// exported with each exported class: those C can call.
+    pub exports: Vec<Export>,
+    pub export_methods: Vec<(ClassId, Method)>,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
     /// Declared arrays in declaration order; each is created when its

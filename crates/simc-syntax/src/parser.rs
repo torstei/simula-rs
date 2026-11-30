@@ -37,6 +37,7 @@ impl<'a> Parser<'a> {
             self.expect(&Tok::Semi, "';'")?;
         }
         let is_module = *self.peek() == Tok::Eof
+            || self.at_export()
             || (self.starts_declaration() && !(matches!(self.peek(), Tok::Ident(_)) && *self.peek_at(1) == Tok::Kw(Kw::Begin)));
         if !is_module {
             let mut block = self.program()?;
@@ -44,8 +45,13 @@ impl<'a> Parser<'a> {
             block.decls = externals;
             return Ok(Unit::Program(Program { block }));
         }
+        let mut exported = vec![false; externals.len()];
         let mut decls = externals;
         while *self.peek() != Tok::Eof {
+            let export = self.at_export();
+            if export {
+                self.bump();
+            }
             if !self.starts_declaration() {
                 return Err(self.unexpected("a class or procedure declaration"));
             }
@@ -53,13 +59,29 @@ impl<'a> Parser<'a> {
             if !matches!(d.kind, DeclKind::Class(_) | DeclKind::Proc(_) | DeclKind::External { .. } | DeclKind::ExternalC { .. }) {
                 return Err(Diagnostic::error(d.span, "a module declares only classes and procedures"));
             }
+            if export && !matches!(d.kind, DeclKind::Class(_) | DeclKind::Proc(_)) {
+                return Err(Diagnostic::error(d.span, "only a class or procedure can be exported"));
+            }
             decls.push(d);
+            exported.push(export);
             if *self.peek() != Tok::Eof {
                 self.expect(&Tok::Semi, "';'")?;
             }
             while self.eat(&Tok::Semi) {}
         }
-        Ok(Unit::Module(Module { decls }))
+        Ok(Unit::Module(Module { decls, exported }))
+    }
+
+    /// At `export` starting a declaration in a module: `export` followed by
+    /// what starts a class or procedure declaration.
+    fn at_export(&self) -> bool {
+        *self.peek() == Tok::Ident("export".into())
+            && (matches!(self.peek_at(1), Tok::Kw(Kw::Procedure | Kw::Class | Kw::External))
+                || matches!(
+                    self.peek_at(1),
+                    Tok::Kw(Kw::Integer | Kw::Real | Kw::Boolean | Kw::Character | Kw::Text | Kw::Ref | Kw::Short | Kw::Long)
+                )
+                || (matches!(self.peek_at(1), Tok::Ident(_)) && *self.peek_at(2) == Tok::Kw(Kw::Class)))
     }
 
     fn program(&mut self) -> PResult<Block> {

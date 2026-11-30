@@ -1546,6 +1546,74 @@ cim_call_text (cim_callback cb, const char *fmt, ...)
   return r.t.obj ? sim_text_cstr (r.t) : NULL;
 }
 
+/* ---- C calling Simula --------------------------------------------------- */
+
+struct sim_handle_s *sim_handles;
+
+sim_handle
+sim_handle_new (sim_object *x)
+{
+  struct sim_handle_s *h;
+  if (!x)
+    return NULL;
+  h = malloc (sizeof *h);
+  if (!h)
+    sim_error ("out of memory");
+  h->obj = x;
+  h->prev = NULL;
+  h->next = sim_handles;
+  if (sim_handles)
+    sim_handles->prev = h;
+  sim_handles = h;
+  return h;
+}
+
+sim_object *
+sim_handle_get (sim_handle h)
+{
+  return h ? h->obj : NULL;
+}
+
+void
+sim_handle_free (sim_handle h)
+{
+  if (!h)
+    return;
+  if (h->prev)
+    h->prev->next = h->next;
+  else
+    sim_handles = h->next;
+  if (h->next)
+    h->next->prev = h->prev;
+  free (h);
+}
+
+char *
+sim_text_cstr_or_null (sim_text t)
+{
+  return t.obj ? sim_text_cstr (t) : NULL;
+}
+
+/* The environment's procedures making the system files and writing what
+   is left in sysout (environment.sim), as the compiler names them.  */
+void simenv__simenv__start (void *env);
+void simenv__simenv__stop (void *env);
+
+void
+sim_start_at (int argc, char **argv, void *stack_top)
+{
+  sim_main_stack_top = stack_top;
+  sim_init (argc, argv);
+  simenv__simenv__start (NULL);
+}
+
+void
+sim_stop (void)
+{
+  simenv__simenv__stop (NULL);
+  fflush (stdout);
+}
+
 /* ---- Starting up ------------------------------------------------------- */
 
 void

@@ -1,0 +1,27 @@
+export class node(val); integer val;
+begin
+   ref(node) next;
+   procedure link(n); ref(node) n; next :- n;
+   ref(node) procedure follow; follow :- next;
+   boolean procedure big; big := val > 10;
+   character procedure initial; initial := char(rank('a') + val);
+end;
+
+export ref(node) procedure chain(n); integer n;
+begin
+   ref(node) first, x; integer i;
+   for i := n step -1 until 1 do begin
+      x :- new node(i); x.next :- first; first :- x
+   end;
+   chain :- first
+end;
+
+export class counter;
+begin
+   integer count;
+   integer procedure total; total := count;
+   detach;
+   while true do begin count := count + 1; detach end
+end;
+
+export procedure advance(c); ref(counter) c; resume(c);
