@@ -1,0 +1,79 @@
+! Quasi-parallel systems headed by the program, by a block declaring
+  classes and a prefixed block entered inside a resumed object, and by a
+  block in a procedure body.  An object belongs to the system of the head
+  its class is declared in, wherever it is generated;
+begin
+   ref(Co) c;
+   ref(X) xx;
+
+   class Co;
+   begin
+      detach;
+      OutText("co runs"); OutImage;
+   end;
+
+   class X;
+   begin
+      ! A head when it prefixes a block;
+      class Sys(title); text title;
+      begin
+         class P;
+         begin
+            detach;
+            OutText("p of "); OutText(title); OutText(" resumed"); OutImage;
+            detach;
+            OutText("p of "); OutText(title); OutText(" ends"); OutImage;
+         end;
+         ref(P) pp;
+         pp :- new P;
+         resume(pp);
+         OutText("back in the body of "); OutText(title); OutImage;
+      end;
+
+      detach;
+      OutText("x resumed"); OutImage;
+      begin
+         class L;
+         begin
+            detach;
+            OutText("l resumed"); OutImage;
+         end;
+         ref(L) l1, l2;
+         l1 :- new L;
+         l2 :- new L;
+         resume(l1);
+         OutText("back in the block after l1"); OutImage;
+         resume(l2);
+         OutText("back in the block after l2"); OutImage;
+      end;
+      Sys("the prefixed block") begin
+         resume(pp);
+         OutText("back in the statements of the prefixed block"); OutImage;
+      end;
+      OutText("x generates a co"); OutImage;
+      c :- new Co;
+      resume(c);
+      OutText("x ends"); OutImage;
+   end;
+
+   ! A block in a procedure body heads a system, the body itself not;
+   procedure p;
+   begin
+      integer i;
+      for i := 1 do
+      begin
+         class L; begin detach; OutText("l of p resumed"); OutImage; end;
+         ref(L) lv;
+         lv :- new L;
+         resume(lv);
+         OutText("back in the block in p"); OutImage;
+      end
+   end;
+
+   xx :- new X;
+   resume(xx);
+   OutText("back in the program"); OutImage;
+   resume(xx);
+   OutText("back in the program again"); OutImage;
+   p;
+end

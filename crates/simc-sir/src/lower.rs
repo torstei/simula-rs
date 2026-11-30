@@ -44,6 +44,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
         label_index: HashMap::new(),
         unwind_units: HashSet::new(),
         detaching: HashSet::new(),
+        system_field: HashMap::new(),
     };
     l.analyse();
     l.layout();
@@ -81,6 +82,23 @@ struct Lowerer<'h> {
     /// Classes whose objects detach, so that objects of every class with
     /// one of them in its prefix chain need a stack of their own.
     detaching: HashSet<ClassId>,
+    /// Field index of the system in the frame of a block heading one.
+    system_field: HashMap<ScopeId, usize>,
+}
+
+/// The unit a class is declared in, as the head of the quasi-parallel system
+/// its objects belong to.
+#[derive(Clone, Copy)]
+enum Head {
+    Program,
+    /// A block declaring classes.
+    Frame(ScopeId),
+    /// A prefixed block, or a class prefixing one: a head if the object is
+    /// a prefixed block.
+    Block,
+    /// A procedure body or another class: its objects are independent
+    /// components, in no system.
+    None,
 }
 
 /// Per-function lowering state.
@@ -331,12 +349,22 @@ impl<'h> Lowerer<'h> {
             let heap = self.heap_units.contains(&u) && self.hir.scopes[u].kind != ScopeKind::Main;
             self.frame_mode.insert(u, if heap { FrameMode::Heap(id) } else { FrameMode::Stack(id) });
         }
+        let mut system_frames = HashSet::new();
+        for i in 0..self.hir.classes.len() {
+            if let (true, Head::Frame(u)) = (self.may_detach(i), self.head(i)) {
+                system_frames.insert(u);
+            }
+        }
         // Fields.
         for u in frame_units {
             let st = self.unit_struct[&u];
             // A module's top level has no frame, so nothing to link to.
             let outer = self.hir.parent_unit(u).and_then(|p| self.unit_struct.get(&p).copied());
             let mut fields = vec![("_outer".to_string(), FieldKind::Outer(outer))];
+            if system_frames.contains(&u) {
+                self.system_field.insert(u, fields.len());
+                fields.push(("_sys".to_string(), FieldKind::System));
+            }
             for (v, var) in self.hir.vars.iter().enumerate() {
                 if var.unit == u && self.captured.contains(&v) {
                     self.var_field.insert(v, fields.len());
@@ -372,7 +400,8 @@ impl<'h> Lowerer<'h> {
                 body: 0,
                 ctor: 0,
                 vtable: Vec::new(),
-                may_detach: !c.block && self.hir.chain(self.m.classes.len()).iter().any(|k| self.detaching.contains(k)),
+                may_detach: self.may_detach(self.m.classes.len()),
+                block: c.block,
                 linkage: self.linkage(c.scope),
             });
         }
@@ -851,8 +880,45 @@ impl<'h> Lowerer<'h> {
                 pi += 1;
             }
         }
-        fx.emit(Stmt::Eval(rt("sim_run_bodies", vec![as_obj])));
+        let sys = if self.m.classes[i].may_detach { self.system(Value::Use(Place::Env), i) } else { Value::Null };
+        fx.emit(Stmt::Eval(rt("sim_run_bodies", vec![as_obj, sys])));
         self.finish(id, fx, Some(Value::use_local(o)));
+    }
+
+    fn may_detach(&self, i: ClassId) -> bool {
+        !self.hir.classes[i].block && self.hir.chain(i).iter().any(|k| self.detaching.contains(k))
+    }
+
+    /// The system head objects of class `i` are local to: the block
+    /// directly containing the declaration.  The program's block and the
+    /// block of the system classes around it share the program's system,
+    /// since no class declared in the latter detaches.
+    fn head(&self, i: ClassId) -> Head {
+        let u = self.hir.unit(self.hir.classes[i].parent);
+        match self.hir.scopes[u].kind {
+            ScopeKind::Main | ScopeKind::Module(_) => Head::Program,
+            ScopeKind::Block if u == self.hir.program => Head::Program,
+            ScopeKind::Block if self.hir.procs.iter().any(|p| p.body_scope == Some(u)) => Head::None,
+            ScopeKind::Block => Head::Frame(u),
+            ScopeKind::Class(k) if self.hir.classes.iter().enumerate().any(|(b, c)| c.block && self.hir.is_subclass(b, k)) => {
+                Head::Block
+            }
+            _ => Head::None,
+        }
+    }
+
+    /// The system of an object of class `i`, null for none, from `env`, a
+    /// pointer to the frame or object the class is declared in.
+    fn system(&self, env: Value, i: ClassId) -> Value {
+        match self.head(i) {
+            Head::Program => rt("sim_system", vec![Value::Null]),
+            Head::Frame(u) => {
+                let field = Place::Field { base: Box::new(env), st: self.unit_struct[&u], field: self.system_field[&u] };
+                rt("sim_system", vec![Value::AddrOf(field)])
+            }
+            Head::Block => rt("sim_block_system", vec![env]),
+            Head::None => Value::Null,
+        }
     }
 
     // ---- Static links ------------------------------------------------

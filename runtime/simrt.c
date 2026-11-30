@@ -79,7 +79,7 @@ sim_alloc (size_t size, const uint32_t *ref_offsets)
 
 /* ---- Objects and classes ------------------------------------------- */
 
-static void component_start (sim_object *x);
+static void component_start (sim_object *x, struct sim_system *sys);
 
 sim_object *
 sim_new (const sim_class *cls)
@@ -91,11 +91,11 @@ sim_new (const sim_class *cls)
 }
 
 void
-sim_run_bodies (sim_object *obj)
+sim_run_bodies (sim_object *obj, void *sys)
 {
   if (obj->cls->may_detach)
     {
-      component_start (obj);
+      component_start (obj, sys);
       return;
     }
   obj->cls->bodies[0] (obj);
@@ -1071,10 +1071,7 @@ sim_ctx sim_main_ctx;
 sim_ctx *sim_cur = &sim_main_ctx;
 void *sim_main_stack_top;
 
-/* The program is one quasi-parallel system: the main component and the
-   detached objects.  */
-sim_object *sim_operating;
-sim_ctx *sim_main_rp;
+struct sim_system sim_program_system;
 
 /* Stacks of terminated objects, released once no longer in use, and
    released stacks kept for reuse.  */
@@ -1142,13 +1139,21 @@ transfer (sim_ctx *to)
   after_switch ();
 }
 
+/* Where the operating chain of x continues once x detaches or ends: the
+   main component of its system if x is resumed, else its caller.  */
+static sim_ctx *
+return_point (const sim_object *x)
+{
+  return x->state == SIM_RESUMED ? x->comp->sys->main_rp : x->comp->ret;
+}
+
 /* Ends the object whose body has run to completion, or that a jump has
    left, and continues `to`.  */
 static void
 terminate (sim_object *x)
 {
   if (x->state == SIM_RESUMED)
-    sim_operating = NULL;
+    x->comp->sys->operating = NULL;
   x->state = SIM_TERMINATED;
   x->comp->ctx.next_free = to_free;
   to_free = &x->comp->ctx;
@@ -1161,14 +1166,14 @@ component_entry (void *arg)
   sim_ctx *to;
   after_switch ();
   x->cls->bodies[0] (x);
-  to = x->state == SIM_RESUMED ? sim_main_rp : x->comp->ret;
+  to = return_point (x);
   terminate (x);
   transfer (to);
   abort ();
 }
 
 static void
-component_start (sim_object *x)
+component_start (sim_object *x, struct sim_system *sys)
 {
   struct sim_component *c = sim_gc_alloc (sizeof *c, SIM_GC_COMPONENT, NULL);
   size_t page = (size_t) sysconf (_SC_PAGESIZE);
@@ -1189,6 +1194,7 @@ component_start (sim_object *x)
   c->ctx.sp = sim_ctx_init ((char *) c->ctx.stack + c->ctx.size, component_entry, x);
   c->ctx.line = sim_line;
   c->ctx.owner = x;
+  c->sys = sys;
   x->comp = c;
   x->state = SIM_ATTACHED;
   c->ret = sim_cur;
@@ -1215,7 +1221,7 @@ void
 sim_detach (void *x)
 {
   sim_object *o = x;
-  if (!o->comp)
+  if (!o->cls->may_detach)
     sim_error ("detach: an object of class %s cannot detach", o->cls->name);
   switch (o->state)
     {
@@ -1227,8 +1233,8 @@ sim_detach (void *x)
     case SIM_RESUMED:
       o->state = SIM_DETACHED;
       o->comp->rp = sim_cur;
-      sim_operating = NULL;
-      transfer (sim_main_rp);
+      o->comp->sys->operating = NULL;
+      transfer (o->comp->sys->main_rp);
       break;
     default:
       sim_error ("detach: the object of class %s is %s", o->cls->name, state_name (o));
@@ -1243,14 +1249,17 @@ sim_resume (void *x)
     return;
   if (o->state != SIM_DETACHED)
     sim_error ("resume: the object of class %s is %s", o->cls->name, state_name (o));
-  if (sim_operating)
+  if (!o->comp->sys)
+    sim_error ("resume: the object of class %s is not local to a system head", o->cls->name);
+  struct sim_system *sys = o->comp->sys;
+  if (sys->operating)
     {
-      sim_operating->state = SIM_DETACHED;
-      sim_operating->comp->rp = sim_cur;
+      sys->operating->state = SIM_DETACHED;
+      sys->operating->comp->rp = sim_cur;
     }
   else
-    sim_main_rp = sim_cur;
-  sim_operating = o;
+    sys->main_rp = sim_cur;
+  sys->operating = o;
   o->state = SIM_RESUMED;
   transfer (o->comp->rp);
 }
@@ -1264,6 +1273,39 @@ sim_call (void *x)
   o->state = SIM_ATTACHED;
   o->comp->ret = sim_cur;
   transfer (o->comp->rp);
+}
+
+static const uint32_t system_refs[] = {
+  offsetof (struct sim_system, operating),
+  offsetof (struct sim_system, main_rp),
+  SIM_REFS_END
+};
+
+static struct sim_system *
+system_new (void)
+{
+  return sim_gc_alloc (sizeof (struct sim_system), SIM_GC_REFS, system_refs);
+}
+
+void *
+sim_system (void **slot)
+{
+  if (!slot)
+    return &sim_program_system;
+  if (!*slot)
+    *slot = system_new ();
+  return *slot;
+}
+
+void *
+sim_block_system (void *x)
+{
+  sim_object *o = x;
+  if (!o->cls->block)
+    return NULL;
+  if (!o->sys)
+    o->sys = system_new ();
+  return o->sys;
 }
 
 static bool
@@ -1285,7 +1327,7 @@ goto_other_context (sim_label l)
   while (c->owner)
     {
       sim_object *x = c->owner;
-      sim_ctx *next = x->state == SIM_RESUMED ? sim_main_rp : x->comp->ret;
+      sim_ctx *next = return_point (x);
       terminate (x);
       if (has_frame (next->unwind, l.frame))
 	{

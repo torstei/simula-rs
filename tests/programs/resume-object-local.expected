@@ -1,0 +1,6 @@
+in the body of sys
+p resumed
+back from the resume
+a prefixed block resumes its own
+an object of sys is no prefixed block
+in the body of sys

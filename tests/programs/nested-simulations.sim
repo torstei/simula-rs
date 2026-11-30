@@ -1,0 +1,32 @@
+! Processes whose bodies run simulations of their own: the components of
+  each inner simulation return to its main component, in the process,
+  not to the program's;
+Simulation begin
+   Process class Outer(n); integer n;
+   begin
+      OutText("outer "); OutInt(n, 1); OutText(" starts at ");
+      OutFix(time, 1, 5); OutImage;
+      Simulation begin
+         Process class Sub(m); integer m;
+         begin
+            OutText("  sub "); OutInt(m, 1); OutText(" of outer ");
+            OutInt(n, 1); OutText(" at "); OutFix(time, 1, 5); OutImage;
+            hold(1.0);
+            OutText("  sub "); OutInt(m, 1); OutText(" of outer ");
+            OutInt(n, 1); OutText(" done at "); OutFix(time, 1, 5); OutImage;
+         end;
+         activate new Sub(1);
+         activate new Sub(2) delay 0.5;
+         hold(5.0);
+         OutText("  inner simulation of outer "); OutInt(n, 1);
+         OutText(" ends at "); OutFix(time, 1, 5); OutImage;
+      end;
+      hold(2.0);
+      OutText("outer "); OutInt(n, 1); OutText(" ends at ");
+      OutFix(time, 1, 5); OutImage;
+   end;
+   activate new Outer(1);
+   activate new Outer(2) delay 1.0;
+   hold(10.0);
+   OutText("main ends at "); OutFix(time, 1, 5); OutImage;
+end

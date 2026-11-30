@@ -1,0 +1,22 @@
+! An object local to a class object is an independent component, in no
+  quasi-parallel system, unless the class object is a prefixed block;
+begin
+   class Sys;
+   begin
+      class P;
+      begin
+         detach;
+         OutText("p resumed"); OutImage;
+      end;
+      ref(P) pp;
+      pp :- new P;
+      OutText("in the body of sys"); OutImage;
+      resume(pp);
+      OutText("back from the resume"); OutImage;
+   end;
+   Sys begin
+      OutText("a prefixed block resumes its own"); OutImage;
+   end;
+   OutText("an object of sys is no prefixed block"); OutImage;
+   new Sys;
+end

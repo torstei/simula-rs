@@ -38,7 +38,12 @@ typedef struct sim_object
   uint32_t gc_bits;
   void *outer;			/* static link: the frame or object the
 				   class is declared in */
-  struct sim_component *comp;	/* own stack, if the class may detach */
+  union
+  {
+    struct sim_component *comp;	/* own stack, if the class may detach */
+    struct sim_system *sys;	/* a prefixed block's quasi-parallel
+				   system, once made */
+  };
 } sim_object;
 
 struct sim_class
@@ -53,12 +58,16 @@ struct sim_class
   void (*const *vtable) (void);	/* virtual procedures by slot */
   void (*const *bodies) (sim_object *);	/* one per prefix level */
   bool may_detach;
+  bool block;			/* a prefixed block */
 };
 
 sim_object *sim_new (const sim_class *cls);	/* allocate */
 /* Runs every level's body: on the caller's stack, or on the object's own
-   stack if its class may detach, until it detaches or ends.  */
-void sim_run_bodies (sim_object *obj);
+   stack if its class may detach, until it detaches or ends.  sys is the
+   quasi-parallel system the object belongs to, if its class may detach:
+   one sim_system or sim_block_system returned, or NULL for an independent
+   component, local to a procedure body or class object.  */
+void sim_run_bodies (sim_object *obj, void *sys);
 void sim_inner (sim_object *obj, uint32_t level);	/* run level+1's body */
 
 sim_object *sim_chk (void *x);	/* error if none */
@@ -216,6 +225,12 @@ bool sim_fortest_r (sim_real v, sim_real until, sim_real step);
 void sim_detach (void *x);
 void sim_resume (void *x);
 void sim_call (void *x);
+
+/* The quasi-parallel system kept in *slot, a system head's frame field,
+   made on first use; the program's for a null slot.  */
+void *sim_system (void **slot);
+/* x's system if x is a prefixed block, else NULL.  */
+void *sim_block_system (void *x);
 
 /* ---- Labels and non-local jumps ------------------------------------- */
 

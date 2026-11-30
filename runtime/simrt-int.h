@@ -34,14 +34,24 @@ struct sim_component
 				   chain continues in when reactivated */
   sim_ctx *ret;			/* while attached: the context to return to
 				   when it detaches or ends */
+  struct sim_system *sys;	/* the system it belongs to; NULL for an
+				   independent component */
+};
+
+/* A quasi-parallel system: the objects local to a system head -- the
+   program, a block declaring classes or a prefixed block -- and its main
+   component, which runs while none of them is resumed.  */
+struct sim_system
+{
+  sim_object *operating;	/* the resumed object now running, or NULL
+				   while the main component runs */
+  sim_ctx *main_rp;		/* where the main component continues when
+				   reactivated */
 };
 
 extern sim_ctx sim_main_ctx;
 extern sim_ctx *sim_cur;	/* the context running */
-/* The resumed object now running, or NULL while the main component runs,
-   and where the main component continues when reactivated.  */
-extern sim_object *sim_operating;
-extern sim_ctx *sim_main_rp;
+extern struct sim_system sim_program_system;
 extern sim_label sim_goto_target;
 /* The top of the program's own stack, above every Simula frame on it.  */
 extern void *sim_main_stack_top;

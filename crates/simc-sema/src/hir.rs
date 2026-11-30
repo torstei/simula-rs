@@ -204,6 +204,8 @@ pub struct Proc {
     /// The scope it is declared in.
     pub parent: ScopeId,
     pub body: Vec<Stmt>,
+    /// The scope of the body, when the body is a block with declarations.
+    pub body_scope: Option<ScopeId>,
     /// The virtual procedure this declaration matches, if it is an
     /// attribute of a class with a virtual of the same name.
     pub virt: Option<VirtId>,
@@ -317,6 +319,9 @@ pub struct Hir {
     pub export_methods: Vec<(ClassId, Method)>,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
+    /// The program's outermost block: `main`, or the block inside it when
+    /// the system classes are declared around the program.
+    pub program: ScopeId,
     /// Declared arrays in declaration order; each is created when its
     /// scope is entered.
     pub arrays: Vec<ArrayDecl>,

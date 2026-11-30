@@ -1,0 +1,21 @@
+! An object local to a procedure body is an independent component, in no
+  quasi-parallel system: it may detach and be called, not resumed;
+begin
+   procedure p;
+   begin
+      class L;
+      begin
+         detach;
+         OutText("l called"); OutImage;
+         detach;
+         OutText("l resumed"); OutImage;
+      end;
+      ref(L) lv;
+      lv :- new L;
+      call(lv);
+      OutText("back from the call"); OutImage;
+      resume(lv);
+      OutText("back from the resume"); OutImage;
+   end;
+   p;
+end
