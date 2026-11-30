@@ -43,7 +43,8 @@ pub struct Decl {
 
 #[derive(Clone, Debug)]
 pub enum DeclKind {
-    Var { ty: TypeSpec, names: Vec<Ident> },
+    /// Variables, or constants where a value is given (`integer n = 10`).
+    Var { ty: TypeSpec, names: Vec<(Ident, Option<Expr>)> },
     Array { ty: Option<TypeSpec>, segments: Vec<ArraySegment> },
     Switch { name: Ident, targets: Vec<Expr> },
     Proc(ProcDecl),

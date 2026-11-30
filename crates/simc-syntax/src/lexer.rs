@@ -123,6 +123,18 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// A line starting with `%`: a comment when a space or the end of the
+    /// line follows, as in cim; cim's other directives are not supported.
+    fn directive(&mut self, start: usize) {
+        let end = self.src[start..].iter().position(|&b| b == b'\n').map_or(self.src.len(), |p| start + p);
+        let next = self.peek(1);
+        self.pos = end;
+        if !(next == b'\n' || next == 0 || next.is_ascii_whitespace()) {
+            let word: String = self.src[start..end].iter().take_while(|b| !b.is_ascii_whitespace()).map(|&b| b as char).collect();
+            self.error(start, format!("the directive {} is not supported", word));
+        }
+    }
+
     /// Skips to just after the next `;`.
     fn skip_to_semicolon(&mut self) {
         while self.pos < self.src.len() && self.src[self.pos] != b';' {
@@ -191,6 +203,7 @@ impl<'a> Lexer<'a> {
                 b'"' => self.string(start),
                 b'\'' => self.character(start),
                 b'!' => self.skip_to_semicolon(),
+                b'%' if start == 0 || self.src[start - 1] == b'\n' => self.directive(start),
                 _ => self.operator(start),
             }
         }

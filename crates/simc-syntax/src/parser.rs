@@ -259,7 +259,15 @@ impl<'a> Parser<'a> {
             Some(t) => t,
             None => return Err(self.unexpected("declaration")),
         };
-        let names = self.ident_list()?;
+        let mut names = Vec::new();
+        loop {
+            let id = self.ident()?;
+            let value = if self.eat(&Tok::Eq) { Some(self.expr()?) } else { None };
+            names.push((id, value));
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
         Ok(Decl { kind: DeclKind::Var { ty, names }, span: start.to(self.prev_span()) })
     }
 
