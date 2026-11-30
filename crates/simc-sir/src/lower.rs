@@ -28,7 +28,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
             classes: Vec::new(),
             functions: Vec::new(),
             texts: Vec::new(),
-            main: 0,
+            main: None,
         },
         captured: HashSet::new(),
         has_nested: HashSet::new(),
@@ -283,7 +283,8 @@ impl<'h> Lowerer<'h> {
         // Ids first, since fields refer to other structs.
         for (i, c) in self.hir.classes.iter().enumerate() {
             let id = self.m.structs.len();
-            self.m.structs.push(StructDef { name: format!("{}__{}", m, c.c_name), class: Some(i), fields: Vec::new() });
+            let p = self.prefix(c.scope);
+            self.m.structs.push(StructDef { name: format!("{}__{}", p, c.c_name), class: Some(i), fields: Vec::new() });
             self.unit_struct.insert(c.scope, id);
         }
         let frame_units: Vec<ScopeId> = (0..self.hir.scopes.len())
@@ -294,7 +295,7 @@ impl<'h> Lowerer<'h> {
                     ScopeKind::Block => sc.unit == s,
                     _ => false,
                 };
-                kind_ok && self.has_nested.contains(&s)
+                kind_ok && self.has_nested.contains(&s) && !self.hir.imported(s)
             })
             .collect();
         let mut blocks_in: HashMap<ScopeId, usize> = HashMap::new();
@@ -349,7 +350,7 @@ impl<'h> Lowerer<'h> {
             self.m.structs[st].fields = fields;
             self.m.classes.push(ClassLayout {
                 name: c.name.clone(),
-                desc: format!("{}_class__{}", m, c.c_name),
+                desc: format!("{}_class__{}", self.prefix(c.scope), c.c_name),
                 st,
                 prefix: c.prefix,
                 depth: c.depth,
@@ -357,6 +358,7 @@ impl<'h> Lowerer<'h> {
                 ctor: 0,
                 vtable: Vec::new(),
                 may_detach: !c.block && self.hir.chain(self.m.classes.len()).iter().any(|k| self.detaching.contains(k)),
+                linkage: self.linkage(c.scope),
             });
         }
     }
@@ -374,6 +376,7 @@ impl<'h> Lowerer<'h> {
             blocks: Vec::new(),
             line,
             unwind: false,
+            linkage: Linkage::Local,
         });
         self.m.functions.len() - 1
     }
@@ -382,17 +385,21 @@ impl<'h> Lowerer<'h> {
         let m = self.m.name.clone();
         for p in &self.hir.procs {
             let line = self.src_line(p.span);
-            let f = self.placeholder(format!("{}__{}", m, p.c_name), FuncKind::Proc, line);
+            let f = self.placeholder(format!("{}__{}", self.prefix(p.scope), p.c_name), FuncKind::Proc, line);
+            self.m.functions[f].linkage = self.linkage(p.scope);
             self.proc_func.push(f);
         }
         for (i, c) in self.hir.classes.iter().enumerate() {
             let line = self.src_line(c.span);
+            let p = self.prefix(c.scope);
             let body = self.placeholder(
-                format!("{}_body__{}", m, c.c_name),
+                format!("{}_body__{}", p, c.c_name),
                 FuncKind::ClassBody { class: i, level: c.depth },
                 line,
             );
-            let ctor = self.placeholder(format!("{}_new__{}", m, c.c_name), FuncKind::Ctor(i), line);
+            let ctor = self.placeholder(format!("{}_new__{}", p, c.c_name), FuncKind::Ctor(i), line);
+            self.m.functions[body].linkage = self.linkage(c.scope);
+            self.m.functions[ctor].linkage = self.linkage(c.scope);
             self.m.classes[i].body = body;
             self.m.classes[i].ctor = ctor;
         }
@@ -414,7 +421,9 @@ impl<'h> Lowerer<'h> {
             let f = self.placeholder(format!("{}_switch__{}", m, sw.c_name), FuncKind::Proc, line);
             self.switch_func.push(f);
         }
-        self.m.main = self.placeholder(format!("{}_main", m), FuncKind::Main, 1);
+        if !self.hir.is_module {
+            self.m.main = Some(self.placeholder(format!("{}_main", m), FuncKind::Main, 1));
+        }
     }
 
     fn text_const(&mut self, t: &[u8]) -> usize {
@@ -443,6 +452,7 @@ impl<'h> Lowerer<'h> {
             blocks: vec![sir::Block::default()],
             line: old.line,
             unwind: false,
+            linkage: old.linkage,
         };
         Fx {
             f,
@@ -504,28 +514,33 @@ impl<'h> Lowerer<'h> {
     }
 
     fn lower_all(&mut self) {
-        // Main block.
-        let mut fx = self.new_fx(self.m.main, self.hir.main);
-        self.enter_unit(&mut fx, &[]);
-        self.make_arrays(&mut fx, self.hir.main);
-        self.unwind_point(&mut fx);
-        self.stmts(&mut fx, &self.hir.main_body);
-        self.leave_unit(&mut fx);
-        self.finish(self.m.main, fx, None);
+        if let Some(main) = self.m.main {
+            let mut fx = self.new_fx(main, self.hir.main);
+            self.enter_unit(&mut fx, &[]);
+            self.make_arrays(&mut fx, self.hir.main);
+            self.unwind_point(&mut fx);
+            self.stmts(&mut fx, &self.hir.main_body);
+            self.leave_unit(&mut fx);
+            self.finish(main, fx, None);
+        }
 
         for (i, p) in self.hir.procs.iter().enumerate() {
             let id = self.proc_func[i];
             let mut fx = self.new_fx(id, p.scope);
             let parent_unit = self.hir.unit(p.parent);
-            let pst = self.unit_struct[&parent_unit];
             if p.virt.is_some() {
                 fx.f.env = Some(Ty::Object);
-                fx.parent = Some(self.cast_ptr(Value::Use(Place::Env), pst));
+                fx.parent = Some(self.cast_ptr(Value::Use(Place::Env), self.unit_struct[&parent_unit]));
             } else {
-                fx.f.env = Some(Ty::Ptr(pst));
-                fx.parent = Some(Value::Use(Place::Env));
+                fx.f.env = Some(self.env_ty(parent_unit));
+                fx.parent = (!self.is_module_unit(parent_unit)).then_some(Value::Use(Place::Env));
             }
             fx.f.result = self.sir_ty(p.result);
+            if self.hir.imported(p.scope) {
+                fx.f.params = p.params.iter().map(|&v| (self.hir.vars[v].c_name.clone(), self.var_ty(v))).collect();
+                self.m.functions[id] = fx.f;
+                continue;
+            }
             self.enter_unit(&mut fx, &p.params);
             self.unwind_point(&mut fx);
             self.stmts(&mut fx, &p.body);
@@ -535,12 +550,88 @@ impl<'h> Lowerer<'h> {
         }
 
         for (i, c) in self.hir.classes.iter().enumerate() {
+            if self.hir.imported(c.scope) {
+                self.declare_imported_class(i, c);
+                continue;
+            }
             self.lower_class_body(i, c);
             self.lower_ctor(i, c);
         }
 
         for (i, sw) in self.hir.switches.iter().enumerate() {
-            self.lower_switch(i, sw);
+            if !self.hir.imported(sw.scope) {
+                self.lower_switch(i, sw);
+            }
+        }
+    }
+
+    /// The signatures of an imported class's body and constructor, which
+    /// its module defines.
+    fn declare_imported_class(&mut self, i: ClassId, c: &hir::Class) {
+        let body = self.m.classes[i].body;
+        self.m.functions[body].params = vec![("_obj".into(), Ty::Object)];
+        self.m.functions[body].blocks.clear();
+        let ctor = self.m.classes[i].ctor;
+        let st = self.unit_struct[&c.scope];
+        let env = self.env_ty(self.hir.unit(c.parent));
+        let params = self
+            .hir
+            .chain(i)
+            .iter()
+            .flat_map(|&k| self.hir.classes[k].params.clone())
+            .map(|v| (self.hir.vars[v].c_name.clone(), self.sir_ty(self.hir.vars[v].ty)))
+            .collect();
+        let f = &mut self.m.functions[ctor];
+        f.env = Some(env);
+        f.result = Ty::Ptr(st);
+        f.params = params;
+    }
+
+    /// The prefix of the generated names of what scope `s` declares: the
+    /// name of the module whose source it is in.
+    fn prefix(&self, s: ScopeId) -> String {
+        self.hir.modules[self.hir.scopes[s].module].name.clone()
+    }
+
+    /// How the functions and descriptor of what scope `s` declares are
+    /// linked: imported from their module, exported from a module compiled
+    /// here, or local to a program.
+    fn linkage(&self, s: ScopeId) -> Linkage {
+        if self.hir.imported(s) {
+            Linkage::Import
+        } else if self.hir.is_module {
+            Linkage::Export
+        } else {
+            Linkage::Local
+        }
+    }
+
+    fn is_module_unit(&self, u: ScopeId) -> bool {
+        matches!(self.hir.scopes[u].kind, ScopeKind::Module(_))
+    }
+
+    /// The type of the environment parameter of what unit `u` declares: a
+    /// pointer to its frame or object, or nothing much at a module's top
+    /// level, which has no frame.
+    fn env_ty(&self, u: ScopeId) -> Ty {
+        if self.is_module_unit(u) {
+            Ty::Opaque
+        } else {
+            Ty::Ptr(self.unit_struct[&u])
+        }
+    }
+
+    /// The environment for a procedure or class declared in unit `decl`,
+    /// found through `via`, typed as `decl`'s frame or object.
+    fn env_for(&self, fx: &Fx, via: ScopeId, decl: ScopeId) -> Value {
+        if self.is_module_unit(decl) {
+            return Value::Null;
+        }
+        let v = self.unit_ptr(fx, via);
+        if via == decl {
+            v
+        } else {
+            self.cast_ptr(v, self.unit_struct[&decl])
         }
     }
 
@@ -630,7 +721,7 @@ impl<'h> Lowerer<'h> {
         let st = self.unit_struct[&c.scope];
         let mut fx = self.new_fx(id, c.scope);
         let parent_unit = self.hir.unit(c.parent);
-        fx.f.env = Some(Ty::Ptr(self.unit_struct[&parent_unit]));
+        fx.f.env = Some(self.env_ty(parent_unit));
         fx.f.result = Ty::Ptr(st);
         let o = fx.local("_o", Ty::Ptr(st));
         fx.emit(Stmt::Assign(
@@ -643,7 +734,7 @@ impl<'h> Lowerer<'h> {
         let prefix_unit = self.hir.unit(self.hir.classes[self.hir.chain(i)[0]].parent);
         let link = self.walk(Value::Use(Place::Env), parent_unit, prefix_unit);
         fx.emit(Stmt::Assign(
-            Place::ObjOuter { base: Box::new(as_obj.clone()), outer: Some(self.unit_struct[&prefix_unit]) },
+            Place::ObjOuter { base: Box::new(as_obj.clone()), outer: self.unit_struct.get(&prefix_unit).copied() },
             link,
         ));
         if c.block {
@@ -697,6 +788,9 @@ impl<'h> Lowerer<'h> {
     /// Follows static links from `p`, a pointer to unit `from`'s frame,
     /// out to unit `to`.
     fn walk(&self, mut p: Value, mut from: ScopeId, to: ScopeId) -> Value {
+        if self.is_module_unit(to) {
+            return Value::Null;
+        }
         while !self.unit_matches(from, to) {
             p = self.outer_of(p, from);
             from = self.hir.parent_unit(from).expect("static link walk past the main block");
@@ -706,6 +800,9 @@ impl<'h> Lowerer<'h> {
 
     /// A pointer to unit `target`'s frame or object, from the current unit.
     fn unit_ptr(&self, fx: &Fx, target: ScopeId) -> Value {
+        if self.is_module_unit(target) {
+            return Value::Null;
+        }
         if self.unit_matches(fx.unit, target) {
             return fx.own.clone().expect("unit without frame");
         }
@@ -1127,21 +1224,13 @@ impl<'h> Lowerer<'h> {
             E::Call { proc, obj, via, args } => {
                 let p = &self.hir.procs[*proc];
                 let parent_unit = self.hir.unit(p.parent);
-                let pst = self.unit_struct[&parent_unit];
                 let env = match obj {
                     Some(o) => {
                         let ov = self.expr(fx, o);
                         let ov = if args.iter().any(|a| a.has_effects()) { fx.spill(ov, self.sir_ty(o.ty)) } else { ov };
-                        self.cast_ptr(rt("sim_chk", vec![ov]), pst)
+                        self.cast_ptr(rt("sim_chk", vec![ov]), self.unit_struct[&parent_unit])
                     }
-                    None => {
-                        let v = self.unit_ptr(fx, *via);
-                        if *via == parent_unit {
-                            v
-                        } else {
-                            self.cast_ptr(v, pst)
-                        }
-                    }
+                    None => self.env_for(fx, *via, parent_unit),
                 };
                 let params = p.params.clone();
                 let args = self.args(fx, &params, args);
@@ -1164,8 +1253,7 @@ impl<'h> Lowerer<'h> {
             E::New { class, via, args } => {
                 let c = &self.hir.classes[*class];
                 let parent_unit = self.hir.unit(c.parent);
-                let env = self.unit_ptr(fx, *via);
-                let env = if *via == parent_unit { env } else { self.cast_ptr(env, self.unit_struct[&parent_unit]) };
+                let env = self.env_for(fx, *via, parent_unit);
                 let params: Vec<VarId> =
                     self.hir.chain(*class).iter().flat_map(|&k| self.hir.classes[k].params.clone()).collect();
                 let args = self.args(fx, &params, args);
@@ -1320,8 +1408,7 @@ impl<'h> Lowerer<'h> {
         match actual {
             hir::ProcActual::Decl { proc, via } => {
                 let parent_unit = self.hir.unit(self.hir.procs[proc].parent);
-                let env = self.unit_ptr(fx, via);
-                let env = if via == parent_unit { env } else { self.cast_ptr(env, self.unit_struct[&parent_unit]) };
+                let env = self.env_for(fx, via, parent_unit);
                 let f = if adapt { self.adapter(actual, sig) } else { self.proc_func[proc] };
                 Value::MakeClosure { f, env: Box::new(env) }
             }
@@ -1368,8 +1455,9 @@ impl<'h> Lowerer<'h> {
         let env = Value::Use(Place::Env);
         let call = match actual {
             hir::ProcActual::Decl { proc, .. } => {
-                let pst = self.unit_struct[&self.hir.unit(self.hir.procs[proc].parent)];
-                Value::Call { f: self.proc_func[proc], env: Some(Box::new(self.cast_ptr(env, pst))), args }
+                let pu = self.hir.unit(self.hir.procs[proc].parent);
+                let env = if self.is_module_unit(pu) { Value::Null } else { self.cast_ptr(env, self.unit_struct[&pu]) };
+                Value::Call { f: self.proc_func[proc], env: Some(Box::new(env)), args }
             }
             hir::ProcActual::Virtual { virt, .. } => {
                 let v = &self.hir.virtuals[virt];

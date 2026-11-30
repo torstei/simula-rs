@@ -14,6 +14,20 @@ pub struct Program {
     pub block: Block,
 }
 
+/// A separately compiled module: class and procedure declarations, and the
+/// external declarations of the modules they use.
+#[derive(Clone, Debug)]
+pub struct Module {
+    pub decls: Vec<Decl>,
+}
+
+/// What a source file holds.
+#[derive(Clone, Debug)]
+pub enum Unit {
+    Program(Program),
+    Module(Module),
+}
+
 #[derive(Clone, Debug)]
 pub struct Block {
     /// A prefixed block (`Simulation begin ... end`) names its prefix class.
@@ -49,6 +63,9 @@ pub enum DeclKind {
     Switch { name: Ident, targets: Vec<Expr> },
     Proc(ProcDecl),
     Class(ClassDecl),
+    /// `external class a, b;` or `external procedure p;`: the modules of
+    /// those names, whose declarations become visible here.
+    External { procedure: bool, names: Vec<Ident> },
 }
 
 #[derive(Clone, Debug)]

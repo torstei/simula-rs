@@ -5,4 +5,4 @@ pub mod builtins;
 mod check;
 pub mod hir;
 
-pub use check::check;
+pub use check::{check, LoadedModule, Loader, Source};

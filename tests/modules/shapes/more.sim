@@ -1,0 +1,20 @@
+external class shapes;
+
+shape class circle(r); real r;
+begin
+   real procedure area; area := 3.14159 * r * r;
+end;
+
+class registry;
+begin
+   ref(shape) array items(1:10);
+   integer count;
+   procedure add(s); ref(shape) s;
+   begin count := count + 1; items(count) :- s end;
+   real procedure sum;
+   begin
+      integer i; real t;
+      for i := 1 step 1 until count do t := t + items(i).area;
+      sum := t
+   end;
+end;

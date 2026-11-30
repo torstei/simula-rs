@@ -20,12 +20,38 @@ Useful options:
 
 | option | effect |
 |---|---|
-| `-o FILE` | name of the executable |
+| `-o FILE` | name of the executable, or of the object file with `-c` |
+| `-c` | compile to an object file without linking |
+| `-I DIR` | look for module interfaces in `DIR` too |
+| `-J DIR`, `--interface-dir DIR` | write a module's interface in `DIR` |
+| `--interface-only` | check a module and write only its interface |
+| `-l LIB`, `-L DIR` | passed to the linker, as are object files and C files given |
 | `-S`, `--emit-c` | write the generated C instead of compiling it (`-o -` for stdout) |
 | `--emit-sir` | write the intermediate form |
 | `--no-line` | leave out `#line` directives in the C |
 | `-g`, `-O LEVEL` | passed to the C compiler |
 | `--keep-c` | keep the generated C next to the executable |
+
+### Modules
+
+A module is a file of class and procedure declarations, compiled separately
+and imported with an external declaration, as in cim:
+
+```sh
+simc -c shapes.sim          # shapes.o and the interface shapes.simi
+simc -c more.sim            # more.sim says: external class shapes;
+simc main.sim               # main.sim says: external class shapes, more;
+```
+
+A module is always compiled to an object file, and also gets its interface,
+`NAME.simi`: the module's source with a header naming the modules it was
+compiled against and a hash of all that.  The interface is written next to
+the object file unless `-J` says otherwise, and found in the current
+directory or a directory given with `-I`; it is rewritten only when the
+module has changed, so build tools rebuild only what depends on a real
+change.  A program is linked with the object files of the modules it
+imports, directly or not.  Importing a module compiled against an older
+version of another is an error, naming the module to compile again.
 
 Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
 the number of command-line words, the program's name included, and the
@@ -51,6 +77,7 @@ Compiled programs read a few environment variables:
 | `runtime/` | `libsimrt`: `simrt.h` and `simrt.c`, and the stack switching for coroutines in `switch*.S` ([porting](docs/porting.md)) |
 | `tests/programs` | Simula programs with the output cim gives for them |
 | `tests/errors` | Simula programs simc must reject, with the error expected |
+| `tests/modules` | programs with the modules they import, and the output cim gives |
 
 ## Testing
 
@@ -67,6 +94,9 @@ A program that ends in a run-time error has a `NAME.stderr` with cim's message;
 simc's must name the same source line.  Where cim gets a program wrong, its
 first line says the expected output is written by hand, and the script leaves
 it alone.
+
+Each directory in `tests/modules` holds modules, compiled in the order its
+`modules` file gives, and `main.sim`, which must print `main.expected`.
 
 Each program in `tests/errors` must fail to compile: its first line,
 `! error on line N: TEXT;`, gives the line and part of the message.

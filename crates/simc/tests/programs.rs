@@ -12,6 +12,20 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// A command running the compiled program `exe`, under SIMC_TEST_RUNNER if
+/// that is set.
+fn runner(exe: &Path) -> Command {
+    match std::env::var("SIMC_TEST_RUNNER") {
+        Ok(r) if !r.trim().is_empty() => {
+            let mut words = r.split_whitespace();
+            let mut c = Command::new(words.next().unwrap());
+            c.args(words).arg(exe);
+            c
+        }
+        _ => Command::new(exe),
+    }
+}
+
 fn programs_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs")
 }
@@ -43,13 +57,7 @@ fn programs_match_cim() {
         let args: Vec<String> = std::fs::read_to_string(src.with_extension("args"))
             .map(|t| t.lines().map(String::from).collect())
             .unwrap_or_default();
-        let run = match std::env::var("SIMC_TEST_RUNNER") {
-            Ok(r) if !r.trim().is_empty() => {
-                let mut words = r.split_whitespace();
-                Command::new(words.next().unwrap()).args(words).arg(&exe).args(&args).stdin(stdin).output().unwrap()
-            }
-            _ => Command::new(&exe).args(&args).stdin(stdin).output().unwrap(),
-        };
+        let run = runner(&exe).args(&args).stdin(stdin).output().unwrap();
         let expected = std::fs::read_to_string(src.with_extension("expected")).unwrap_or_default();
         let actual = String::from_utf8_lossy(&run.stdout);
         if actual != expected {
@@ -117,4 +125,105 @@ fn errors_are_reported() {
         }
     }
     assert!(failures.is_empty(), "{} of {} programs failed:\n\n{}", failures.len(), sources.len(), failures.join("\n"));
+}
+
+/// Copies the files of a directory into a fresh one, for building in.
+fn copy_case(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, to.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+}
+
+fn simc(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_simc")).current_dir(dir).args(args).output().unwrap()
+}
+
+/// Each directory in tests/modules holds modules, compiled with -c in the
+/// order its `modules` file gives, and a program `main.sim` importing them,
+/// which must print `main.expected`.
+#[test]
+fn modules_match_cim() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/modules");
+    let work = std::env::temp_dir().join(format!("simc-modules-{}", std::process::id()));
+    let mut cases: Vec<PathBuf> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect();
+    cases.sort();
+    assert!(!cases.is_empty());
+    let mut failures = Vec::new();
+    for case in &cases {
+        let name = case.file_name().unwrap().to_string_lossy().into_owned();
+        let dir = work.join(&name);
+        copy_case(case, &dir);
+        let order = std::fs::read_to_string(case.join("modules")).unwrap();
+        let mut ok = true;
+        for m in order.split_whitespace() {
+            let out = simc(&dir, &["-c", &format!("{}.sim", m)]);
+            if !out.status.success() {
+                failures.push(format!("{}: compiling {} failed:\n{}", name, m, String::from_utf8_lossy(&out.stderr)));
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let out = simc(&dir, &["main.sim", "-o", "main"]);
+        if !out.status.success() {
+            failures.push(format!("{}: compiling main failed:\n{}", name, String::from_utf8_lossy(&out.stderr)));
+            continue;
+        }
+        let run = runner(&dir.join("main")).current_dir(&dir).output().unwrap();
+        let expected = std::fs::read_to_string(case.join("main.expected")).unwrap_or_default();
+        let actual = String::from_utf8_lossy(&run.stdout);
+        if actual != expected || !run.status.success() {
+            failures.push(format!("{}: output differs\n--- expected\n{}--- actual\n{}{}", name, expected, actual, String::from_utf8_lossy(&run.stderr)));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(failures.is_empty(), "{} of {} cases failed:\n\n{}", failures.len(), cases.len(), failures.join("\n"));
+}
+
+/// The driver's handling of interfaces: written with -J and found with
+/// -I, left alone when unchanged, written alone with --interface-only, and
+/// a module compiled against an older version of another found out.
+#[test]
+fn interfaces() {
+    let case = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/modules/shapes");
+    let dir = std::env::temp_dir().join(format!("simc-interfaces-{}", std::process::id()));
+    copy_case(&case, &dir);
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let ok = |out: std::process::Output| {
+        assert!(out.status.success(), "simc failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    };
+
+    ok(simc(&dir, &["--interface-only", "shapes.sim", "-J", "lib"]));
+    assert!(dir.join("lib/shapes.simi").is_file() && !dir.join("shapes.o").exists());
+
+    ok(simc(&dir, &["-c", "shapes.sim", "-J", "lib", "-o", "lib/shapes.o"]));
+    ok(simc(&dir, &["-c", "more.sim", "-I", "lib", "-J", "lib", "-o", "lib/more.o"]));
+    ok(simc(&dir, &["main.sim", "-I", "lib", "-o", "main"]));
+    let run = runner(&dir.join("main")).output().unwrap();
+    let expected = std::fs::read_to_string(case.join("main.expected")).unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
+
+    // Compiling an unchanged module leaves its interface as it was.
+    let before = std::fs::metadata(dir.join("lib/shapes.simi")).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    ok(simc(&dir, &["-c", "shapes.sim", "-J", "lib", "-o", "lib/shapes.o"]));
+    let after = std::fs::metadata(dir.join("lib/shapes.simi")).unwrap().modified().unwrap();
+    assert_eq!(before, after, "an unchanged interface was rewritten");
+
+    // A changed module makes those compiled against it out of date.
+    let mut src = std::fs::read_to_string(dir.join("shapes.sim")).unwrap();
+    src.push_str("\nprocedure added; ;\n");
+    std::fs::write(dir.join("shapes.sim"), src).unwrap();
+    ok(simc(&dir, &["-c", "shapes.sim", "-J", "lib", "-o", "lib/shapes.o"]));
+    let out = simc(&dir, &["main.sim", "-I", "lib", "-o", "main"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("module shapes has changed since more was compiled"), "{}", stderr);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

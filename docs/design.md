@@ -98,10 +98,25 @@ stack or in an object.
 
 ### Separate compilation
 
-Each compiled module has a versioned interface file in a readable text format,
-identified by a content hash rather than a timestamp.  This avoids two cim
-problems met in practice: modules compiled within the same second getting the
-same identity, and attribute files misstating object layouts.
+Each compiled module has a versioned interface file (`.simi`) in a readable
+text format, identified by a content hash rather than a timestamp.  This
+avoids two cim problems met in practice: modules compiled within the same
+second getting the same identity, and attribute files misstating object
+layouts.
+
+The interface holds the module's source and a header: the format, the
+module's name, the hash, where its object file is, and the modules it was
+compiled against with their hashes.  An importer checks the source again, in
+a scope of its own, to know the module's classes and procedures; object
+layouts therefore always agree with the module's own compilation, and only
+the module's code is not generated again.  The symbols of a module's
+classes and procedures carry the module's name as prefix, so they are the
+same in every compilation that refers to them, and a module's top level has
+no frame: its procedures and classes get no environment.  The hash covers
+the source, the name, the imports' hashes and the compiler's version, so an
+interface file is rewritten only when the module changes, and a module
+compiled against an older version of another is found out.  Programs and
+modules import with cim's `external class NAME;`.
 
 ## Architecture
 
