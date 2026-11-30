@@ -73,6 +73,9 @@ pub enum CType {
     Double,
     Char,
     Ptr(CBase),
+    /// A procedure C may call back through cim-callback.h: `sim_closure`,
+    /// laid out as cim's `cim_proc`.
+    Closure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

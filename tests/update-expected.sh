@@ -60,6 +60,10 @@ done
 
 for case in "$tests"/modules/*/; do
     name=$(basename "$case")
+    if grep -q '^! Expected output written by hand' "$case/main.sim"; then
+        echo "skipped modules/$name, whose expected output is written by hand"
+        continue
+    fi
     build="$work/modules-$name"
     mkdir "$build"
     cp "$case"*.sim "$build/"

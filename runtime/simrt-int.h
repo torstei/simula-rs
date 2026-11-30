@@ -46,6 +46,14 @@ extern sim_label sim_goto_target;
 /* The top of the program's own stack, above every Simula frame on it.  */
 extern void *sim_main_stack_top;
 
+/* The callbacks C holds, whose environments the collector keeps.  */
+struct cim_callback_s
+{
+  sim_closure proc;
+  struct cim_callback_s *prev, *next;
+};
+extern struct cim_callback_s *sim_callbacks;
+
 /* Releases the stack of a component that will never run again.  */
 void sim_release_stack (sim_ctx *c);
 

@@ -61,6 +61,7 @@ fn c_type(t: CType) -> &'static str {
         CType::Ptr(CBase::Long) => "long *",
         CType::Ptr(CBase::Double) => "double *",
         CType::Ptr(CBase::Char) => "char *",
+        CType::Closure => "sim_closure",
     }
 }
 

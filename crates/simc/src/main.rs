@@ -29,6 +29,7 @@ const RUNTIME: &[(&str, &str)] = &[
     ("simrt.h", include_str!("../../../runtime/simrt.h")),
     ("simrt.c", include_str!("../../../runtime/simrt.c")),
     ("simrt-int.h", include_str!("../../../runtime/simrt-int.h")),
+    ("cim-callback.h", include_str!("../../../runtime/cim-callback.h")),
     ("gc.c", include_str!("../../../runtime/gc.c")),
     ("switch.S", include_str!("../../../runtime/switch.S")),
     ("switch-x86_64.S", include_str!("../../../runtime/switch-x86_64.S")),
@@ -56,6 +57,9 @@ options:
   --interface-only
                  check a module and write only its interface
   -l LIB, -L DIR passed on to the linker
+  --write-headers DIR
+                 write simc's C headers (simrt.h, cim-callback.h) into DIR,
+                 for compiling C code that calls back into Simula, and stop
   -S, --emit-c   write the generated C and stop
   --emit-sir     write the intermediate form and stop
   --no-line      leave out #line directives
@@ -107,6 +111,18 @@ fn parse_args() -> Result<Opts, String> {
             "-o" => o.output = Some(args.next().ok_or("-o needs a file name")?.into()),
             "-c" => o.compile_only = true,
             "--interface-only" => o.interface_only = true,
+            "--write-headers" => {
+                let dir = PathBuf::from(args.next().ok_or("--write-headers needs a directory")?);
+                std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
+                for name in ["simrt.h", "cim-callback.h"] {
+                    let text = RUNTIME.iter().find(|(n, _)| *n == name).unwrap().1;
+                    let path = dir.join(name);
+                    if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+                        std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {}", path.display(), e))?;
+                    }
+                }
+                std::process::exit(0);
+            }
             "-I" => o.search.push(args.next().ok_or("-I needs a directory")?.into()),
             s if s.starts_with("-I") => o.search.push(s[2..].into()),
             "-J" | "--interface-dir" => o.interface_dir = Some(args.next().ok_or("-J needs a directory")?.into()),

@@ -1,0 +1,8 @@
+a:  1 an event  1.50 odd b
+b NOTES 100
+a:  2 an event  3.00 even c
+b NOTES 200
+  2
+  144  2.50 even ok y
+Simula got [hello from C]
+C got [echo: hello from C]

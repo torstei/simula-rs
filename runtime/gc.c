@@ -355,6 +355,8 @@ mark_roots (void)
   mark (sim_operating);
   mark (sim_main_rp);
   mark (sim_goto_target.frame);
+  for (struct cim_callback_s *cb = sim_callbacks; cb; cb = cb->next)
+    mark (cb->proc.env);
 }
 
 /* ---- Sweeping ---------------------------------------------------------- */

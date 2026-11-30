@@ -1,0 +1,35 @@
+! Expected output written by hand: the cim fork's callbacks lose the
+  variables of a procedure that has returned;
+begin
+   external C procedure on_tick is
+      procedure ontick(h); procedure h is procedure h(n); integer n;;;
+   external C procedure tick is procedure tick(n); integer n;;
+
+   ! The handler uses the variables of register, which has returned by the
+     time C calls it, so register's frame must stay alive;
+   procedure register(start, tag); integer start; text tag;
+   begin
+      integer total;
+      procedure count(n); integer n;
+      begin
+         total := total + n;
+         outtext(tag); outint(total, 5); outimage
+      end;
+      total := start;
+      ontick(count)
+   end;
+
+   procedure garbage;
+   begin
+      integer i;
+      text t;
+      for i := 1 step 1 until 20000 do t :- blanks(50)
+   end;
+
+   register(100, "first");
+   register(1000, "second");
+   garbage;
+   tick(1);
+   garbage;
+   tick(2)
+end
