@@ -6,20 +6,20 @@ begin
    begin
       outtext(what);
       if b then outtext(": true") else outtext(": false");
-      outimage
+      outimage;
    end;
 
    procedure where;
    begin
       outtext("location"); outint(d.location, 3);
-      outtext(" lastloc"); outint(d.lastloc, 3); outimage
+      outtext(" lastloc"); outint(d.lastloc, 3); outimage;
    end;
 
    ! Prints the image at location i;
    procedure show(i); integer i;
    begin
       d.locate(i); d.inimage;
-      outint(i, 2); outtext(": ["); outtext(d.image); outtext("]"); outimage
+      outint(i, 2); outtext(": ["); outtext(d.image); outtext("]"); outimage;
    end;
 
    d :- new directfile("directfile-test.dat");
@@ -95,5 +95,5 @@ begin
    report("opens again", d.open(blanks(10)));
    where;
    show(6);
-   d.close
+   d.close;
 end

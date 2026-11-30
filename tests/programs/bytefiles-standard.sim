@@ -13,12 +13,12 @@ begin
    begin
       outtext(what);
       if x then outtext(": true") else outtext(": false");
-      outimage
+      outimage;
    end;
 
    procedure number(what, n); text what; integer n;
    begin
-      outtext(what); outtext(":"); outint(n, 4); outimage
+      outtext(what); outtext(":"); outint(n, 4); outimage;
    end;
 
    o :- new outbytefile("bytefiles-standard-test.dat");
@@ -66,5 +66,5 @@ begin
    report("locked after a failed lock", a.locked);
    a.close;
    number("another locks the whole file", b.lock(0.05, 0, 0));
-   b.close
+   b.close;
 end

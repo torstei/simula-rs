@@ -4,7 +4,7 @@ begin
       outtext(what);
       if first then outtext(": opens") else outtext(": does not open");
       if second then outtext(", and again") else outtext(", not again");
-      outimage
+      outimage;
    end;
 
    ref(outfile) o;
@@ -35,5 +35,5 @@ begin
    ib.close;
    db :- new directbytefile("open-twice.dat");
    report("directbytefile", db.open, db.open);
-   db.close
+   db.close;
 end

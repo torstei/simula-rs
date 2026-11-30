@@ -20,18 +20,18 @@ begin
             c := t.getchar;
             if c = char(12) then outtext("<FF>")
             else if c = char(13) then outtext("<CR>")
-            else outchar(c)
+            else outchar(c);
          end;
          outimage;
-         f.inimage
+         f.inimage;
       end;
-      f.close
+      f.close;
    end;
 
    procedure where;
    begin
       outtext("page"); outint(p.page, 3);
-      outtext(" line"); outint(p.line, 3); outimage
+      outtext(" line"); outint(p.line, 3); outimage;
    end;
 
    p :- new printfile("printfile-test.txt");
@@ -77,5 +77,5 @@ begin
    if p.linesperpage(0) > 1000000 then outtext("unlimited"); outimage;
    outtext("lines per page"); outint(p.linesperpage(0), 4); outimage;
    p.close;
-   where
+   where;
 end

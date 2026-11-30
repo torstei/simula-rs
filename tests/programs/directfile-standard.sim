@@ -12,12 +12,12 @@ begin
    begin
       outtext(what);
       if x then outtext(": true") else outtext(": false");
-      outimage
+      outimage;
    end;
 
    procedure number(what, n); text what; integer n;
    begin
-      outtext(what); outtext(":"); outint(n, 3); outimage
+      outtext(what); outtext(":"); outint(n, 3); outimage;
    end;
 
    a :- new directfile("directfile-standard-test.dat");
@@ -95,5 +95,5 @@ begin
    a.open(blanks(4));
    report("deletes image 1 when readonly", a.deleteimage);
    number("locks a readonly file", a.lock(0.05, 0, 0));
-   a.close
+   a.close;
 end

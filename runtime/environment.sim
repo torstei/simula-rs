@@ -29,7 +29,7 @@ begin
       integer m;
       m := simenv__setaccess(simenv__modes, simenv__kind, mode);
       if m >= 0 then simenv__modes := m;
-      setaccess := m >= 0
+      setaccess := m >= 0;
    end;
 end;
 
@@ -62,9 +62,9 @@ begin
          begin
             image :- fileimage;
             setpos(length + 1);
-            open := true
-         end
-      end
+            open := true;
+         end;
+      end;
    end;
 
    boolean procedure close;
@@ -73,8 +73,8 @@ begin
       begin
          close := simenv__fileclose(simenv__h, simenv__modes);
          simenv__h := 0;
-         image :- notext
-      end
+         image :- notext;
+      end;
    end;
 
    boolean procedure endfile;
@@ -98,7 +98,7 @@ begin
    text procedure intext(w); integer w;
       intext :- simenv__intext(image, simenv__h, w);
 
-   simenv__kind := 1
+   simenv__kind := 1;
 end;
 
 imagefile class outfile;
@@ -114,9 +114,9 @@ begin
             image :- fileimage;
             image := notext;
             setpos(1);
-            open := true
-         end
-      end
+            open := true;
+         end;
+      end;
    end;
 
    boolean procedure close;
@@ -126,8 +126,8 @@ begin
          if pos > 1 then outimage;
          close := simenv__fileclose(simenv__h, simenv__modes);
          simenv__h := 0;
-         image :- notext
-      end
+         image :- notext;
+      end;
    end;
 
    procedure outimage;
@@ -154,7 +154,7 @@ begin
    procedure outreal(r, n, w); real r; integer n, w;
       simenv__outreal(image, simenv__h, r, n, w);
 
-   simenv__kind := 2
+   simenv__kind := 2;
 end;
 
 % Where the next image goes, the line and the page, is the runtime's while
@@ -177,14 +177,14 @@ begin
       linesperpage := simenv__lines;
       simenv__lines :=
          if n > 0 then n else if n < 0 then simenv__maxint else simenv__default;
-      if simenv__h <> 0 then simenv__paging(simenv__h, simenv__lines, simenv__spacing)
+      if simenv__h <> 0 then simenv__paging(simenv__h, simenv__lines, simenv__spacing);
    end;
 
    procedure spacing(n); integer n;
    begin
       if n < 0 or n > simenv__lines then error("spacing: parameter out of range");
       simenv__spacing := n;
-      if simenv__h <> 0 then simenv__paging(simenv__h, simenv__lines, simenv__spacing)
+      if simenv__h <> 0 then simenv__paging(simenv__h, simenv__lines, simenv__spacing);
    end;
 
    procedure eject(n); integer n;
@@ -195,8 +195,8 @@ begin
       if (this printfile qua outfile).open(fileimage) then
       begin
          simenv__paging(simenv__h, simenv__lines, simenv__spacing);
-         open := true
-      end
+         open := true;
+      end;
    end;
 
    boolean procedure close;
@@ -208,13 +208,13 @@ begin
          simenv__lastpage := page;
          close := (this printfile qua outfile).close;
          simenv__spacing := 1;
-         simenv__lines := simenv__default
-      end
+         simenv__lines := simenv__default;
+      end;
    end;
 
    simenv__kind := 3;
    simenv__lines := simenv__default;
-   simenv__spacing := 1
+   simenv__spacing := 1;
 end;
 
 % The images are addressed by location.  The location, the end of file and
@@ -241,9 +241,9 @@ begin
          begin
             image :- fileimage;
             setpos(1);
-            open := true
-         end
-      end
+            open := true;
+         end;
+      end;
    end;
 
    boolean procedure close;
@@ -252,8 +252,8 @@ begin
       begin
          image :- notext;
          close := simenv__fileclose(simenv__h, simenv__modes);
-         simenv__h := 0
-      end
+         simenv__h := 0;
+      end;
    end;
 
    integer procedure lastloc;
@@ -313,7 +313,7 @@ begin
    procedure outreal(r, n, w); real r; integer n, w;
       simenv__outreal(image, simenv__h, r, n, w);
 
-   simenv__kind := 4
+   simenv__kind := 4;
 end;
 
 % Bytes are octets, so bytesize is 8 once the file has been opened.  Each
@@ -333,9 +333,9 @@ begin
          if simenv__h <> 0 then
          begin
             simenv__bytesize := 8;
-            simenv__open := true
-         end
-      end
+            simenv__open := true;
+         end;
+      end;
    end;
 
    boolean procedure simenv__close;
@@ -343,8 +343,8 @@ begin
       if simenv__h <> 0 then
       begin
          simenv__close := simenv__fileclose(simenv__h, simenv__modes);
-         simenv__h := 0
-      end
+         simenv__h := 0;
+      end;
    end;
 end;
 
@@ -367,10 +367,10 @@ begin
       t.setpos(1);
       while t.more and not endfile do t.putchar(char(inbyte));
       if endfile then t.setpos(t.pos - 1);
-      intext :- t.sub(1, t.pos - 1)
+      intext :- t.sub(1, t.pos - 1);
    end;
 
-   simenv__kind := 5
+   simenv__kind := 5;
 end;
 
 bytefile class outbytefile;
@@ -387,13 +387,13 @@ begin
    procedure outtext(t); text t;
    begin
       t.setpos(1);
-      while t.more do outbyte(rank(t.getchar))
+      while t.more do outbyte(rank(t.getchar));
    end;
 
    boolean procedure checkpoint;
       checkpoint := simenv__checkpoint(simenv__h);
 
-   simenv__kind := 6
+   simenv__kind := 6;
 end;
 
 % Bytes addressed by location, the location and the lock being the
@@ -445,7 +445,7 @@ begin
    procedure outtext(t); text t;
       simenv__outbytes(simenv__h, t);
 
-   simenv__kind := 7
+   simenv__kind := 7;
 end;
 
 % Makes sysin and sysout, reading from standard input and writing to
@@ -463,7 +463,7 @@ begin
    o.simenv__h := simenv__filestd(3);
    o.image :- blanks(80);
    o.linesperpage(-1);
-   simenv__setsysfiles(i, o)
+   simenv__setsysfiles(i, o);
 end;
 
 % Writes what is left in sysout's image.

@@ -9,12 +9,12 @@ begin
    begin
       outtext(what);
       if b then outtext(": true") else outtext(": false");
-      outimage
+      outimage;
    end;
 
    procedure number(what, n); text what; integer n;
    begin
-      outtext(what); outtext(":"); outint(n, 4); outimage
+      outtext(what); outtext(":"); outint(n, 4); outimage;
    end;
 
    ! Writing bytes;
@@ -86,5 +86,5 @@ begin
    report("unlock", d.unlock);
    report("locked", d.locked);
    report("close", d.close);
-   report("endfile when closed", d.endfile)
+   report("endfile when closed", d.endfile);
 end
