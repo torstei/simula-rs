@@ -1,0 +1,17 @@
+! Expected output written by hand, following the SIMULA Standard where cim
+  does not: cim's cputime stays at zero, and its arctan2(0, 0) gives zero
+  where the standard makes it a run-time error;
+begin
+   real c;
+   integer i, j;
+
+   ! cputime gives the processor time used, so it advances (9.10);
+   c := cputime;
+   for i := 1 step 1 until 1000000 do j := j + i;
+   outtext(if cputime > c then "cputime advances" else "cputime stands still");
+   outimage;
+
+   ! arctan2 with both parameters zero is an error (9.4);
+   outreal(arctan2(0.0, 0.0), 3, 12);
+   outimage;
+end

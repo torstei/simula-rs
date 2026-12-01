@@ -35,7 +35,31 @@ pub enum Builtin {
     Error,
     LowerBound,
     UpperBound,
-    /// The checker supplies the object: the innermost enclosing one.
+    AddEpsilon,
+    SubEpsilon,
+    LowTen,
+    DecimalMark,
+    CoTan,
+    ArcSin,
+    ArcCos,
+    ArcTan2,
+    SinH,
+    CosH,
+    TanH,
+    /// The line of the call.
+    SourceLine,
+    MaxRank,
+    MaxInt,
+    MinInt,
+    MaxReal,
+    MinReal,
+    MaxLongReal,
+    MinLongReal,
+    SimulaId,
+    DateTime,
+    CpuTime,
+    ClockTime,
+    /// The checker supplies the object: the one `detach` is an attribute of.
     Detach,
     Resume,
     Call,
@@ -168,6 +192,29 @@ impl Builtin {
             "error" => Error,
             "lowerbound" => LowerBound,
             "upperbound" => UpperBound,
+            "addepsilon" => AddEpsilon,
+            "subepsilon" => SubEpsilon,
+            "lowten" => LowTen,
+            "decimalmark" => DecimalMark,
+            "cotan" => CoTan,
+            "arcsin" => ArcSin,
+            "arccos" => ArcCos,
+            "arctan2" => ArcTan2,
+            "sinh" => SinH,
+            "cosh" => CosH,
+            "tanh" => TanH,
+            "sourceline" => SourceLine,
+            "maxrank" => MaxRank,
+            "maxint" => MaxInt,
+            "minint" => MinInt,
+            "maxreal" => MaxReal,
+            "minreal" => MinReal,
+            "maxlongreal" => MaxLongReal,
+            "minlongreal" => MinLongReal,
+            "simulaid" => SimulaId,
+            "datetime" => DateTime,
+            "cputime" => CpuTime,
+            "clocktime" => ClockTime,
             "argc" => Argc,
             "argv" => Argv,
             "sysenv__argument" => SysEnvArgument,
@@ -257,6 +304,12 @@ impl Builtin {
             Entier => (&[R], I),
             Mod | Rem => (&[I, I], I),
             Sqrt | Sin | Cos | Tan | ArcTan | Exp | Ln | Log10 => (&[R], R),
+            CoTan | ArcSin | ArcCos | SinH | CosH | TanH | AddEpsilon | SubEpsilon => (&[R], R),
+            ArcTan2 => (&[R, R], R),
+            LowTen | DecimalMark => (&[C], C),
+            SourceLine | MaxRank | MaxInt | MinInt => (&[], I),
+            MaxReal | MinReal | MaxLongReal | MinLongReal | CpuTime | ClockTime => (&[], R),
+            SimulaId | DateTime => (&[], X),
             Max | Min => (&[Arith, Arith], Arith),
             Char | IsoChar => (&[I], C),
             Rank | IsoRank => (&[C], I),
@@ -370,6 +423,23 @@ impl Builtin {
                 | TStrip
                 | LowerBound
                 | UpperBound
+                | AddEpsilon
+                | SubEpsilon
+                | CoTan
+                | ArcSin
+                | ArcCos
+                | ArcTan2
+                | SinH
+                | CosH
+                | TanH
+                | SourceLine
+                | MaxRank
+                | MaxInt
+                | MinInt
+                | MaxReal
+                | MinReal
+                | MaxLongReal
+                | MinLongReal
         )
     }
 }

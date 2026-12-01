@@ -1561,7 +1561,19 @@ impl<'h> Lowerer<'h> {
                 fx.switch_to(join);
                 Value::use_local(tmp)
             }
-            E::Builtin { f, args } => self.builtin(fx, *f, args, e.ty),
+            E::Builtin { f, args } => match f {
+                Builtin::SourceLine => Value::Int(self.src_line(e.span) as i64),
+                Builtin::MaxRank => Value::Int(255),
+                Builtin::MaxInt => Value::Int(i64::MAX),
+                Builtin::MinInt => Value::Int(i64::MIN),
+                Builtin::MaxReal | Builtin::MaxLongReal => Value::Real(f64::MAX),
+                Builtin::MinReal | Builtin::MinLongReal => Value::Real(-f64::MAX),
+                Builtin::SimulaId => {
+                    let simid = self.text_const(concat!("simc-", env!("CARGO_PKG_VERSION")).as_bytes(), e.span);
+                    rt("sim_simulaid", vec![Value::Text(simid)])
+                }
+                _ => self.builtin(fx, *f, args, e.ty),
+            },
             E::NameParam { var, via } => {
                 let name = Value::Use(self.var_place(fx, *var, *via));
                 let ty = self.sir_ty(e.ty);
@@ -2191,6 +2203,23 @@ impl<'h> Lowerer<'h> {
             Error => "sim_user_error",
             LowerBound => "sim_lowerbound",
             UpperBound => "sim_upperbound",
+            AddEpsilon => "sim_addepsilon",
+            SubEpsilon => "sim_subepsilon",
+            LowTen => "sim_lowten",
+            DecimalMark => "sim_decimalmark",
+            CoTan => "sim_cotan",
+            ArcSin => "sim_arcsin",
+            ArcCos => "sim_arccos",
+            ArcTan2 => "sim_arctan2",
+            SinH => "sinh",
+            CosH => "cosh",
+            TanH => "tanh",
+            DateTime => "sim_datetime",
+            CpuTime => "sim_cputime",
+            ClockTime => "sim_clocktime",
+            SourceLine | MaxRank | MaxInt | MinInt | MaxReal | MinReal | MaxLongReal | MinLongReal | SimulaId => {
+                unreachable!("lowered as a value")
+            }
             Detach => "sim_detach",
             Argc => "sim_argc",
             Argv => "sim_argv",

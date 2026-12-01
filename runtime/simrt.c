@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <pwd.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -472,6 +474,41 @@ fmt_int (char *buf, sim_int i)
   snprintf (buf, NUMBUF, "%lld", (long long) i);
 }
 
+/* The characters editing and de-editing use for the power of ten and the
+   decimal mark (9.2).  */
+static sim_char lowten_char = '&';
+static sim_char decimal_mark = '.';
+
+sim_char
+sim_lowten (sim_char c)
+{
+  sim_char old = lowten_char;
+  if ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' || c == ','
+      || c < 32 || c >= 127)
+    sim_error ("lowten: illegal character");
+  lowten_char = c;
+  return old;
+}
+
+sim_char
+sim_decimalmark (sim_char c)
+{
+  sim_char old = decimal_mark;
+  if (c != '.' && c != ',')
+    sim_error ("decimalmark: illegal character");
+  decimal_mark = c;
+  return old;
+}
+
+/* Puts the current decimal mark in place of the '.' C formatted.  */
+static void
+use_decimal_mark (char *cs)
+{
+  char *p = strchr (cs, '.');
+  if (p)
+    *p = decimal_mark;
+}
+
 /* Removes a minus sign from a number that prints as zero.  */
 static void
 drop_negative_zero (char *cs, char stop)
@@ -495,6 +532,7 @@ fmt_fix (char *cs, sim_real r, sim_int n, const char *who)
   if (!isfinite (r))
     sim_error ("%s: illegal real number", who);
   drop_negative_zero (cs, '\0');
+  use_decimal_mark (cs);
 }
 
 /* d.ddd&+eee with n significant digits, as cim prints it.  */
@@ -517,8 +555,9 @@ fmt_real (char *cs, sim_real r, sim_int n, const char *who)
       memmove (cs + i, cs + i + 1, strlen (cs + i));
     }
   drop_negative_zero (cs, 'e');
+  use_decimal_mark (cs);
   e = strchr (cs, 'e');
-  *e = '&';
+  *e = lowten_char;
   /* Exponents get at least three digits.  */
   elen = strlen (e + 2);
   if (elen < 3)
@@ -554,7 +593,7 @@ fmt_frac (char *buf, size_t size, sim_int i, sim_int n)
   for (k = 0; k < total; k++)
     {
       if (k == whole)
-	*p++ = '.';
+	*p++ = decimal_mark;
       else if ((k > 0 && k < whole && (whole - k) % 3 == 0) || (k > whole && (k - whole) % 3 == 0))
 	*p++ = ' ';
       if (n > 0)
@@ -623,7 +662,7 @@ scan_number (const sim_char *s, uint32_t n, uint32_t *i, bool real,
     }
   if (real)
     {
-      if (*i < n && (s[*i] == '.' || s[*i] == ',') && k < NUMBUF - 8)
+      if (*i < n && s[*i] == decimal_mark && k < NUMBUF - 8)
 	{
 	  buf[k++] = '.';
 	  (*i)++;
@@ -633,13 +672,13 @@ scan_number (const sim_char *s, uint32_t n, uint32_t *i, bool real,
 	      digits = true;
 	    }
 	}
-      if (*i < n && (s[*i] == '&' || s[*i] == 'e' || s[*i] == 'E'))
+      if (*i < n && s[*i] == lowten_char)
 	{
 	  if (!digits)
 	    buf[k++] = '1', digits = true;
 	  buf[k++] = 'e';
 	  (*i)++;
-	  if (*i < n && s[*i] == '&')
+	  if (*i < n && s[*i] == lowten_char)
 	    (*i)++;
 	  if (*i < n && (s[*i] == '+' || s[*i] == '-'))
 	    buf[k++] = s[(*i)++];
@@ -658,13 +697,13 @@ scan_number (const sim_char *s, uint32_t n, uint32_t *i, bool real,
 }
 
 /* Scans a grouped item from s[*i..n): blanks, a sign, blanks, and groups of
-   digits single blanks apart, with a decimal mark, the default '.', between
-   two groups or before the first.  Its value is that of the digits alone.  */
+   digits single blanks apart, with the decimal mark between two groups or
+   before the first.  Its value is that of the digits alone.  */
 static bool
 scan_frac (const sim_char *s, uint32_t n, uint32_t *i, sim_int *v, const char *who)
 {
 #define DIGIT_AT(j) ((j) < n && s[j] >= '0' && s[j] <= '9')
-#define MARK_AT(j) ((j) < n && s[j] == '.')
+#define MARK_AT(j) ((j) < n && s[j] == decimal_mark)
   uint32_t k = *i;
   uint64_t m = 0;
   bool neg = false, mark = false;
@@ -1743,6 +1782,48 @@ sim_log10 (sim_real r)
   return log10 (r);
 }
 
+sim_real sim_addepsilon (sim_real r) { return nextafter (r, INFINITY); }
+sim_real sim_subepsilon (sim_real r) { return nextafter (r, -INFINITY); }
+
+sim_real
+sim_cotan (sim_real r)
+{
+  sim_real t = tan (r);
+  if (t == 0.0)
+    sim_error ("cotan of zero");
+  return 1.0 / t;
+}
+
+sim_real
+sim_arcsin (sim_real r)
+{
+  if (r < -1.0 || r > 1.0)
+    sim_error ("arcsin of a number outside [-1, 1]");
+  return asin (r);
+}
+
+sim_real
+sim_arccos (sim_real r)
+{
+  if (r < -1.0 || r > 1.0)
+    sim_error ("arccos of a number outside [-1, 1]");
+  return acos (r);
+}
+
+/* In (-pi, pi], with y = 0 giving 0 for a positive x and pi for a negative
+   one (9.4).  */
+sim_real
+sim_arctan2 (sim_real y, sim_real x)
+{
+  if (y == 0.0)
+    {
+      if (x == 0.0)
+	sim_error ("arctan2 of (0, 0)");
+      return x > 0.0 ? 0.0 : acos (-1.0);
+    }
+  return atan2 (y, x);
+}
+
 bool
 sim_fortest_i (sim_int v, sim_int until, sim_int step)
 {
@@ -2239,6 +2320,70 @@ sim_sysenv_envvalue (sim_int i)
   const char *e = env_entry (i);
   const char *eq = strchr (e, '=');
   return eq ? text_of (eq + 1, strlen (eq + 1)) : SIM_NOTEXT;
+}
+
+/* ---- Environmental enquiries and timing ------------------------------- */
+
+/* simid!!!site!!!OS!!!CPU!!!user!!!job!!!account!!!program: the host's
+   name, its system and release, its machine, the user's login, the
+   process, the user's number and the program as started.  */
+sim_text
+sim_simulaid (sim_text simid)
+{
+  struct utsname u;
+  struct passwd *pw = getpwuid (getuid ());
+  const char *user = pw ? pw->pw_name : "";
+  const char *prog = main_argv && main_argv[0] ? main_argv[0] : "";
+  char *buf;
+  int n;
+  sim_text t;
+  if (uname (&u) != 0)
+    memset (&u, 0, sizeof u);
+#define SIMULAID_ARGS \
+  (int) simid.length, (const char *) chars (simid), u.nodename, u.sysname, \
+    u.release, u.machine, user, (long) getpid (), (long) getuid (), prog
+  n = snprintf (NULL, 0, "%.*s!!!%s!!!%s %s!!!%s!!!%s!!!%ld!!!%ld!!!%s", SIMULAID_ARGS);
+  buf = malloc ((size_t) n + 1);
+  if (!buf)
+    sim_error ("out of memory");
+  snprintf (buf, (size_t) n + 1, "%.*s!!!%s!!!%s %s!!!%s!!!%s!!!%ld!!!%ld!!!%s", SIMULAID_ARGS);
+#undef SIMULAID_ARGS
+  t = text_of (buf, (size_t) n);
+  free (buf);
+  return t;
+}
+
+/* YYYY-MM-DD HH:MM:SS.ss, local time.  */
+sim_text
+sim_datetime (void)
+{
+  struct timespec ts;
+  struct tm tm;
+  char buf[64];
+  size_t n;
+  clock_gettime (CLOCK_REALTIME, &ts);
+  localtime_r (&ts.tv_sec, &tm);
+  n = strftime (buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &tm);
+  snprintf (buf + n, sizeof buf - n, ".%02ld", ts.tv_nsec / 10000000);
+  return text_of (buf, strlen (buf));
+}
+
+sim_real
+sim_cputime (void)
+{
+  struct timespec ts;
+  clock_gettime (CLOCK_PROCESS_CPUTIME_ID, &ts);
+  return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+sim_real
+sim_clocktime (void)
+{
+  struct timespec ts;
+  struct tm tm;
+  clock_gettime (CLOCK_REALTIME, &ts);
+  localtime_r (&ts.tv_sec, &tm);
+  return tm.tm_hour * 3600.0 + tm.tm_min * 60.0 + tm.tm_sec + ts.tv_nsec * 1e-9;
 }
 
 /* ---- Calls from C ----------------------------------------------------- */
