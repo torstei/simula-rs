@@ -1,0 +1,17 @@
+external class lib;
+begin
+   ref(pinger) p;
+   procedure mine; outint(12345, 2);
+   warn;
+   outint(12345, 2);
+   callback(mine);
+   p :- new pinger;
+   outint(12345, 2);
+   call(p);
+   outint(12345, 2);
+   jump(out);
+   outtext("not reached");
+out:
+   outint(12345, 2);
+   outimage;
+end

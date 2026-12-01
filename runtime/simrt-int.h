@@ -17,7 +17,7 @@ typedef struct sim_ctx
 {
   void *sp;			/* while suspended */
   sim_unwind *unwind;		/* its unwind records, while suspended */
-  uint32_t line;		/* sim_line, while suspended */
+  struct sim_pos pos;		/* sim_pos, while suspended */
   sim_object *owner;		/* the object it belongs to; NULL for the
 				   program's stack */
   void *stack;			/* the mapping, guard page first */

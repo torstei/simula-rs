@@ -11,7 +11,7 @@ mod ffi;
 
 use ffi::*;
 use simc_sir::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_int;
 use std::path::Path;
@@ -213,7 +213,11 @@ struct Gen<'a> {
     frame_refs: Vec<*mut gcc_jit_lvalue>,
     texts: Vec<*mut gcc_jit_lvalue>,
     notext: *mut gcc_jit_lvalue,
-    sim_line: *mut gcc_jit_lvalue,
+    /// `sim_pos`, and the fields of its `struct sim_pos`.
+    sim_pos: *mut gcc_jit_lvalue,
+    pos_t: *mut gcc_jit_type,
+    pos_source: *mut gcc_jit_field,
+    pos_line: *mut gcc_jit_field,
     setjmp: *mut gcc_jit_function,
     memset: *mut gcc_jit_function,
     unreachable: *mut gcc_jit_function,
@@ -295,7 +299,8 @@ impl<'a> Gen<'a> {
             unwind,
             class,
         };
-        let sim_line = gcc_jit_context_new_global(ctx, null_mut(), GLOBAL_IMPORTED, u32_, cs("sim_line").as_ptr());
+        let pos = mk("sim_pos", &[("source", t(TYPE_CONST_CHAR_PTR)), ("line", u32_)]);
+        let sim_pos = gcc_jit_context_new_global(ctx, null_mut(), GLOBAL_IMPORTED, pos.t, cs("sim_pos").as_ptr());
         let mut jp = [gcc_jit_context_new_param(ctx, null_mut(), void_ptr, cs("env").as_ptr())];
         let setjmp =
             gcc_jit_context_new_function(ctx, null_mut(), FUNCTION_IMPORTED, cint, cs("_setjmp").as_ptr(), 1, jp.as_mut_ptr(), 0);
@@ -315,7 +320,10 @@ impl<'a> Gen<'a> {
             frame_refs: Vec::new(),
             texts: Vec::new(),
             notext: null_mut(),
-            sim_line,
+            sim_pos,
+            pos_t: pos.t,
+            pos_source: pos.fields[0],
+            pos_line: pos.fields[1],
             setjmp,
             memset: gcc_jit_context_get_builtin_function(ctx, cs("__builtin_memset").as_ptr()),
             unreachable: gcc_jit_context_get_builtin_function(ctx, cs("__builtin_unreachable").as_ptr()),
@@ -861,10 +869,7 @@ impl<'a> Gen<'a> {
             params.as_mut_ptr(),
             0,
         );
-        let source = self.global(GLOBAL_IMPORTED, self.ty.const_char_ptr, "sim_source");
         let mut fx = FnGen::bare(self, func);
-        let lit = gcc_jit_context_new_string_literal(fx.g.ctx, fx.g.source.as_ptr());
-        fx.assign(source, lit);
         let argc = V { rv: gcc_jit_param_as_rvalue(params[0]), t: fx.g.ty.cint, k: K::CInt };
         let argv = V { rv: fx.g.cast(gcc_jit_param_as_rvalue(params[1]), fx.g.ty.void_ptr), t: fx.g.ty.void_ptr, k: K::Ptr };
         let init = fx.call_rt("sim_init", vec![argc, argv]);
@@ -884,7 +889,7 @@ struct FnGen<'g, 'a> {
     cur: *mut gcc_jit_block,
     locals: Vec<L>,
     loc: *mut gcc_jit_location,
-    saved_line: *mut gcc_jit_lvalue,
+    saved_pos: *mut gcc_jit_lvalue,
     temps: usize,
 }
 
@@ -892,7 +897,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
     /// A function written here rather than translated: one block.
     unsafe fn bare(g: &'g mut Gen<'a>, func: *mut gcc_jit_function) -> FnGen<'g, 'a> {
         let cur = gcc_jit_function_new_block(func, cs("entry").as_ptr());
-        FnGen { g, f: None, func, blocks: Vec::new(), cur, locals: Vec::new(), loc: null_mut(), saved_line: null_mut(), temps: 0 }
+        FnGen { g, f: None, func, blocks: Vec::new(), cur, locals: Vec::new(), loc: null_mut(), saved_pos: null_mut(), temps: 0 }
     }
 
     unsafe fn new(g: &'g mut Gen<'a>, id: FuncId) -> FnGen<'g, 'a> {
@@ -976,17 +981,36 @@ impl<'g, 'a> FnGen<'g, 'a> {
             self.zero(local);
             self.locals.push(local);
         }
-        let restores_line = !matches!(f.kind, FuncKind::Main);
-        if restores_line {
-            self.saved_line = gcc_jit_function_new_local(self.func, null_mut(), self.g.ty.u32_, cs("_line").as_ptr());
-            self.assign(self.saved_line, gcc_jit_lvalue_as_rvalue(self.g.sim_line));
+        let restores_pos = !matches!(f.kind, FuncKind::Main);
+        if restores_pos {
+            self.saved_pos = gcc_jit_function_new_local(self.func, null_mut(), self.g.pos_t, cs("_pos").as_ptr());
+            self.assign(self.saved_pos, gcc_jit_lvalue_as_rvalue(self.g.sim_pos));
         }
+        // The environment's code has no lines, and leaves the position its
+        // caller's.
+        let sets_source = f.blocks.iter().any(|b| b.stmts.iter().any(|s| matches!(s, Stmt::Line(_))));
+        if sets_source {
+            self.set_source();
+        }
+        // Where a jump out of a called procedure lands, with the position
+        // that procedure's.
+        let resumes: HashSet<BlockId> = f
+            .blocks
+            .iter()
+            .filter_map(|b| match b.term {
+                Some(Term::Setjmp { resume, .. }) => Some(resume),
+                _ => None,
+            })
+            .collect();
         let order = reachable(f);
         self.blocks = (0..f.blocks.len()).map(|b| gcc_jit_function_new_block(self.func, cs(&format!("L{}", b)).as_ptr())).collect();
         gcc_jit_block_end_with_jump(self.cur, self.loc, self.blocks[0]);
         for (k, &b) in order.iter().enumerate() {
             let next = order.get(k + 1).copied();
             self.cur = self.blocks[b];
+            if sets_source && resumes.contains(&b) {
+                self.set_source();
+            }
             let mut cur_line = 0;
             for s in &f.blocks[b].stmts {
                 match s {
@@ -994,7 +1018,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
                         self.loc = gcc_jit_context_new_location(g_ctx, self.g.source.as_ptr(), *n as c_int, 0);
                         if *n != cur_line {
                             let v = self.g.int(self.g.ty.u32_, *n as i64);
-                            self.assign(self.g.sim_line, v);
+                            let line = gcc_jit_lvalue_access_field(self.g.sim_pos, null_mut(), self.g.pos_line);
+                            self.assign(line, v);
                             cur_line = *n;
                         }
                     }
@@ -1010,11 +1035,17 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     }
                 }
             }
-            self.term(f.blocks[b].term.as_ref().unwrap(), next, restores_line);
+            self.term(f.blocks[b].term.as_ref().unwrap(), next, restores_pos);
         }
     }
 
-    unsafe fn term(&mut self, t: &Term, next: Option<BlockId>, restores_line: bool) {
+    unsafe fn set_source(&mut self) {
+        let source = gcc_jit_lvalue_access_field(self.g.sim_pos, null_mut(), self.g.pos_source);
+        let lit = gcc_jit_context_new_string_literal(self.g.ctx, self.g.source.as_ptr());
+        self.assign(source, lit);
+    }
+
+    unsafe fn term(&mut self, t: &Term, next: Option<BlockId>, restores_pos: bool) {
         let f = self.func();
         match t {
             Term::Jump(t) => gcc_jit_block_end_with_jump(self.cur, self.loc, self.blocks[*t]),
@@ -1055,8 +1086,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
             }
             Term::Return(v) => {
                 let v = v.as_ref().map(|v| self.val(v));
-                if restores_line {
-                    self.assign(self.g.sim_line, gcc_jit_lvalue_as_rvalue(self.saved_line));
+                if restores_pos {
+                    self.assign(self.g.sim_pos, gcc_jit_lvalue_as_rvalue(self.saved_pos));
                 }
                 match v {
                     Some(v) => {
