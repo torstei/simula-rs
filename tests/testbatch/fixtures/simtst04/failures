@@ -1,0 +1,6 @@
+# Its checks of maxint, minint and of a real at its own precision are on
+# lines it does not mark NOTE: they take integers to be 32 bits and reals
+# to print two exponent digits.
+*** ERROR : In integer operation (4).
+*** ERROR : In integer operation (7).
+*** ERROR : In real operation (1).

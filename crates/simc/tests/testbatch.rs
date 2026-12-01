@@ -12,9 +12,17 @@
 //!
 //! What a program needs that the TestBatch lacks is in
 //! tests/testbatch/fixtures/NAME: the files there are copied next to it,
-//! but for `stdin`, which it reads on standard input, and `expected`, the
-//! output it must give, from cim, for a program that judges no result of
-//! its own.
+//! but for these:
+//!
+//! - `stdin`, which it reads on standard input;
+//! - `expected`, the output it must give, from cim, for a program that
+//!   judges no result of its own;
+//! - `edits`, its adaptation to simc, which the TestBatch asks for in the
+//!   lines it marks NOTE: lines `LINE:FROM-TO TEXT`, each replacing bytes
+//!   FROM to TO of line LINE, counted from 1, by TEXT, which may be empty.
+//!   The positions hold because the copy matches its checksum;
+//! - `failures`, for a program marked `fail`, the error lines it prints,
+//!   one each, blanks collapsed: it must print exactly these.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -116,10 +124,60 @@ impl Drop for RemoveOnDrop {
     }
 }
 
+/// What running a program gave.
+struct Run {
+    /// In the terms of the status file.
+    outcome: String,
+    /// Its output, standard error after standard output.
+    printed: String,
+    /// Its error lines, blanks collapsed.
+    errors: Vec<String>,
+}
+
+/// Fixture files the harness reads itself, not copied next to a program.
+const HARNESS_FILES: [&str; 4] = ["stdin", "expected", "edits", "failures"];
+
+fn collapse(line: &str) -> String {
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The lines of a fixture file, but for blank lines and comments.
+fn fixture_lines(path: &Path) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(str::to_string).collect())
+}
+
+/// Applies `edits` to the program `src`, returning the edited program.
+fn apply_edits(src: &[u8], edits: &[String]) -> Result<Vec<u8>, String> {
+    let mut lines: Vec<Vec<u8>> = src.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
+    let mut parsed = Vec::new();
+    for e in edits {
+        let (pos, text) = e.split_once(' ').unwrap_or((e, ""));
+        let bad = || format!("edits: '{}' is not LINE:FROM-TO TEXT", e);
+        let (line, range) = pos.split_once(':').ok_or_else(bad)?;
+        let (from, to) = range.split_once('-').ok_or_else(bad)?;
+        let [line, from, to]: [usize; 3] = [line, from, to].map(|n| n.parse().unwrap_or(0));
+        if line == 0 || from == 0 || to < from || line > lines.len() || to > lines[line - 1].len() {
+            return Err(format!("edits: '{}' is outside the program", e));
+        }
+        parsed.push((line, from, to, text));
+    }
+    // From the end, so that each position is as in the original.
+    parsed.sort_by_key(|&(line, from, _, _)| std::cmp::Reverse((line, from)));
+    for w in parsed.windows(2) {
+        if w[0].0 == w[1].0 && w[1].2 >= w[0].1 {
+            return Err(format!("edits: two edits overlap on line {}", w[0].0));
+        }
+    }
+    for (line, from, to, text) in parsed {
+        lines[line - 1].splice(from - 1..to, text.bytes());
+    }
+    Ok(lines.join(&b'\n'))
+}
+
 /// Copies one program into a directory of its own and, if the copy matches
-/// `sum`, compiles and runs it there, giving its outcome in the terms of the
-/// status file, and what it printed.
-fn run_one(src: &Path, sum: &str, work: &Path) -> Result<(String, String), String> {
+/// `sum`, adapts it, compiles it and runs it there.
+fn run_one(src: &Path, sum: &str, work: &Path) -> Result<Run, String> {
     let name = src.file_stem().unwrap().to_string_lossy().into_owned();
     std::fs::create_dir_all(work).unwrap();
     let copy = work.join(src.file_name().unwrap());
@@ -128,11 +186,15 @@ fn run_one(src: &Path, sum: &str, work: &Path) -> Result<(String, String), Strin
         return Err(format!("{}: does not match SHA256SUMS, so was not compiled", name));
     }
     let fixtures = testbatch_dir().join("fixtures").join(&name);
+    if let Some(edits) = fixture_lines(&fixtures.join("edits")) {
+        let edited = apply_edits(&std::fs::read(&copy).unwrap(), &edits).map_err(|e| format!("{}: {}", name, e))?;
+        std::fs::write(&copy, edited).unwrap();
+    }
     if let Ok(files) = std::fs::read_dir(&fixtures) {
         for f in files {
             let f = f.unwrap().path();
             let file = f.file_name().unwrap();
-            if file != "stdin" && file != "expected" {
+            if !HARNESS_FILES.iter().any(|h| file == *h) {
                 std::fs::copy(&f, work.join(file)).unwrap();
             }
         }
@@ -149,7 +211,8 @@ fn run_one(src: &Path, sum: &str, work: &Path) -> Result<(String, String), Strin
         .output()
         .unwrap();
     if !out.status.success() {
-        return Ok(("compile".to_string(), String::from_utf8_lossy(&out.stderr).into_owned()));
+        let printed = String::from_utf8_lossy(&out.stderr).into_owned();
+        return Ok(Run { outcome: "compile".to_string(), printed, errors: Vec::new() });
     }
     // To files, so that a program filling a pipe cannot outlast the limit.
     let stdout = work.join("stdout");
@@ -174,29 +237,55 @@ fn run_one(src: &Path, sum: &str, work: &Path) -> Result<(String, String), Strin
         std::thread::sleep(Duration::from_millis(20));
     };
     let bytes = std::fs::read(&stdout).unwrap();
-    let printed = String::from_utf8_lossy(&bytes).into_owned();
+    let output = String::from_utf8_lossy(&bytes).into_owned();
+    let printed = output.clone() + &String::from_utf8_lossy(&std::fs::read(&stderr).unwrap());
+    let errors: Vec<String> = output.lines().filter(|l| is_error_line(l)).map(collapse).collect();
     if let Ok(expected) = std::fs::read(fixtures.join("expected")) {
         let outcome = match status {
             Some(s) if s.success() && bytes == expected => "pass",
             None => "timeout",
             _ => "different",
         };
-        let printed = printed + &String::from_utf8_lossy(&std::fs::read(&stderr).unwrap());
-        return Ok((outcome.to_string(), printed));
+        return Ok(Run { outcome: outcome.to_string(), printed, errors });
     }
-    let errors = printed.lines().filter(|l| is_error_line(l)).count();
     // simtst00 says so in words of its own.
-    let lower = printed.to_ascii_lowercase();
+    let lower = output.to_ascii_lowercase();
     let passed = lower.contains("no errors found") || lower.contains("no significant deviations found");
     let outcome = match status {
-        Some(s) if s.success() && passed && errors == 0 => "pass".to_string(),
-        _ if errors > 0 => format!("reported:{}", errors),
+        Some(s) if s.success() && passed && errors.is_empty() => "pass".to_string(),
+        _ if !errors.is_empty() => format!("reported:{}", errors.len()),
         None => "timeout".to_string(),
         Some(s) if !s.success() => "runtime".to_string(),
         Some(_) => "noverdict".to_string(),
     };
-    let printed = printed + &String::from_utf8_lossy(&std::fs::read(&stderr).unwrap());
-    Ok((outcome, printed))
+    Ok(Run { outcome, printed, errors })
+}
+
+/// Where a program marked `fail` lists the failures it must print, the
+/// difference between those and what it printed: the ones it no longer
+/// prints, and those it prints anew.
+fn failures_differ(name: &str, errors: &[String]) -> Option<String> {
+    let path = testbatch_dir().join("fixtures").join(name).join("failures");
+    let mut want: Vec<String> = fixture_lines(&path)?.iter().map(|l| collapse(l)).collect();
+    let mut got = errors.to_vec();
+    want.sort();
+    got.sort();
+    if want == got {
+        return None;
+    }
+    let gone: Vec<&String> = want.iter().filter(|w| !got.contains(w)).collect();
+    let new: Vec<&String> = got.iter().filter(|g| !want.contains(g)).collect();
+    let mut msg = String::new();
+    for g in gone {
+        msg += &format!("  no longer printed; remove it from fixtures/{}/failures: {}\n", name, g);
+    }
+    for n in new {
+        msg += &format!("  printed anew: {}\n", n);
+    }
+    if msg.is_empty() {
+        msg = "  the failures listed are printed a different number of times\n".to_string();
+    }
+    Some(msg)
 }
 
 /// `*** ERROR`, in any case and spacing.
@@ -235,12 +324,14 @@ fn testbatch_matches_status() {
                 let file = format!("{}.sim", e.name);
                 let failure = match run_one(&dir.join(&file), &sums[&file], &work.0.join(&e.name)) {
                     Err(msg) => Some(msg),
-                    Ok((outcome, printed)) if e.expect == Expect::Pass && outcome != "pass" => {
-                        Some(format!("{}: marked pass, but now {}\n{}", e.name, outcome, printed))
+                    Ok(run) if e.expect == Expect::Pass && run.outcome != "pass" => {
+                        Some(format!("{}: marked pass, but now {}\n{}", e.name, run.outcome, run.printed))
                     }
-                    Ok((outcome, _)) if e.expect == Expect::Fail && outcome == "pass" => {
+                    Ok(run) if e.expect == Expect::Fail && run.outcome == "pass" => {
                         Some(format!("{}: now passes; mark it pass in tests/testbatch/status\n  {}", e.name, e.line))
                     }
+                    Ok(run) if e.expect == Expect::Fail => failures_differ(&e.name, &run.errors)
+                        .map(|d| format!("{}: does not fail as fixtures/{}/failures says\n{}", e.name, e.name, d)),
                     Ok(_) => None,
                 };
                 if let Some(f) = failure {

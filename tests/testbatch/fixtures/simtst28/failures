@@ -1,0 +1,9 @@
+# As under cim; not yet examined.
+*** ERROR: Call with constants as actual parameters (1).
+*** ERROR: Call with constants with type conversion
+*** ERROR: Call with simple variables as actual
+*** ERROR: Call with simple variables with type
+*** ERROR: Call with simple variables with type
+*** ERROR: Call with expressions as actual parameters (6).
+*** ERROR: Call with expressions as actual parameters (7).
+*** ERROR: Call with subscribted variables as actual
