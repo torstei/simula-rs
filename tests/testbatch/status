@@ -1,0 +1,110 @@
+# What each TestBatch program is expected to do under simc, with the
+# sections of the SIMULA Standard (1986) it exercises.
+#   pass    must print "NO ERRORS FOUND" and no "*** ERROR" line; anything
+#           else fails the test
+#   fail    a known failure, run but not judged; if it passes, the test
+#           fails until it is marked pass here
+#   ignore  not run
+# A program marked fail or ignore carries a note saying why.
+#
+# test     expect  sections    note
+simtst00   fail    8.6 8.7 9.1 addepsilon and subepsilon are missing (9.1)
+simtst01   pass    4.2
+simtst02   pass    3.4
+simtst03   pass    3.3
+simtst04   fail    1.5         a number consisting of an exponent part alone, &3, is not parsed
+simtst05   fail    3.3 9.6     maxint is missing (9.6)
+simtst06   fail    3.5 9.1 9.4 addepsilon and subepsilon are missing (9.1)
+simtst07   fail    3.5 9.1 9.4 addepsilon and subepsilon are missing (9.1)
+simtst08   pass    5.6
+simtst09   pass    3.3
+simtst10   pass    1.6 3.7
+simtst11   pass    8.1
+simtst12   fail    3.3 3.7     two occurrences of "abc" must be different text frames (3.7)
+simtst13   pass    4.1
+simtst14   pass    8.2
+simtst15   pass    8.3
+simtst16   pass    8.4
+simtst17   pass    8.6
+simtst18   fail    8.6 8.7     as under cim; not yet examined
+simtst19   fail    3.7 8.2     putchar on a parenthesised text expression moves the pos of the variable (8.2)
+simtst20   pass    3.3
+simtst21   pass    5.2
+simtst22   pass    4.4
+simtst23   pass    2.6 4.4
+simtst24   pass    3.2 4.2
+simtst25   pass    4.1
+simtst26   fail    3.9 4.5     as under cim; not yet examined
+simtst27   pass    4.3
+simtst28   fail    4.6         as under cim; not yet examined
+simtst29   pass    4.6
+simtst30   fail    4.6 5.6     the formal b hides class B in ref(B); cim accepts it, the standard does not settle it
+simtst31   fail    4.6 5.3     as under cim; not yet examined
+simtst32   fail    5.4         formal procedure specified without an is clause; cim rejects it too
+simtst33   pass    4.6
+simtst34   fail    5.4         formal procedure specified without an is clause; cim rejects it too
+simtst35   fail    5.4         formal procedure specified without an is clause; cim rejects it too
+simtst36   pass    4.6
+simtst37   pass    4.6
+simtst38   pass    5.4
+simtst39   pass    5.6
+simtst40   ignore  6.3         the batch lacks its module of pa and pb
+simtst41   ignore  6.3         the batch lacks the module p41
+simtst42   pass    5.4
+simtst43   pass    5.4
+simtst44   pass    5.4
+simtst45   pass    3.3
+simtst46   pass    3.8
+simtst47   pass    3.8
+simtst48   pass    3.8
+simtst49   fail    4.4 4.8     an attribute seen through connection is rejected as controlled variable (4.4)
+simtst50   fail    4.8         a when clause that can never match is rejected; the standard allows it (4.8)
+simtst51   pass    5.5
+simtst52   pass    5.5
+simtst53   pass    5.5
+simtst54   fail    5.5         virtual labels and switches are not supported
+simtst55   fail    5.5         typed match of an untyped virtual procedure is rejected; cim rejects it too
+simtst56   fail    5.4 5.5     formal procedure specified without an is clause; cim rejects it too
+simtst57   fail    5.5         match of an untyped virtual procedure with parameters is rejected; cim rejects it too
+simtst58   pass    4.5 4.8
+simtst59   ignore  5.5 6.4     the batch lacks the module c59
+simtst60   pass    5.5
+simtst61   pass    5.5
+simtst62   fail    5.4 7.3     formal procedure specified without an is clause; cim rejects it too
+simtst63   fail    4.6 5.4     formal procedure specified without an is clause; cim rejects it too
+simtst64   fail    4.7 5.5     as under cim; not yet examined
+simtst65   fail    4.7 5.5     as under cim; not yet examined
+simtst66   fail    7.3 10.4    needs the input file any66
+simtst67   pass    7.3
+simtst68   pass    7.3
+simtst69   fail    4.8 7.3     detach in inspect X do detach is not bound to X (4.8, 7.3.1)
+simtst70   pass    8.1 8.2
+simtst71   pass    5.6
+simtst72   fail    4.1 4.6     the left part of an assignment is evaluated after the right part (4.1)
+simtst73   fail    5.4         formal procedure specified without an is clause; cim rejects it too
+simtst74   pass    7.3
+simtst75   fail    4.6 5.5     formal procedure specified without an is clause; cim rejects it too
+simtst76   fail    7.3 11      detach is not an attribute of every class (5.5.6)
+simtst77   fail    10.4        needs the input file any77
+simtst78   fail    9.9 10.1    randint is missing (9.9)
+simtst79   pass    10.1
+simtst80   fail    10.1        needs the input file any8089
+simtst81   fail    10.1        needs the input file any8189
+simtst82   fail    1.5 3.5     a number consisting of an exponent part alone, &2, is not parsed
+simtst83   ignore  3.1 5.5     prints no verdict line; its output would have to be checked by hand
+simtst84   ignore  10.7        prints no verdict line; its output would have to be checked by hand
+simtst85   fail    10.6        outreal writes a three-digit exponent where the test expects two, as under cim
+simtst86   fail    10.4        needs input on SYSIN
+simtst87   fail    9.9 12      normal is missing (9.9)
+simtst88   fail    7.3         needs input on SYSIN
+simtst89   fail    10.9 10.10  needs input on SYSIN naming its files
+simtst90   pass    8.6 8.7
+simtst91   pass    5.5
+simtst92   fail    5.5         virtual labels and switches are not supported
+simtst93   pass    11
+simtst94   pass    11
+simtst95   pass    5.5
+simtst96   fail    12          needs the input file data96
+simtst97   pass    12.1 12.2
+simtst98   fail    5.5 5.6     sourceline is missing (9.6)
+simtst99   fail    9.6         minreal, maxreal, minlongreal and maxlongreal are missing (9.6)
