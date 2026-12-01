@@ -1280,8 +1280,13 @@ impl Checker<'_> {
             }
             match sc.kind {
                 ScopeKind::Class(class) | ScopeKind::Connect { class, .. } | ScopeKind::SysFile { class, .. } => {
-                    if let Some(b) = self.lookup_attr(class, name, Some(scope)) {
-                        return Some((b, id));
+                    // Connection makes attributes visible but for labels and
+                    // switches (4.8).
+                    let connected = !matches!(sc.kind, ScopeKind::Class(_));
+                    match self.lookup_attr(class, name, Some(scope)) {
+                        Some(Binding::Label(_) | Binding::Switch(_)) if connected => {}
+                        Some(b) => return Some((b, id)),
+                        None => {}
                     }
                     // The one attribute of the fictitious prefix of every class (5.5.6).
                     if name == "detach" {
@@ -1579,9 +1584,6 @@ impl Checker<'_> {
         let mut tests = Vec::new();
         for w in whens {
             let (c, _) = self.lookup_class(scope, &w.class)?;
-            if !self.hir.is_subclass(c, stat) && !self.hir.is_subclass(stat, c) {
-                return err(w.class.span, format!("{} can never be in {}", self.ty_name(var_e.ty), w.class.name));
-            }
             tests.push((c, clause(self, c, &w.body), w.class.span));
         }
         for (c, then, wspan) in tests.into_iter().rev() {
@@ -1633,7 +1635,8 @@ impl Checker<'_> {
     ) -> CResult<StmtKind> {
         let var_e = ast::Expr { kind: ast::ExprKind::Name(var.clone()), span: var.span };
         let v = self.lvalue(scope, &var_e)?;
-        if !matches!(v.kind, ExprKind::Var { .. }) {
+        // An identifier, so a field is an attribute seen through connection.
+        if !matches!(v.kind, ExprKind::Var { .. } | ExprKind::Field { .. }) {
             return err(var.span, "the controlled variable must be a simple variable");
         }
         let vt = v.ty;
@@ -1849,18 +1852,25 @@ impl Checker<'_> {
                 Self::mk(ExprKind::Qua { obj: Box::new(o), class: c }, Ty::Ref(Some(c)), span)
             }
             A::This(id) => {
+                // The innermost class body of C or a subclass, or connection
+                // block qualified by one, gives the object (3.8).
                 let (c, _) = self.lookup_class(scope, id)?;
-                let mut s = Some(self.hir.unit(scope));
+                let mut s = Some(scope);
                 loop {
                     let Some(u) = s else {
-                        return err(span, format!("'this {}' outside the body of {}", id.name, id.name));
+                        return err(span, format!("'this {}' outside the body of {} and of connection blocks for it", id.name, id.name));
                     };
-                    if let ScopeKind::Class(k) = self.hir.scopes[u].kind {
-                        if self.hir.is_subclass(k, c) {
+                    match self.hir.scopes[u].kind {
+                        ScopeKind::Class(k) if self.hir.is_subclass(k, c) => {
                             break Self::mk(ExprKind::This { class: c, via: u }, Ty::Ref(Some(c)), span);
                         }
+                        ScopeKind::Connect { class: k, .. } | ScopeKind::SysFile { class: k, .. } if self.hir.is_subclass(k, c) => {
+                            let (obj, _) = self.connected_object(u, span).unwrap();
+                            break Self::mk(ExprKind::Qua { obj: Box::new(obj), class: c }, Ty::Ref(Some(c)), span);
+                        }
+                        _ => {}
                     }
-                    s = self.hir.parent_unit(u);
+                    s = self.hir.scopes[u].parent;
                 }
             }
             A::New { class, args } => {
@@ -1923,14 +1933,9 @@ impl Checker<'_> {
             (Ty::Int, Ty::Real) | (Ty::Real, Ty::Int) => Some(Ty::Real),
             (Ty::Ref(None), Ty::Ref(_)) => Some(b),
             (Ty::Ref(_), Ty::Ref(None)) => Some(a),
+            // The innermost class including both (3.8).
             (Ty::Ref(Some(x)), Ty::Ref(Some(y))) => {
-                if self.hir.is_subclass(x, y) {
-                    Some(b)
-                } else if self.hir.is_subclass(y, x) {
-                    Some(a)
-                } else {
-                    None
-                }
+                self.hir.chain(x).into_iter().rev().find(|&k| self.hir.is_subclass(y, k)).map(|k| Ty::Ref(Some(k)))
             }
             _ => None,
         }

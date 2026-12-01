@@ -60,8 +60,8 @@ simtst45   pass    3.3
 simtst46   pass    3.8
 simtst47   pass    3.8
 simtst48   pass    3.8
-simtst49   fail    4.4 4.8     an attribute seen through connection is rejected as controlled variable (4.4)
-simtst50   fail    4.8         a when clause that can never match is rejected; the standard allows it (4.8)
+simtst49   pass    4.4 4.8
+simtst50   pass    4.8
 simtst51   pass    5.5
 simtst52   pass    5.5
 simtst53   pass    5.5
@@ -98,7 +98,7 @@ simtst83   pass    3.1 5.5
 simtst84   pass    10.7
 simtst85   fail    10.6        expects three exponent digits from outreal in one check and two in two others; the width is fixed (8.7)
 simtst86   pass    10.4
-simtst87   fail    9.9 12      this kund in a connection block for kund is rejected (3.8); it prints no verdict line either
+simtst87   pass    9.9 12
 simtst88   pass    7.3
 simtst89   pass    10.9 10.10
 simtst90   pass    8.6 8.7
@@ -109,5 +109,5 @@ simtst94   pass    11
 simtst95   pass    5.5
 simtst96   pass    12
 simtst97   pass    12.1 12.2
-simtst98   fail    5.5 5.6     a label reached through inspect cannot be the target of goto
+simtst98   fail    5.5 5.6     hidden attributes do not stop virtual matching or uncover the attributes they hide (5.5)
 simtst99   pass    9.6
