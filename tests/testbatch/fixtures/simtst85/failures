@@ -1,0 +1,4 @@
+# It takes outreal to print three exponent digits in one check and two in
+# two others; the width is fixed, if implementation-defined (8.7).
+*** Error in test of: OUTREAL
+*** Error in test of: OUTREAL with forced OUTIMAGE

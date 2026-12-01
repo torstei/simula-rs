@@ -1,0 +1,21 @@
+# NOTE 1: putreal's results with an exponent of a sign and three digits,
+# the fixed implementation-defined width of simc, as of cim (8.7); a text
+# too short for the item is filled with asterisks.
+214:12-18 *******
+228:12-18 *******
+256:12-19 ********
+432:12-21     1&+000
+# NOTE 3: a text of maxtext characters, which the ND-500 could not handle.
+385:1-1  
+386:1-1  
+387:1-1  
+388:1-1  
+390:1-1  
+391:1-1  
+392:1-1  
+393:1-1  
+394:1-1  
+395:1-1  
+396:1-1  
+397:1-1  
+398:1-1  

@@ -15,6 +15,10 @@ for expected in "$here"/fixtures/*/expected; do
     [ -f "$expected" ] || continue
     fixtures=$(dirname "$expected")
     name=$(basename "$fixtures")
+    if [ -f "$fixtures/edits" ]; then
+        echo "$name has edits, which this script does not apply" >&2
+        exit 1
+    fi
     dir="$work/$name"
     mkdir "$dir"
     cp "$batch/$name.sim" "$dir/"
