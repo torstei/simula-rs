@@ -4,7 +4,9 @@
 # a run-time error.  Programs whose first line says their expected output is
 # written by hand are skipped.  Also regenerates main.expected in each
 # directory of tests/modules, compiling its modules in the order its modules
-# file gives and linking its C files.  Run from anywhere; needs cim on PATH.
+# file gives and linking its C files; a directory is skipped when the first
+# line of one of its Simula files says its expected output is written by hand.
+# Run from anywhere; needs cim on PATH.
 set -e
 tests=$(cd "$(dirname "$0")" && pwd)
 dir="$tests/programs"
@@ -60,7 +62,7 @@ done
 
 for case in "$tests"/modules/*/; do
     name=$(basename "$case")
-    if grep -q '^! Expected output written by hand' "$case/main.sim"; then
+    if head -qn 1 "$case"*.sim | grep -q '^! Expected output written by hand'; then
         echo "skipped modules/$name, whose expected output is written by hand"
         continue
     fi

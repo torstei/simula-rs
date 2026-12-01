@@ -1,3 +1,5 @@
+! Expected output written by hand: the program is C using what the
+  modules export, which cim does not;
 export integer procedure square(n); integer n;
 begin square := n * n end;
 

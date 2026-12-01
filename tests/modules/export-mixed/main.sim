@@ -1,3 +1,5 @@
+! Expected output written by hand: module tally exports to C, which
+  cim does not;
 begin
    external class tally;
    external C procedure visit is procedure visit(n); integer n;;
