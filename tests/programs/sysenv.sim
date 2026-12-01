@@ -1,0 +1,35 @@
+! Expected output written by hand: cim has no sysenv;
+begin
+   external class sysenv = "<sysenv>";
+   ref(commandlinearguments) args;
+   ref(environmentinformation) env;
+   text array words(0:1), names(5:7), values(5:7);
+   integer i;
+
+   ! The command line, copied;
+   args :- getarguments;
+   outint(args.count, 2); outimage;
+   for i := 1 step 1 until args.count - 1 do
+   begin
+      outchar('['); outtext(args.arguments(i)); outchar(']'); outimage;
+   end;
+
+   ! The environment, copied: a variable set, one set to nothing, one unset;
+   env :- getenv;
+   outtext(env.lookup("SYSENV_GREETING")); outimage;
+   if env.defined("SYSENV_EMPTY") then outtext("SYSENV_EMPTY is defined"); outimage;
+   if env.lookup("SYSENV_EMPTY") == notext then outtext("and is notext"); outimage;
+   if not env.defined("SYSENV_UNSET") then outtext("SYSENV_UNSET is not"); outimage;
+   if env.lookup("SYSENV_UNSET") == notext then outtext("and is notext"); outimage;
+
+   ! Objects made by the program hold only what they are given;
+   words(0) :- "prog"; words(1) :- "-v";
+   args :- new commandlinearguments(words);
+   outint(args.count, 2); outtext(args.arguments(1)); outimage;
+   names(5) :- "A"; values(5) :- "first";
+   names(6) :- "B"; values(6) :- "second";
+   names(7) :- "A"; values(7) :- "shadowed";
+   env :- new environmentinformation(names, values);
+   outint(env.count, 2); outtext(env.lookup("A")); outtext(env.lookup("B")); outimage;
+   if not env.defined("SYSENV_GREETING") then outtext("the program's own"); outimage;
+end

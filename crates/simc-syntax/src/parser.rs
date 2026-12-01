@@ -185,6 +185,21 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `name` or `name = "identification"`.
+    fn external_item(&mut self) -> PResult<ExternalItem> {
+        let name = self.ident()?;
+        if !(self.eat(&Tok::Eq) || self.eat_kw(Kw::EqKw)) {
+            return Ok(ExternalItem { name, identification: None });
+        }
+        let span = self.span();
+        let Tok::Text(bytes) = self.peek().clone() else {
+            return Err(Diagnostic::error(span, "expected a string identifying the module"));
+        };
+        self.bump();
+        let text = String::from_utf8(bytes).map_err(|_| Diagnostic::error(span, "a module's identification must be UTF-8"))?;
+        Ok(ExternalItem { name, identification: Some((text, span)) })
+    }
+
     fn ident_list(&mut self) -> PResult<Vec<Ident>> {
         let mut v = vec![self.ident()?];
         while self.eat(&Tok::Comma) {
@@ -293,8 +308,11 @@ impl<'a> Parser<'a> {
             } else {
                 return Err(Diagnostic::error(self.span(), "external declarations of other kinds are not supported yet"));
             };
-            let names = self.ident_list()?;
-            return Ok(Decl { kind: DeclKind::External { procedure, names }, span: start.to(self.prev_span()) });
+            let mut items = vec![self.external_item()?];
+            while self.eat(&Tok::Comma) {
+                items.push(self.external_item()?);
+            }
+            return Ok(Decl { kind: DeclKind::External { procedure, items }, span: start.to(self.prev_span()) });
         }
         if self.is_kw(Kw::Switch) {
             self.bump();

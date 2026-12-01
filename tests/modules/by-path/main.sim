@@ -1,0 +1,9 @@
+begin
+   ! The module identified by its file, as cim does: the identifier is
+     that of the class the file declares;
+   external class counter = "util.sim";
+   ref(counter) c;
+   c :- new counter;
+   c.up; c.up;
+   outint(c.n, 3); outimage;
+end

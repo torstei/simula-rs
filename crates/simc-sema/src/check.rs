@@ -12,8 +12,9 @@ use simc_syntax::{Diagnostic, Diagnostics, Span};
 use std::collections::{HashMap, HashSet};
 
 /// The module of the file classes and system files, which every program
-/// and module imports.
-pub const ENVIRONMENT: &str = "simenv";
+/// and module imports.  Built-in modules have capitalised names, which no
+/// module compiled from a file has, so their symbols are their own.
+pub const ENVIRONMENT: &str = "Simenv";
 
 /// The procedure of SIMULATION that activation statements call.
 const ACTIVATE: &str = "simulation__activate";
@@ -33,9 +34,10 @@ pub struct LoadedModule {
     pub decls: ast::Module,
 }
 
-/// Finds the interfaces of the modules external declarations name.
+/// Finds the interfaces of the modules external declarations name, by the
+/// external identification where one is given.
 pub trait Loader {
-    fn load(&mut self, name: &str) -> Result<LoadedModule, String>;
+    fn load(&mut self, name: &str, identification: Option<&str>) -> Result<LoadedModule, String>;
 }
 
 /// Checks a program or module named `name`.  The declarations of `library`,
@@ -68,6 +70,7 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
         cur_module: 0,
         loader,
         loaded: HashMap::new(),
+        reached: HashMap::new(),
         expected: HashMap::new(),
         top: 0,
         sys_classes: None,
@@ -153,6 +156,8 @@ struct Checker<'l> {
     cur_module: ModuleId,
     loader: &'l mut dyn Loader,
     loaded: HashMap<String, ModuleId>,
+    /// The module each external item, a name and identification, reached.
+    reached: HashMap<(String, Option<String>), ModuleId>,
     /// The hash each module not yet loaded must have, and the module
     /// compiled against it.
     expected: HashMap<String, (String, String)>,
@@ -312,9 +317,10 @@ impl Checker<'_> {
                         }
                     }
                 }
-                ast::DeclKind::External { names, .. } => {
-                    for id in names {
-                        match self.import(id) {
+                ast::DeclKind::External { items, .. } => {
+                    for item in items {
+                        let id = &item.name;
+                        match self.import(id, item.identification.as_ref().map(|(t, _)| t.as_str())) {
                             Ok(m) => {
                                 for (n, b) in self.module_names(m) {
                                     // Imported both directly and through
@@ -448,8 +454,8 @@ impl Checker<'_> {
     /// and programs and modules go inside `inspect sysin do inspect sysout
     /// do`.
     fn environment(&mut self) {
-        let id = ast::Ident { name: ENVIRONMENT.into(), span: Span::default() };
-        let m = match self.import(&id) {
+        let id = ast::Ident { name: ENVIRONMENT.to_ascii_lowercase(), span: Span::default() };
+        let m = match self.import(&id, Some("<simenv>")) {
             Ok(m) => m,
             Err(d) => {
                 self.diags.push(d);
@@ -572,11 +578,26 @@ impl Checker<'_> {
 
     /// The module an external declaration names, loaded and checked the
     /// first time it is named.
-    fn import(&mut self, id: &ast::Ident) -> CResult<ModuleId> {
-        if let Some(&m) = self.loaded.get(&id.name) {
+    fn import(&mut self, id: &ast::Ident, identification: Option<&str>) -> CResult<ModuleId> {
+        let key = (id.name.clone(), identification.map(str::to_string));
+        if let Some(&m) = self.reached.get(&key) {
             return Ok(m);
         }
-        let lm = self.loader.load(&id.name).map_err(|e| Diagnostic::error(id.span, e))?;
+        let lm = self.loader.load(&id.name, identification).map_err(|e| Diagnostic::error(id.span, e))?;
+        // The identifier of an external item is the module's own, or that of
+        // a class or procedure it declares (Standard 6.5).
+        let declares = lm.decls.decls.iter().any(|d| match &d.kind {
+            ast::DeclKind::Class(c) => c.name.name == id.name,
+            ast::DeclKind::Proc(p) => p.name.name == id.name,
+            _ => false,
+        });
+        if !lm.name.eq_ignore_ascii_case(&id.name) && !declares {
+            return err(id.span, format!("{} identifies module {}, which declares no {}", identification.unwrap_or(&id.name), lm.name.to_ascii_lowercase(), id.name));
+        }
+        if let Some(&m) = self.loaded.get(&lm.name) {
+            self.reached.insert(key, m);
+            return Ok(m);
+        }
         if let Some((hash, by)) = self.expected.get(&lm.name) {
             if *hash != lm.hash {
                 return err(id.span, format!("module {} has changed since {} was compiled; compile {} again", lm.name, by, by));
@@ -597,6 +618,7 @@ impl Checker<'_> {
         let scope = self.new_scope(ScopeKind::Module(m), Some(self.top), false);
         self.hir.modules.push(ModuleInfo { name: lm.name.clone(), hash: lm.hash.clone(), scope });
         self.loaded.insert(lm.name.clone(), m);
+        self.reached.insert(key, m);
         let saved = std::mem::replace(&mut self.cur_module, m);
         let mut work = Work::default();
         self.declare(scope, &lm.decls.decls, &mut work);

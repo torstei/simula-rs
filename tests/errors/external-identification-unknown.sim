@@ -1,0 +1,4 @@
+! error on line 3: no module <nosuch> is built into simc;
+begin
+   external class nosuch = "<nosuch>";
+end

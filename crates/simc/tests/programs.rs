@@ -1,7 +1,8 @@
 //! Compiles every program in tests/programs with simc, runs it, and compares
 //! its output with the `.expected` file produced by cim.  A program reads
-//! `NAME.input` on standard input and gets the lines of `NAME.args` as
-//! arguments, where those exist.  A program with a
+//! `NAME.input` on standard input, gets the lines of `NAME.args` as
+//! arguments, and runs with the `NAME=VALUE` lines of `NAME.env` added to
+//! its environment, where those exist.  A program with a
 //! `.stderr` file must end in a run-time error on the line cim names there;
 //! every other program must succeed.
 //!
@@ -57,8 +58,11 @@ fn programs_match_cim() {
         let args: Vec<String> = std::fs::read_to_string(src.with_extension("args"))
             .map(|t| t.lines().map(String::from).collect())
             .unwrap_or_default();
+        let vars: Vec<(String, String)> = std::fs::read_to_string(src.with_extension("env"))
+            .map(|t| t.lines().filter_map(|l| l.split_once('=')).map(|(n, v)| (n.to_string(), v.to_string())).collect())
+            .unwrap_or_default();
         // In the scratch directory, where files the program writes go.
-        let run = runner(&exe).args(&args).current_dir(&work).stdin(stdin).output().unwrap();
+        let run = runner(&exe).args(&args).envs(vars).current_dir(&work).stdin(stdin).output().unwrap();
         // Bytes: a text cut in the middle of a UTF-8 character is not UTF-8.
         let expected = std::fs::read(src.with_extension("expected")).unwrap_or_default();
         if run.stdout != expected {

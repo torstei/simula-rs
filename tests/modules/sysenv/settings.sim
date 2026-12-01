@@ -1,0 +1,7 @@
+! Expected output written by hand: cim has no sysenv;
+external class sysenv = "<sysenv>";
+
+! A setting from the environment, or the default;
+text procedure setting(env, variable, default);
+   ref(environmentinformation) env; text variable, default;
+   setting :- if env.defined(variable) then env.lookup(variable) else default;

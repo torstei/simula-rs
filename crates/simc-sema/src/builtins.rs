@@ -43,6 +43,12 @@ pub enum Builtin {
     /// included, and the address of the C argument vector.
     Argc,
     Argv,
+    /// The runtime's copies of the command line and the environment, for
+    /// the sysenv module.
+    SysEnvArgument,
+    SysEnvCount,
+    SysEnvName,
+    SysEnvValue,
     /// The system files: objects of the environment's infile and
     /// printfile, typed by the checker.
     SysIn,
@@ -165,6 +171,10 @@ impl Builtin {
             "detach" => Detach,
             "argc" => Argc,
             "argv" => Argv,
+            "sysenv__argument" => SysEnvArgument,
+            "sysenv__envcount" => SysEnvCount,
+            "sysenv__envname" => SysEnvName,
+            "sysenv__envvalue" => SysEnvValue,
             "sysin" => SysIn,
             "sysout" => SysOut,
             "simenv__filestd" => FileStd,
@@ -266,7 +276,8 @@ impl Builtin {
             TPutFix | TPutReal => (&[R, I], V),
             TGetReal => (&[], R),
             Detach => (&[], V),
-            Argc | Argv => (&[], I),
+            Argc | Argv | SysEnvCount => (&[], I),
+            SysEnvArgument | SysEnvName | SysEnvValue => (&[I], X),
             SysIn | SysOut => (&[], V),
             FileStd => (&[I], I),
             FileOpen => (&[X, I, I, I], I),

@@ -1,0 +1,4 @@
+! error on line 3: for the module built into simc, say external class sysenv = "<sysenv>";
+begin
+   external class sysenv;
+end

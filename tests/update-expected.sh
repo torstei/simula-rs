@@ -44,8 +44,11 @@ for src in "$dir"/*.sim; do
     if [ -f "$dir/$name.args" ]; then
         while IFS= read -r arg; do set -- "$@" "$arg"; done < "$dir/$name.args"
     fi
+    # NAME.env gives variables to add to the environment, NAME=VALUE.
+    vars=/dev/null
+    [ -f "$dir/$name.env" ] && vars="$dir/$name.env"
     # cim reports its collections on standard output at the end.
-    if (cd "$work" && "./$name" "$@") < "$input" > "$work/stdout" 2> "$work/stderr"; then
+    if (cd "$work" && while IFS= read -r var; do export "$var"; done < "$vars" && "./$name" "$@") < "$input" > "$work/stdout" 2> "$work/stderr"; then
         status=0
     else
         status=1
