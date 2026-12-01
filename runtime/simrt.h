@@ -409,6 +409,54 @@ void sim_callresult_text (void *result, sim_text v);
 void *sim_closure_box (sim_closure c);
 sim_closure sim_closure_unbox (void *box);
 
+/* ---- Procedures specified without parameters ------------------------- */
+
+/* A formal procedure specified by its type alone has no parameters known
+   where it is called.  Its closure's fn is R fn (void *env, void *args),
+   R the type specified, and args describes the actual parameters; the
+   procedure passed takes them apart with sim_args_get_*, which check each
+   against its own formal parameter.  A type is one of enum sim_type and,
+   for a reference, the qualification, NULL for none.  */
+enum sim_type
+{
+  SIM_T_VOID,
+  SIM_T_INT,
+  SIM_T_REAL,
+  SIM_T_BOOL,
+  SIM_T_CHAR,
+  SIM_T_TEXT,
+  SIM_T_REF
+};
+
+void *sim_args_new (sim_int n);
+/* An expression, as a name parameter of its own type; an array, of the
+   element type given; a procedure, as a closure of the kind above; a
+   value, from a procedure passing on the parameters it was called with.  */
+void sim_args_name (void *args, sim_int k, sim_int type, const sim_class *q, sim_name n);
+void sim_args_array (void *args, sim_int k, sim_int type, const sim_class *q, sim_array *a);
+void sim_args_proc (void *args, sim_int k, sim_int type, const sim_class *q, sim_closure c);
+void sim_args_put_int (void *args, sim_int k, sim_int v);
+void sim_args_put_real (void *args, sim_int k, sim_real v);
+void sim_args_put_bool (void *args, sim_int k, bool v);
+void sim_args_put_char (void *args, sim_int k, sim_char v);
+void sim_args_put_text (void *args, sim_int k, sim_text v);
+void sim_args_put_ref (void *args, sim_int k, const sim_class *q, void *v);
+
+void sim_args_count (void *args, sim_int n);	/* error unless n given */
+sim_int sim_args_get_int (void *args, sim_int k);
+sim_real sim_args_get_real (void *args, sim_int k);
+bool sim_args_get_bool (void *args, sim_int k);
+sim_char sim_args_get_char (void *args, sim_int k);
+sim_text sim_args_get_text (void *args, sim_int k);
+void *sim_args_get_ref (void *args, sim_int k, const sim_class *q);
+sim_name sim_args_get_name (void *args, sim_int k, sim_int type, const sim_class *q);
+sim_array *sim_args_get_array (void *args, sim_int k, sim_int type, const sim_class *q);
+sim_name sim_args_get_array_name (void *args, sim_int k, sim_int type, const sim_class *q);
+/* A procedure, as a closure of the kind above of the type given.  */
+sim_closure sim_args_get_proc (void *args, sim_int k, sim_int type, const sim_class *q);
+/* For a formal parameter of a kind no actual parameter can have here.  */
+_Noreturn void sim_args_unsupported (void *args, sim_int k);
+
 /* ---- Memory ---------------------------------------------------------- */
 
 /* A zeroed block, freed by the collector once unreachable; ref_offsets says

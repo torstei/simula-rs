@@ -43,10 +43,10 @@ simtst28   fail    4.6         expects reals with two exponent digits, long real
 simtst29   pass    4.6
 simtst30   fail    4.6 5.6     the formal b hides class B in ref(B); cim accepts it, the standard does not settle it
 simtst31   fail    4.6 5.3     check 10 expects b false after nine flips of it, and the checks after it fail with it
-simtst32   fail    5.4         untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst32   pass    5.4
 simtst33   pass    4.6
-simtst34   fail    5.4         untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
-simtst35   fail    5.4         a typed formal procedure without an is clause is rejected, as by cim (#61)
+simtst34   pass    5.4
+simtst35   pass    5.4
 simtst36   pass    4.6
 simtst37   pass    4.6
 simtst38   pass    5.4
@@ -67,14 +67,14 @@ simtst52   pass    5.5
 simtst53   pass    5.5
 simtst54   fail    5.5         virtual labels and switches are not supported (#63)
 simtst55   fail    5.5         untyped virtual procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too
-simtst56   fail    5.4 5.5     untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst56   pass    5.4 5.5
 simtst57   fail    5.5         untyped virtual procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too
 simtst58   pass    4.5 4.8
 simtst59   ignore  5.5 6.4     the batch lacks the module c59
 simtst60   pass    5.5
 simtst61   pass    5.5
-simtst62   fail    5.4 7.3     untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
-simtst63   fail    4.6 5.4     untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst62   pass    5.4 7.3
+simtst63   fail    4.6 5.4     P's by-name ref(C) parameter x gets x(i), of type ref(A), while x(0) holds an object of class A; the standard (4.1) makes evaluating x then a run-time error
 simtst64   fail    4.7 5.5     expects real items with two exponent digits, on lines without a NOTE; with three it passes, under cim too
 simtst65   fail    4.7 5.5     expects real items with two exponent digits, on lines without a NOTE; with three it passes, under cim too
 simtst66   pass    7.3 10.4
@@ -84,9 +84,9 @@ simtst69   pass    4.8 7.3
 simtst70   pass    8.1 8.2
 simtst71   pass    5.6
 simtst72   pass    4.1 4.6
-simtst73   fail    5.4         untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst73   pass    5.4
 simtst74   pass    7.3
-simtst75   fail    4.6 5.5     untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst75   pass    4.6 5.5
 simtst76   pass    7.3 11
 simtst77   pass    10.4
 simtst78   pass    9.9 10.1

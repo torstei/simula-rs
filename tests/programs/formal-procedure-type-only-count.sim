@@ -1,0 +1,8 @@
+! Expected output written by hand: cim rejects a formal procedure
+  specified without an is clause;
+begin
+   integer procedure sq(n); integer n; sq := n * n;
+   integer procedure apply(f); integer procedure f;
+      apply := f(1, 2);
+   outint(apply(sq), 4);
+end

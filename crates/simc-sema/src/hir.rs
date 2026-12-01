@@ -282,6 +282,9 @@ pub struct Sig {
     /// Formal parameters, belonging to no unit's storage.
     pub params: Vec<VarId>,
     pub switch: bool,
+    /// Specified by its type alone: its parameters are those of the
+    /// procedure passed, checked at run time, and `params` is empty.
+    pub open: bool,
 }
 
 /// A procedure given as actual parameter, found through `via`.
@@ -472,7 +475,9 @@ pub enum ExprKind {
     Cond { cond: Box<Expr>, then: Box<Expr>, els: Box<Expr> },
     /// A label, in the activation of its block found through `via`.
     Label { label: LabelId, via: ScopeId },
-    /// A call of the formal procedure `var`.
+    /// A call of the formal procedure `var`.  For one specified by its
+    /// type alone, each actual parameter is a `Thunk` of its own type, an
+    /// array, or a `ProcValue` of an open signature.
     CallFormal { var: VarId, via: ScopeId, args: Vec<Expr> },
     /// A procedure as actual parameter for a formal of type `ty`; `adapt`
     /// when a typed procedure stands for an untyped formal.  `obj` is the

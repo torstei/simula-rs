@@ -1,0 +1,8 @@
+! error on line 5: a label or switch cannot be passed;
+begin
+   procedure call(p); procedure p;
+   begin
+      p(l);
+   l:
+   end;
+end

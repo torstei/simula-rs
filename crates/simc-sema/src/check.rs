@@ -940,6 +940,7 @@ impl Checker<'_> {
         let simple = |t: Ty| matches!(t, Ty::Int | Ty::Real | Ty::Bool | Ty::Char | Ty::Text);
         let s = &self.hir.sigs[sig];
         !s.switch
+            && !s.open
             && (s.result == Ty::Void || simple(s.result))
             && s.params.iter().all(|&p| {
                 let v = &self.hir.vars[p];
@@ -1041,10 +1042,16 @@ impl Checker<'_> {
                 if p.mode == Mode::Value {
                     return err(p.name.span, "a procedure parameter cannot be called by value");
                 }
-                let Some(decl) = decl else {
-                    return err(p.name.span, format!("specify the parameters of '{}' with an 'is' clause", p.name.name));
+                let sig = match decl {
+                    Some(decl) => self.signature(scope, result.as_ref(), decl, p.name.span)?,
+                    None => {
+                        let result = match result {
+                            Some(ts) => self.type_spec(scope, ts)?,
+                            None => Ty::Void,
+                        };
+                        self.open_sig(result)
+                    }
                 };
-                let sig = self.signature(scope, result.as_ref(), decl, p.name.span)?;
                 // By name and by reference are the same for a procedure.
                 return Ok((Ty::Proc(sig), ParamMode::Ref));
             }
@@ -1056,7 +1063,7 @@ impl Checker<'_> {
                 let index = ast::Ident { name: "index".into(), span: p.name.span };
                 let iv = self.new_var(0, &index, VarKind::Param(ParamMode::Value), false);
                 self.hir.vars[iv].ty = Ty::Int;
-                self.hir.sigs.push(Sig { result: Ty::Label, params: vec![iv], switch: true });
+                self.hir.sigs.push(Sig { result: Ty::Label, params: vec![iv], switch: true, open: false });
                 return Ok((Ty::Proc(self.hir.sigs.len() - 1), ParamMode::Ref));
             }
         };
@@ -1097,8 +1104,14 @@ impl Checker<'_> {
                 return err(span, "the 'is' clause gives a different type");
             }
         }
-        self.hir.sigs.push(Sig { result: ty, params, switch: false });
+        self.hir.sigs.push(Sig { result: ty, params, switch: false, open: false });
         Ok(self.hir.sigs.len() - 1)
+    }
+
+    /// The signature of a formal procedure specified by its type alone.
+    fn open_sig(&mut self, result: Ty) -> SigId {
+        self.hir.sigs.push(Sig { result, params: Vec::new(), switch: false, open: true });
+        self.hir.sigs.len() - 1
     }
 
     /// Whether two types are the same, comparing procedure signatures by
@@ -1107,7 +1120,7 @@ impl Checker<'_> {
         match (a, b) {
             (Ty::Proc(x), Ty::Proc(y)) => {
                 let (x, y) = (&self.hir.sigs[x], &self.hir.sigs[y]);
-                x.switch == y.switch && self.same_ty(x.result, y.result) && self.same_params(&x.params, &y.params)
+                x.switch == y.switch && x.open == y.open && self.same_ty(x.result, y.result) && self.same_params(&x.params, &y.params)
             }
             _ => a == b,
         }
@@ -1150,7 +1163,10 @@ impl Checker<'_> {
     /// A procedure identifier as actual parameter for a formal procedure
     /// of signature `sig`: its parameters must be those specified, and its
     /// type too, except that any procedure may stand for an untyped one.
-    fn proc_actual(&mut self, scope: ScopeId, e: &ast::Expr, sig: SigId) -> CResult<Expr> {
+    /// Where either is specified by its type alone, the parameters are
+    /// checked at run time.  Without `sig`, the actual parameter of a call
+    /// through such a formal: a procedure of its own type.
+    fn proc_actual(&mut self, scope: ScopeId, e: &ast::Expr, sig: Option<SigId>) -> CResult<Expr> {
         // The procedure, the unit it is found through, and for a procedure
         // attribute reached remotely or by inspect, the object.
         let (id, b, found, obj) = match &e.kind {
@@ -1177,7 +1193,7 @@ impl Checker<'_> {
             return err(id.span, format!("'{}' is not a procedure attribute", id.name));
         }
         let via = self.hir.unit(found);
-        let want_switch = self.hir.sigs[sig].switch;
+        let want_switch = sig.is_some_and(|s| self.hir.sigs[s].switch);
         let is_switch = match b {
             Binding::Switch(_) => true,
             Binding::Var(var) => matches!(self.hir.vars[var].ty, Ty::Proc(s) if self.hir.sigs[s].switch),
@@ -1192,7 +1208,7 @@ impl Checker<'_> {
                 return err(id.span, "switches of a prefix are not supported yet");
             }
             let actual = ProcActual::Switch { switch, via };
-            return Ok(Self::mk(ExprKind::ProcValue { actual, adapt: false, obj: None }, Ty::Proc(sig), e.span));
+            return Ok(Self::mk(ExprKind::ProcValue { actual, adapt: false, obj: None }, Ty::Proc(sig.unwrap()), e.span));
         }
         let (actual, params, result) = match b {
             Binding::Proc(p) if self.hir.procs[p].external.is_some() => {
@@ -1222,8 +1238,10 @@ impl Checker<'_> {
             }
             _ => return err(id.span, format!("'{}' is not a procedure", id.name)),
         };
+        let actual_open = matches!(b, Binding::Var(v) if matches!(self.hir.vars[v].ty, Ty::Proc(s) if self.hir.sigs[s].open));
+        let sig = sig.unwrap_or_else(|| self.open_sig(result));
         let want = &self.hir.sigs[sig];
-        if !self.same_params(&params, &want.params.clone()) {
+        if !want.open && !actual_open && !self.same_params(&params, &want.params.clone()) {
             return err(id.span, format!("the parameters of '{}' are not those specified", id.name));
         }
         let want_result = want.result;
@@ -2052,7 +2070,7 @@ impl Checker<'_> {
         for (&p, a) in params.iter().zip(args) {
             let (ty, kind) = (self.hir.vars[p].ty, self.hir.vars[p].kind);
             if let Ty::Proc(sig) = ty {
-                out.push(self.proc_actual(scope, a, sig)?);
+                out.push(self.proc_actual(scope, a, Some(sig))?);
                 continue;
             }
             let x = self.expr(scope, a)?;
@@ -2077,6 +2095,56 @@ impl Checker<'_> {
         Ok(out)
     }
 
+    /// The actual parameters of a call through a formal procedure specified
+    /// by its type alone, which the procedure passed checks at run time:
+    /// a procedure identifier as a procedure, an array as itself, anything
+    /// else as a name parameter of its own type, which serves a formal
+    /// parameter of any mode.
+    fn open_args(&mut self, scope: ScopeId, args: &[ast::Expr]) -> CResult<Vec<Expr>> {
+        let mut out = Vec::new();
+        for a in args {
+            if self.names_procedure(scope, a) {
+                out.push(self.proc_actual(scope, a, None)?);
+                continue;
+            }
+            let x = self.expr(scope, a)?;
+            match x.ty {
+                Ty::Array(_) => out.push(x),
+                Ty::Void => return err(x.span, "a procedure without a type has no value"),
+                Ty::Label | Ty::Proc(_) => {
+                    return err(x.span, "a label or switch cannot be passed to a procedure specified without an 'is' clause")
+                }
+                ty => {
+                    let assignable =
+                        matches!(x.kind, ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::NameParam { .. });
+                    let target = assignable.then(|| Box::new(x.clone()));
+                    let span = x.span;
+                    out.push(Self::mk(ExprKind::Thunk { get: Box::new(x), target, via: self.hir.unit(scope) }, ty, span));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether an actual parameter is a procedure identifier, possibly
+    /// remote, without parameters of its own.
+    fn names_procedure(&mut self, scope: ScopeId, e: &ast::Expr) -> bool {
+        let b = match &e.kind {
+            ast::ExprKind::Name(id) => self.lookup(scope, &id.name).map(|(b, _)| b),
+            ast::ExprKind::Dot { obj, attr } => match self.expr(scope, obj).map(|o| o.ty) {
+                Ok(Ty::Ref(Some(c))) => self.lookup_attr(c, &attr.name, Some(scope)),
+                _ => None,
+            },
+            _ => None,
+        };
+        match b {
+            Some(Binding::Proc(p)) => self.hir.procs[p].external.is_none(),
+            Some(Binding::Virtual(_)) => true,
+            Some(Binding::Var(v)) => matches!(self.hir.vars[v].ty, Ty::Proc(s) if !self.hir.sigs[s].switch),
+            _ => false,
+        }
+    }
+
     /// A name, possibly with actual parameters.
     fn name(&mut self, scope: ScopeId, id: &ast::Ident, args: &[ast::Expr], span: Span) -> CResult<Expr> {
         let Some((b, found)) = self.lookup(scope, &id.name) else {
@@ -2098,8 +2166,12 @@ impl Checker<'_> {
         match b {
             Binding::Var(v) if matches!(self.hir.vars[v].ty, Ty::Proc(_)) => {
                 let Ty::Proc(sig) = self.hir.vars[v].ty else { unreachable!() };
-                let params = self.hir.sigs[sig].params.clone();
-                let args = self.args(scope, &params, args, span, &id.name)?;
+                let args = if self.hir.sigs[sig].open {
+                    self.open_args(scope, args)?
+                } else {
+                    let params = self.hir.sigs[sig].params.clone();
+                    self.args(scope, &params, args, span, &id.name)?
+                };
                 Ok(Self::mk(ExprKind::CallFormal { var: v, via, args }, self.hir.sigs[sig].result, span))
             }
             Binding::Var(v) if self.const_values.contains_key(&v) && args.is_empty() => {

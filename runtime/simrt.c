@@ -2436,6 +2436,600 @@ sim_closure_unbox (void *box)
   return *(sim_closure *) box;
 }
 
+/* ---- Procedures specified without parameters ------------------------- */
+
+enum arg_kind
+{
+  ARG_NONE,
+  ARG_NAME,
+  ARG_ARRAY,
+  ARG_PROC,
+  ARG_VALUE
+};
+
+/* A value of any type, as a thunk or a closure gives it.  */
+typedef union
+{
+  sim_int i;
+  sim_real r;
+  bool b;
+  sim_char c;
+  sim_text t;
+  void *p;
+} anyval;
+
+typedef struct
+{
+  sim_int kind;			/* enum arg_kind */
+  sim_int type;			/* enum sim_type */
+  const sim_class *q;
+  union
+  {
+    sim_name name;
+    sim_array *array;
+    sim_closure proc;
+    anyval value;
+  };
+} arg;
+
+typedef struct
+{
+  sim_int n;
+  arg a[];
+} args;
+
+#define NAME_FN(T, n) ((T (*) (void *, sim_int, T, void *)) (n).fn)
+#define PROC_FN(T, c) ((T (*) (void *, void *)) (c).fn)
+
+void *
+sim_args_new (sim_int n)
+{
+  args *x = sim_gc_alloc (sizeof (args) + n * sizeof (arg), SIM_GC_WORDS, NULL);
+  x->n = n;
+  return x;
+}
+
+static arg *
+arg_at (void *x, sim_int k)
+{
+  return &((args *) x)->a[k];
+}
+
+void
+sim_args_name (void *x, sim_int k, sim_int type, const sim_class *q, sim_name n)
+{
+  *arg_at (x, k) = (arg) { .kind = ARG_NAME, .type = type, .q = q, .name = n };
+}
+
+void
+sim_args_array (void *x, sim_int k, sim_int type, const sim_class *q, sim_array *a)
+{
+  *arg_at (x, k) = (arg) { .kind = ARG_ARRAY, .type = type, .q = q, .array = a };
+}
+
+void
+sim_args_proc (void *x, sim_int k, sim_int type, const sim_class *q, sim_closure c)
+{
+  *arg_at (x, k) = (arg) { .kind = ARG_PROC, .type = type, .q = q, .proc = c };
+}
+
+#define PUT(T, suffix, code, field)					\
+  void									\
+  sim_args_put_##suffix (void *x, sim_int k, T v)			\
+  {									\
+    *arg_at (x, k) = (arg) { .kind = ARG_VALUE, .type = code, .value.field = v }; \
+  }
+PUT (sim_int, int, SIM_T_INT, i)
+PUT (sim_real, real, SIM_T_REAL, r)
+PUT (bool, bool, SIM_T_BOOL, b)
+PUT (sim_char, char, SIM_T_CHAR, c)
+PUT (sim_text, text, SIM_T_TEXT, t)
+#undef PUT
+
+void
+sim_args_put_ref (void *x, sim_int k, const sim_class *q, void *v)
+{
+  *arg_at (x, k) = (arg) { .kind = ARG_VALUE, .type = SIM_T_REF, .q = q, .value.p = v };
+}
+
+void
+sim_args_count (void *x, sim_int n)
+{
+  sim_int given = ((args *) x)->n;
+  if (given != n)
+    sim_error ("a procedure taking %" PRId64 " parameter(s) is called "
+	       "with %" PRId64, n, given);
+}
+
+static const char *
+type_name (sim_int type, const sim_class *q)
+{
+  switch (type)
+    {
+    case SIM_T_INT:
+      return "integer";
+    case SIM_T_REAL:
+      return "real";
+    case SIM_T_BOOL:
+      return "Boolean";
+    case SIM_T_CHAR:
+      return "character";
+    case SIM_T_TEXT:
+      return "text";
+    case SIM_T_REF:
+      return q ? q->name : "ref";
+    default:
+      return "no type";
+    }
+}
+
+static const char *
+kind_name (sim_int kind)
+{
+  switch (kind)
+    {
+    case ARG_ARRAY:
+      return "an array";
+    case ARG_PROC:
+      return "a procedure";
+    default:
+      return "a value";
+    }
+}
+
+static _Noreturn void
+mismatch (sim_int k, const char *given, const char *want)
+{
+  sim_error ("parameter %" PRId64 " of a formal procedure is %s, where "
+	     "%s is specified", k + 1, given, want);
+}
+
+static _Noreturn void
+wrong_kind (sim_int k, const arg *a, const char *want)
+{
+  mismatch (k, kind_name (a->kind), want);
+}
+
+static _Noreturn void
+wrong_type (sim_int k, const arg *a, sim_int type, const sim_class *q)
+{
+  char given[200], want[200];
+  snprintf (given, sizeof given, "of type %s", type_name (a->type, a->q));
+  snprintf (want, sizeof want, "type %s", type_name (type, q));
+  mismatch (k, given, want);
+}
+
+/* Whether class a is b or has it in its prefix chain; NULL, none's
+   type, is in every class.  */
+static bool
+class_in (const sim_class *a, const sim_class *b)
+{
+  return !a || (b && a->depth >= b->depth && a->chain[b->depth - 1] == b);
+}
+
+/* The value a procedure gives when called without parameters.  */
+static anyval
+call_proc (sim_closure c, sim_int type)
+{
+  anyval v = { 0 };
+  void *none = sim_args_new (0);
+  switch (type)
+    {
+    case SIM_T_INT:
+      v.i = PROC_FN (sim_int, c) (c.env, none);
+      break;
+    case SIM_T_REAL:
+      v.r = PROC_FN (sim_real, c) (c.env, none);
+      break;
+    case SIM_T_BOOL:
+      v.b = PROC_FN (bool, c) (c.env, none);
+      break;
+    case SIM_T_CHAR:
+      v.c = PROC_FN (sim_char, c) (c.env, none);
+      break;
+    case SIM_T_TEXT:
+      v.t = PROC_FN (sim_text, c) (c.env, none);
+      break;
+    case SIM_T_REF:
+      v.p = PROC_FN (void *, c) (c.env, none);
+      break;
+    default:
+      PROC_FN (void, c) (c.env, none);
+    }
+  return v;
+}
+
+/* The value of a name parameter of type `type`: operation 0 of its thunk.  */
+static anyval
+get_name (sim_name n, sim_int type)
+{
+  anyval v = { 0 };
+  switch (type)
+    {
+    case SIM_T_INT:
+      v.i = NAME_FN (sim_int, n) (n.env, 0, 0, NULL);
+      break;
+    case SIM_T_REAL:
+      v.r = NAME_FN (sim_real, n) (n.env, 0, 0, NULL);
+      break;
+    case SIM_T_BOOL:
+      v.b = NAME_FN (bool, n) (n.env, 0, false, NULL);
+      break;
+    case SIM_T_CHAR:
+      v.c = NAME_FN (sim_char, n) (n.env, 0, 0, NULL);
+      break;
+    case SIM_T_TEXT:
+      v.t = NAME_FN (sim_text, n) (n.env, 0, SIM_NOTEXT, NULL);
+      break;
+    case SIM_T_REF:
+      v.p = NAME_FN (void *, n) (n.env, 0, NULL, NULL);
+      break;
+    }
+  return v;
+}
+
+/* The value of parameter k for a formal of the type given, converted to
+   it: an integer and a real each to the other, a reference checked to be
+   in the qualification.  */
+static anyval
+get_value (void *x, sim_int k, sim_int type, const sim_class *q)
+{
+  arg *a = arg_at (x, k);
+  anyval v;
+  switch (a->kind)
+    {
+    case ARG_NAME:
+      v = get_name (a->name, a->type);
+      break;
+    case ARG_PROC:
+      if (a->type == SIM_T_VOID)
+	wrong_kind (k, a, "a value");
+      v = call_proc (a->proc, a->type);
+      break;
+    case ARG_VALUE:
+      v = a->value;
+      break;
+    default:
+      wrong_kind (k, a, "a value");
+    }
+  if (a->type == type)
+    {
+      if (type == SIM_T_REF)
+	sim_qua (v.p, q);
+      return v;
+    }
+  if (a->type == SIM_T_INT && type == SIM_T_REAL)
+    return (anyval) { .r = (sim_real) v.i };
+  if (a->type == SIM_T_REAL && type == SIM_T_INT)
+    return (anyval) { .i = sim_round (v.r) };
+  wrong_type (k, a, type, q);
+}
+
+sim_int
+sim_args_get_int (void *x, sim_int k)
+{
+  return get_value (x, k, SIM_T_INT, NULL).i;
+}
+
+sim_real
+sim_args_get_real (void *x, sim_int k)
+{
+  return get_value (x, k, SIM_T_REAL, NULL).r;
+}
+
+bool
+sim_args_get_bool (void *x, sim_int k)
+{
+  return get_value (x, k, SIM_T_BOOL, NULL).b;
+}
+
+sim_char
+sim_args_get_char (void *x, sim_int k)
+{
+  return get_value (x, k, SIM_T_CHAR, NULL).c;
+}
+
+sim_text
+sim_args_get_text (void *x, sim_int k)
+{
+  return get_value (x, k, SIM_T_TEXT, NULL).t;
+}
+
+void *
+sim_args_get_ref (void *x, sim_int k, const sim_class *q)
+{
+  return get_value (x, k, SIM_T_REF, q).p;
+}
+
+/* Thunks the runtime makes, each with a box as environment.  */
+
+/* A procedure called for its value; it cannot be assigned to.  */
+static const uint32_t proc_box_refs[] = { offsetof (sim_closure, env), SIM_REFS_END };
+
+#define PROC_THUNK(T, suffix, code)				\
+  static T							\
+  proc_thunk_##suffix (void *env, sim_int op, T v, void *loc)	\
+  {								\
+    (void) loc;							\
+    if (op == 0)						\
+      return PROC_FN (T, *(sim_closure *) env) (((sim_closure *) env)->env, sim_args_new (0)); \
+    if (op != 3)						\
+      sim_name_assign_error ();					\
+    return v;							\
+  }
+PROC_THUNK (sim_int, int, SIM_T_INT)
+PROC_THUNK (sim_real, real, SIM_T_REAL)
+PROC_THUNK (bool, bool, SIM_T_BOOL)
+PROC_THUNK (sim_char, char, SIM_T_CHAR)
+PROC_THUNK (sim_text, text, SIM_T_TEXT)
+PROC_THUNK (void *, ref, SIM_T_REF)
+#undef PROC_THUNK
+
+/* A value, a variable of its own.  */
+static const uint32_t value_box_refs[] = { offsetof (anyval, p), SIM_REFS_END };
+static const uint32_t text_box_refs[] = { offsetof (anyval, t.obj), SIM_REFS_END };
+
+#define VALUE_THUNK(T, field)					\
+  static T							\
+  value_thunk_##field (void *env, sim_int op, T v, void *loc)	\
+  {								\
+    (void) loc;							\
+    anyval *b = env;						\
+    if (op == 0)						\
+      return b->field;						\
+    if (op == 1)						\
+      b->field = v;						\
+    return v;							\
+  }
+VALUE_THUNK (sim_int, i)
+VALUE_THUNK (sim_real, r)
+VALUE_THUNK (bool, b)
+VALUE_THUNK (sim_char, c)
+VALUE_THUNK (void *, p)
+#undef VALUE_THUNK
+
+static sim_text
+value_thunk_t (void *env, sim_int op, sim_text v, void *loc)
+{
+  (void) loc;
+  anyval *b = env;
+  if (op == 0)
+    return b->t;
+  if (op == 1)
+    b->t = v;
+  else if (op == 2)
+    sim_textassign (b->t, v);
+  return v;
+}
+
+/* A name parameter of another type: an integer one as a real or the other
+   way round, or a reference one of another qualification, whose values
+   are checked to be in the qualification of the side they go to.  */
+typedef struct
+{
+  sim_name n;
+  const sim_class *from;	/* the actual parameter's */
+  const sim_class *to;		/* the formal's */
+} conv_box;
+
+static const uint32_t conv_box_refs[] = { offsetof (conv_box, n.env), SIM_REFS_END };
+
+static sim_real
+conv_thunk_real (void *env, sim_int op, sim_real v, void *loc)
+{
+  conv_box *b = env;
+  if (op == 0)
+    return (sim_real) NAME_FN (sim_int, b->n) (b->n.env, 0, 0, NULL);
+  NAME_FN (sim_int, b->n) (b->n.env, op, op == 3 ? 0 : sim_round (v), loc);
+  return v;
+}
+
+static sim_int
+conv_thunk_int (void *env, sim_int op, sim_int v, void *loc)
+{
+  conv_box *b = env;
+  if (op == 0)
+    return sim_round (NAME_FN (sim_real, b->n) (b->n.env, 0, 0, NULL));
+  NAME_FN (sim_real, b->n) (b->n.env, op, (sim_real) v, loc);
+  return v;
+}
+
+static void *
+conv_thunk_ref (void *env, sim_int op, void *v, void *loc)
+{
+  conv_box *b = env;
+  if (op == 0)
+    {
+      void *r = NAME_FN (void *, b->n) (b->n.env, 0, NULL, NULL);
+      return b->to ? sim_qua (r, b->to) : r;
+    }
+  if (op == 1 && b->from)
+    sim_qua (v, b->from);
+  NAME_FN (void *, b->n) (b->n.env, op, v, loc);
+  return v;
+}
+
+static sim_name
+make_name (void (*fn) (void), size_t size, const uint32_t *refs, const void *box)
+{
+  void *b = sim_alloc (size, refs);
+  memcpy (b, box, size);
+  return (sim_name) { fn, b };
+}
+
+sim_name
+sim_args_get_name (void *x, sim_int k, sim_int type, const sim_class *q)
+{
+  arg *a = arg_at (x, k);
+  sim_name n;
+  switch (a->kind)
+    {
+    case ARG_NAME:
+      n = a->name;
+      break;
+    case ARG_PROC:
+      {
+	void (*fn) (void);
+	switch (a->type)
+	  {
+	  case SIM_T_INT:
+	    fn = (void (*) (void)) proc_thunk_int;
+	    break;
+	  case SIM_T_REAL:
+	    fn = (void (*) (void)) proc_thunk_real;
+	    break;
+	  case SIM_T_BOOL:
+	    fn = (void (*) (void)) proc_thunk_bool;
+	    break;
+	  case SIM_T_CHAR:
+	    fn = (void (*) (void)) proc_thunk_char;
+	    break;
+	  case SIM_T_TEXT:
+	    fn = (void (*) (void)) proc_thunk_text;
+	    break;
+	  case SIM_T_REF:
+	    fn = (void (*) (void)) proc_thunk_ref;
+	    break;
+	  default:
+	    wrong_kind (k, a, "a value");
+	  }
+	n = make_name (fn, sizeof a->proc, proc_box_refs, &a->proc);
+	break;
+      }
+    case ARG_VALUE:
+      {
+	void (*fn) (void);
+	const uint32_t *refs = NULL;
+	switch (a->type)
+	  {
+	  case SIM_T_INT:
+	    fn = (void (*) (void)) value_thunk_i;
+	    break;
+	  case SIM_T_REAL:
+	    fn = (void (*) (void)) value_thunk_r;
+	    break;
+	  case SIM_T_BOOL:
+	    fn = (void (*) (void)) value_thunk_b;
+	    break;
+	  case SIM_T_CHAR:
+	    fn = (void (*) (void)) value_thunk_c;
+	    break;
+	  case SIM_T_TEXT:
+	    fn = (void (*) (void)) value_thunk_t;
+	    refs = text_box_refs;
+	    break;
+	  default:
+	    fn = (void (*) (void)) value_thunk_p;
+	    refs = value_box_refs;
+	  }
+	n = make_name (fn, sizeof a->value, refs, &a->value);
+	break;
+      }
+    default:
+      wrong_kind (k, a, "a value");
+    }
+  if (a->type == type)
+    {
+      if (type != SIM_T_REF || a->q == q)
+	return n;
+      conv_box b = { n, a->q, q };
+      return make_name ((void (*) (void)) conv_thunk_ref, sizeof b, conv_box_refs, &b);
+    }
+  conv_box b = { n, NULL, NULL };
+  if (a->type == SIM_T_INT && type == SIM_T_REAL)
+    return make_name ((void (*) (void)) conv_thunk_real, sizeof b, conv_box_refs, &b);
+  if (a->type == SIM_T_REAL && type == SIM_T_INT)
+    return make_name ((void (*) (void)) conv_thunk_int, sizeof b, conv_box_refs, &b);
+  wrong_type (k, a, type, q);
+}
+
+sim_array *
+sim_args_get_array (void *x, sim_int k, sim_int type, const sim_class *q)
+{
+  arg *a = arg_at (x, k);
+  if (a->kind != ARG_ARRAY)
+    wrong_kind (k, a, "an array");
+  if (a->type != type || a->q != q)
+    {
+      char given[200], want[200];
+      snprintf (given, sizeof given, "%s array", type_name (a->type, a->q));
+      snprintf (want, sizeof want, "%s array", type_name (type, q));
+      mismatch (k, given, want);
+    }
+  return a->array;
+}
+
+/* An array for a formal array called by name.  */
+sim_name
+sim_args_get_array_name (void *x, sim_int k, sim_int type, const sim_class *q)
+{
+  anyval v = { .p = sim_args_get_array (x, k, type, q) };
+  return make_name ((void (*) (void)) value_thunk_p, sizeof v, value_box_refs, &v);
+}
+
+/* A typed procedure standing for an untyped one: called for its effect.  */
+#define DROP(T, suffix)						\
+  static void							\
+  drop_##suffix (void *env, void *x)				\
+  {								\
+    sim_closure c = sim_closure_unbox (env);			\
+    PROC_FN (T, c) (c.env, x);					\
+  }
+DROP (sim_int, int)
+DROP (sim_real, real)
+DROP (bool, bool)
+DROP (sim_char, char)
+DROP (sim_text, text)
+DROP (void *, ref)
+#undef DROP
+
+sim_closure
+sim_args_get_proc (void *x, sim_int k, sim_int type, const sim_class *q)
+{
+  arg *a = arg_at (x, k);
+  if (a->kind != ARG_PROC)
+    wrong_kind (k, a, "a procedure");
+  if (a->type == type && (type != SIM_T_REF || class_in (a->q, q)))
+    return a->proc;
+  if (type != SIM_T_VOID)
+    {
+      char given[200], want[200];
+      snprintf (given, sizeof given, "a procedure of type %s", type_name (a->type, a->q));
+      snprintf (want, sizeof want, "type %s", type_name (type, q));
+      mismatch (k, given, want);
+    }
+  void (*fn) (void);
+  switch (a->type)
+    {
+    case SIM_T_INT:
+      fn = (void (*) (void)) drop_int;
+      break;
+    case SIM_T_REAL:
+      fn = (void (*) (void)) drop_real;
+      break;
+    case SIM_T_BOOL:
+      fn = (void (*) (void)) drop_bool;
+      break;
+    case SIM_T_CHAR:
+      fn = (void (*) (void)) drop_char;
+      break;
+    case SIM_T_TEXT:
+      fn = (void (*) (void)) drop_text;
+      break;
+    default:
+      fn = (void (*) (void)) drop_ref;
+    }
+  return (sim_closure) { fn, sim_closure_box (a->proc) };
+}
+
+void
+sim_args_unsupported (void *x, sim_int k)
+{
+  (void) x;
+  sim_error ("parameter %" PRId64 " of a formal procedure is of a kind "
+	     "that cannot be passed without an is clause", k + 1);
+}
+
 /* ---- The command line ------------------------------------------------- */
 
 static int main_argc;
