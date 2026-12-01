@@ -122,12 +122,12 @@ typedef struct
   sim_textobj *obj;		/* NULL for notext */
   uint32_t start;		/* offset of the first character in obj */
   uint32_t length;
-  uint32_t pos;			/* one-based, as in Simula */
+  uint32_t off;			/* pos - 1, so that zeroed memory is notext */
 } sim_text;
 
 #define SIM_TEXTOBJ(s, n) { (n), true, (sim_char *) (s) }
-#define SIM_TEXT(o) ((sim_text) { &(o), 0, (o).size, 1 })
-#define SIM_NOTEXT ((sim_text) { NULL, 0, 0, 1 })
+#define SIM_TEXT(o) ((sim_text) { &(o), 0, (o).size, 0 })
+#define SIM_NOTEXT ((sim_text) { NULL, 0, 0, 0 })
 
 sim_text sim_blanks (sim_int n);
 sim_text sim_copy (sim_text t);

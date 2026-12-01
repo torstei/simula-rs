@@ -183,7 +183,7 @@ struct Types {
     object_ptr: *mut gcc_jit_type,
     /// sim_textobj: size, konst, chars.
     textobj: RtStruct,
-    /// sim_text: obj, start, length, pos.
+    /// sim_text: obj, start, length, off.
     text: RtStruct,
     text_ptr: *mut gcc_jit_type,
     /// sim_label: frame, index.
@@ -249,7 +249,7 @@ impl<'a> Gen<'a> {
         let textobj = mk("sim_textobj", &[("size", u32_), ("konst", bool_), ("chars", u8_ptr)]);
         let text = mk(
             "sim_text",
-            &[("obj", gcc_jit_type_get_pointer(textobj.t)), ("start", u32_), ("length", u32_), ("pos", u32_)],
+            &[("obj", gcc_jit_type_get_pointer(textobj.t)), ("start", u32_), ("length", u32_), ("off", u32_)],
         );
         let text_ptr = gcc_jit_type_get_pointer(text.t);
         let label = mk("sim_label", &[("frame", void_ptr), ("index", cint)]);
@@ -670,7 +670,7 @@ impl<'a> Gen<'a> {
                     self.addr(obj),
                     self.int(self.ty.u32_, 0),
                     self.int(self.ty.u32_, t.len() as i64),
-                    self.int(self.ty.u32_, 1),
+                    self.int(self.ty.u32_, 0),
                 ],
             );
             gcc_jit_global_set_initializer_rvalue(val, init);
@@ -683,7 +683,7 @@ impl<'a> Gen<'a> {
                 gcc_jit_context_null(self.ctx, gcc_jit_type_get_pointer(self.ty.textobj.t)),
                 self.int(self.ty.u32_, 0),
                 self.int(self.ty.u32_, 0),
-                self.int(self.ty.u32_, 1),
+                self.int(self.ty.u32_, 0),
             ],
         );
         gcc_jit_global_set_initializer_rvalue(notext, init);

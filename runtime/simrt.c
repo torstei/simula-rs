@@ -280,7 +280,7 @@ new_text (sim_int n)
   obj->size = n;
   obj->konst = false;
   obj->chars = (sim_char *) (obj + 1);
-  return (sim_text) { obj, 0, (uint32_t) n, 1 };
+  return (sim_text) { obj, 0, (uint32_t) n, 0 };
 }
 
 static sim_char *
@@ -370,7 +370,7 @@ sim_upcase (sim_text t)
       if (c >= 'a' && c <= 'z')
 	chars (t)[i] = c - 'a' + 'A';
     }
-  t.pos = 1;
+  t.off = 0;
   return t;
 }
 
@@ -383,14 +383,14 @@ sim_lowcase (sim_text t)
       if (c >= 'A' && c <= 'Z')
 	chars (t)[i] = c - 'A' + 'a';
     }
-  t.pos = 1;
+  t.off = 0;
   return t;
 }
 
 sim_int sim_t_length (sim_text t) { return t.length; }
-sim_int sim_t_pos (sim_text t) { return t.pos; }
+sim_int sim_t_pos (sim_text t) { return t.off + 1; }
 sim_int sim_t_start (sim_text t) { return t.start + 1; }
-bool sim_t_more (sim_text t) { return t.pos <= t.length; }
+bool sim_t_more (sim_text t) { return t.off < t.length; }
 bool sim_t_constant (sim_text t) { return !t.obj || t.obj->konst; }
 
 sim_text
@@ -398,7 +398,7 @@ sim_t_main (sim_text t)
 {
   if (!t.obj)
     return SIM_NOTEXT;
-  return (sim_text) { t.obj, 0, t.obj->size, 1 };
+  return (sim_text) { t.obj, 0, t.obj->size, 0 };
 }
 
 sim_text
@@ -409,7 +409,7 @@ sim_t_sub (sim_text t, sim_int i, sim_int n)
 	       (long long) i, (long long) n, t.length);
   if (n == 0)
     return SIM_NOTEXT;
-  return (sim_text) { t.obj, t.start + (uint32_t) i - 1, (uint32_t) n, 1 };
+  return (sim_text) { t.obj, t.start + (uint32_t) i - 1, (uint32_t) n, 0 };
 }
 
 sim_text
@@ -420,30 +420,30 @@ sim_t_strip (sim_text t)
     n--;
   if (n == 0)
     return SIM_NOTEXT;
-  return (sim_text) { t.obj, t.start, n, 1 };
+  return (sim_text) { t.obj, t.start, n, 0 };
 }
 
 void
 sim_t_setpos (sim_text *t, sim_int i)
 {
-  t->pos = (i < 1 || i > (sim_int) t->length + 1) ? t->length + 1 : (uint32_t) i;
+  t->off = (i < 1 || i > (sim_int) t->length + 1) ? t->length : (uint32_t) i - 1;
 }
 
 sim_char
 sim_t_getchar (sim_text *t)
 {
-  if (t->pos > t->length)
+  if (t->off >= t->length)
     sim_error ("getchar: pos is past the end of the text");
-  return chars (*t)[t->pos++ - 1];
+  return chars (*t)[t->off++];
 }
 
 void
 sim_t_putchar (sim_text *t, sim_char c)
 {
   writable (t, "putchar");
-  if (t->pos > t->length)
+  if (t->off >= t->length)
     sim_error ("putchar: pos is past the end of the text");
-  chars (*t)[t->pos++ - 1] = c;
+  chars (*t)[t->off++] = c;
 }
 
 /* Right-justifies s in t, or fills t with asterisks if it does not fit, as
@@ -463,7 +463,7 @@ put_right (sim_text *t, const char *s, const char *who)
       sim_warning ("%s: text object too short", who);
       memset (chars (*t), '*', t->length);
     }
-  t->pos = t->length + 1;
+  t->off = t->length;
 }
 
 static void
@@ -714,7 +714,7 @@ sim_t_getfrac (sim_text *t)
   sim_int v = 0;
   if (!scan_frac (chars (*t), t->length, &i, &v, "getfrac"))
     sim_error ("getfrac: no grouped item found");
-  t->pos = i + 1;
+  t->off = i;
   return v;
 }
 
@@ -725,7 +725,7 @@ sim_t_getint (sim_text *t)
   sim_int v = 0;
   if (!scan_number (chars (*t), t->length, &i, false, &v, NULL))
     sim_error ("getint: no integer item found");
-  t->pos = i + 1;
+  t->off = i;
   return v;
 }
 
@@ -736,7 +736,7 @@ sim_t_getreal (sim_text *t)
   sim_real v = 0;
   if (!scan_number (chars (*t), t->length, &i, true, NULL, &v))
     sim_error ("getreal: no real item found");
-  t->pos = i + 1;
+  t->off = i;
   return v;
 }
 
@@ -1032,7 +1032,7 @@ direct_inimage (sim_file *f, sim_text *img)
   check_length (f, img, "inimage");
   if (f->writeonly)
     sim_error ("inimage: the file is writeonly");
-  img->pos = 1;
+  img->off = 0;
   f->endfile = f->loc > direct_lastloc (f);
   if (f->endfile)
     {
@@ -1053,7 +1053,7 @@ direct_inimage (sim_file *f, sim_text *img)
       if (end != '\n')
 	{
 	  memset (c, 0, img->length);
-	  img->pos = img->length + 1;
+	  img->off = img->length;
 	}
     }
   f->loc++;
@@ -1070,7 +1070,7 @@ direct_outimage (sim_file *f, sim_text *img)
     sim_error ("outimage: %s", strerror (errno));
   f->loc++;
   memset (chars (*img), ' ', img->length);
-  img->pos = 1;
+  img->off = 0;
 }
 
 void
@@ -1358,14 +1358,14 @@ sim_file_outimage (sim_text *img, sim_int h)
     n--;
   put_line (f, c, n);
   memset (c, ' ', img->length);
-  img->pos = 1;
+  img->off = 0;
 }
 
 void
 sim_file_outrecord (sim_text *img, sim_int h)
 {
-  put_line (file_of (h, "outrecord"), chars (*img), img->pos - 1);
-  img->pos = 1;
+  put_line (file_of (h, "outrecord"), chars (*img), img->off);
+  img->off = 0;
 }
 
 /* The image up to the position, without ending the line.  */
@@ -1374,24 +1374,24 @@ sim_file_breakoutimage (sim_text *img, sim_int h)
 {
   sim_file *f = file_of (h, "breakoutimage");
   sim_char *c = chars (*img);
-  fwrite (c, 1, img->pos - 1, f->fp);
+  fwrite (c, 1, img->off, f->fp);
   fflush (f->fp);
   memset (c, ' ', img->length);
-  img->pos = 1;
+  img->off = 0;
 }
 
 void
 sim_file_outchar (sim_text *img, sim_int h, sim_char c)
 {
-  if (img->pos > img->length)
+  if (img->off >= img->length)
     sim_file_outimage (img, h);
-  chars (*img)[img->pos++ - 1] = c;
+  chars (*img)[img->off++] = c;
 }
 
 void
 sim_file_outtext (sim_text *img, sim_int h, sim_text t)
 {
-  if (img->pos > 1 && t.length > img->length - img->pos + 1)
+  if (img->off > 0 && t.length > img->length - img->off)
     sim_file_outimage (img, h);
   for (uint32_t i = 0; i < t.length; i++)
     sim_file_outchar (img, h, chars (t)[i]);
@@ -1407,9 +1407,9 @@ out_field (sim_text *img, sim_int h, const char *s, sim_int w, const char *who)
   sim_char *f;
   if (width > img->length)
     sim_error ("%s: field width %lld is wider than the image", who, (long long) width);
-  if (img->pos + width - 1 > img->length)
+  if (img->off + width > img->length)
     sim_file_outimage (img, h);
-  f = chars (*img) + img->pos - 1;
+  f = chars (*img) + img->off;
   if (l > width)
     {
       sim_warning ("%s: text object too short", who);
@@ -1425,7 +1425,7 @@ out_field (sim_text *img, sim_int h, const char *s, sim_int w, const char *who)
       memcpy (f, s, l);
       memset (f + l, ' ', width - l);
     }
-  img->pos += width;
+  img->off += width;
 }
 
 void
@@ -1480,7 +1480,7 @@ sim_file_inimage (sim_text *img, sim_int h)
   if (f->endfile)
     sim_error ("inimage: end of file");
   memset (c, ' ', img->length);
-  img->pos = 1;
+  img->off = 0;
   ch = getc (f->fp);
   if (ch == EOF)
     {
@@ -1507,12 +1507,12 @@ sim_file_endfile (sim_int h)
 sim_char
 sim_file_inchar (sim_text *img, sim_int h)
 {
-  if (img->pos > img->length)
+  if (img->off >= img->length)
     sim_file_inimage (img, h);
   /* A directfile's images not written are skipped.  */
-  while (img->pos > img->length && img->length > 0 && file_of (h, "inchar")->kind == SIM_DIRECTFILE)
+  while (img->off >= img->length && img->length > 0 && file_of (h, "inchar")->kind == SIM_DIRECTFILE)
     sim_file_inimage (img, h);
-  return chars (*img)[img->pos++ - 1];
+  return chars (*img)[img->off++];
 }
 
 bool
@@ -1523,10 +1523,10 @@ sim_file_lastitem (sim_text *img, sim_int h)
     {
       if (f->endfile)
 	return true;
-      if (img->pos > img->length)
+      if (img->off >= img->length)
 	sim_file_inimage (img, h);
-      else if (chars (*img)[img->pos - 1] == ' ' || chars (*img)[img->pos - 1] == '\t')
-	img->pos++;
+      else if (chars (*img)[img->off] == ' ' || chars (*img)[img->off] == '\t')
+	img->off++;
       else
 	return f->endfile;
     }
@@ -1538,10 +1538,10 @@ in_number (sim_text *img, sim_int h, bool real, sim_int *iv, sim_real *rv, const
   uint32_t i;
   if (sim_file_lastitem (img, h))
     sim_error ("%s: end of file", who);
-  i = img->pos - 1;
+  i = img->off;
   if (!scan_number (chars (*img), img->length, &i, real, iv, rv))
     sim_error ("%s: no number item found", who);
-  img->pos = i + 1;
+  img->off = i;
 }
 
 sim_int
@@ -1567,10 +1567,10 @@ sim_file_infrac (sim_text *img, sim_int h)
   sim_int v = 0;
   if (sim_file_lastitem (img, h))
     sim_error ("infrac: end of file");
-  i = img->pos - 1;
+  i = img->off;
   if (!scan_frac (chars (*img), img->length, &i, &v, "infrac"))
     sim_error ("infrac: no grouped item found");
-  img->pos = i + 1;
+  img->off = i;
   return v;
 }
 
@@ -1590,9 +1590,9 @@ sim_file_inrecord (sim_text *img, sim_int h)
   if (ch == EOF)
     {
       f->endfile = true;
-      img->pos = 1;
+      img->off = 0;
       if (img->length)
-	c[img->pos++ - 1] = 25;
+	c[img->off++] = 25;
       return false;
     }
   while (ch != EOF && ch != '\n')
@@ -1600,13 +1600,13 @@ sim_file_inrecord (sim_text *img, sim_int h)
       if (n == img->length)
 	{
 	  ungetc (ch, f->fp);
-	  img->pos = n + 1;
+	  img->off = n;
 	  return true;
 	}
       c[n++] = ch;
       ch = getc (f->fp);
     }
-  img->pos = n + 1;
+  img->off = n;
   return false;
 }
 

@@ -1,0 +1,38 @@
+begin
+   class K; begin text a; end;
+   text array ta(1:2);
+   text g;
+   ref(K) obj;
+
+   procedure show(t); text t;
+   begin
+      outint(t.pos, 2); outint(t.length, 2);
+      outtext(if t.more then " more" else " none");
+      outtext(if t == notext then " notext" else " text");
+      outimage;
+   end;
+
+   procedure p;
+   begin
+      text l;
+      show(l);
+      show(g);
+   end;
+
+   procedure q;
+   begin
+      text r;
+      procedure inside; show(r);
+      inside;
+   end;
+
+   ! a text variable is initially notext wherever it is held;
+   obj :- new K;
+   show(obj.a);
+   show(ta(1));
+   show(g);
+   p;
+   q;
+   show(notext);
+   show("");
+end
