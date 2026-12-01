@@ -1,0 +1,9 @@
+! error on line 8: 'who' is protected in class a;
+begin
+   class A; protected who; virtual: procedure who;
+   begin procedure who; ; end;
+   A class B;
+   begin procedure who; ; end;
+   ref(B) x;
+   x :- new B; x.who;
+end
