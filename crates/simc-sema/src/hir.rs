@@ -459,7 +459,8 @@ pub enum ExprKind {
     /// Operands are converted to a common type; for relations `ty` is
     /// `Bool` and the operand type is the operands' own.
     Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
-    /// Converts to `ty`: integer to real, or real to integer by rounding.
+    /// Converts to `ty`: integer to real, real to integer by rounding, or a
+    /// text variable to its value.
     Convert(Box<Expr>),
     /// `new class(args)`; the environment is found through `via`.
     New { class: ClassId, via: ScopeId, args: Vec<Expr> },

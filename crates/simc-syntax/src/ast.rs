@@ -262,4 +262,6 @@ pub enum ExprKind {
     Unary { op: UnOp, expr: Box<Expr> },
     Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
     If { cond: Box<Expr>, then: Box<Expr>, els: Box<Expr> },
+    /// `(e)`, kept because a parenthesised text variable is a value (3.7).
+    Paren(Box<Expr>),
 }

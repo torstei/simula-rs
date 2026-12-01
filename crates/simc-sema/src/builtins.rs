@@ -168,7 +168,6 @@ impl Builtin {
             "error" => Error,
             "lowerbound" => LowerBound,
             "upperbound" => UpperBound,
-            "detach" => Detach,
             "argc" => Argc,
             "argv" => Argv,
             "sysenv__argument" => SysEnvArgument,

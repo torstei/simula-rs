@@ -74,7 +74,9 @@ struct Lowerer<'h> {
     var_field: HashMap<VarId, usize>,
     proc_func: Vec<FuncId>,
     switch_func: Vec<FuncId>,
-    text_pool: HashMap<Vec<u8>, usize>,
+    /// The constant of each occurrence of a string, by its position, since
+    /// different occurrences reference different text frames (3.7).
+    text_pool: HashMap<(u32, u32, Vec<u8>), usize>,
     /// Index of each label reached by unwinding, among those of its unit.
     label_index: HashMap<hir::LabelId, u32>,
     /// Units with an unwind point: those with labels in `label_index`.
@@ -181,6 +183,20 @@ impl Fx {
         self.emit(Stmt::Assign(Place::Local(t), v));
         Value::use_local(t)
     }
+}
+
+/// The left part of an assignment, evaluated before the right part (4.1).
+enum Dest {
+    /// Evaluated when stored into, since nothing evaluated in between can
+    /// change it.
+    Late,
+    /// The address of the variable, a `void *`.
+    Addr(Value),
+    /// A name parameter, located by its thunk in what this `void **`
+    /// points to; null when not located.
+    Name(Value),
+    /// A text expression, for a text value assignment, in a local.
+    Text(LocalId),
 }
 
 fn rt(name: &'static str, args: Vec<Value>) -> Value {
@@ -540,13 +556,14 @@ impl<'h> Lowerer<'h> {
         }
     }
 
-    fn text_const(&mut self, t: &[u8]) -> usize {
-        if let Some(&i) = self.text_pool.get(t) {
+    fn text_const(&mut self, t: &[u8], at: simc_syntax::Span) -> usize {
+        let key = (at.lo, at.hi, t.to_vec());
+        if let Some(&i) = self.text_pool.get(&key) {
             return i;
         }
         let i = self.m.texts.len();
         self.m.texts.push(t.to_vec());
-        self.text_pool.insert(t.to_vec(), i);
+        self.text_pool.insert(key, i);
         i
     }
 
@@ -1199,21 +1216,39 @@ impl<'h> Lowerer<'h> {
 
     /// Stores `v` (of HIR type `from`) into `target`.
     fn store(&mut self, fx: &mut Fx, target: &hir::Expr, op: AssignOp, v: Value, from: hir::Ty) {
+        self.store_dest(fx, target, &Dest::Late, op, v, from);
+    }
+
+    /// Stores `v` (of HIR type `from`) into `target`, evaluated beforehand
+    /// as `dest`.
+    fn store_dest(&mut self, fx: &mut Fx, target: &hir::Expr, dest: &Dest, op: AssignOp, v: Value, from: hir::Ty) {
         if let hir::ExprKind::NameParam { var, via } = target.kind {
             let name = Value::Use(self.var_place(fx, var, via));
             let v = self.convert(v, from, target.ty);
             let code = if op == AssignOp::Value && target.ty == hir::Ty::Text { 2 } else { 1 };
-            let call = Value::CallName { name: Box::new(name), ty: self.sir_ty(target.ty), op: code, arg: Box::new(v) };
+            let loc = match dest {
+                Dest::Name(loc) => loc.clone(),
+                _ => Value::Null,
+            };
+            let ty = self.sir_ty(target.ty);
+            let call = Value::CallName { name: Box::new(name), ty, op: code, arg: Box::new(v), loc: Box::new(loc) };
             fx.emit(Stmt::Eval(call));
             return;
         }
-        if !matches!(target.kind, hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. }) {
-            // A text value assignment to a text expression.
-            let t = self.expr(fx, target);
-            fx.emit(Stmt::Eval(rt("sim_textassign", vec![t, v])));
-            return;
-        }
-        let p = self.place(fx, target);
+        let p = match dest {
+            Dest::Addr(a) => Place::Deref { ptr: Box::new(a.clone()), ty: self.sir_ty(target.ty) },
+            Dest::Text(t) => {
+                fx.emit(Stmt::Eval(rt("sim_textassign", vec![Value::use_local(*t), v])));
+                return;
+            }
+            _ if !matches!(target.kind, hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. }) => {
+                // A text value assignment to a text expression.
+                let t = self.expr(fx, target);
+                fx.emit(Stmt::Eval(rt("sim_textassign", vec![t, v])));
+                return;
+            }
+            _ => self.place(fx, target),
+        };
         let v = self.convert(v, from, target.ty);
         if op == AssignOp::Value && target.ty == hir::Ty::Text {
             fx.emit(Stmt::Eval(rt("sim_textassign", vec![Value::Use(p), v])));
@@ -1222,19 +1257,58 @@ impl<'h> Lowerer<'h> {
         }
     }
 
+    /// Evaluates the left part `target` ahead of the right part, if what is
+    /// evaluated in between has effects that could change it.
+    fn locate(&mut self, fx: &mut Fx, target: &hir::Expr, effects_between: bool) -> Dest {
+        if !effects_between {
+            return Dest::Late;
+        }
+        match target.kind {
+            hir::ExprKind::Var { .. } => Dest::Late,
+            hir::ExprKind::NameParam { var, via } => {
+                let slot = fx.temp(Ty::Opaque);
+                fx.emit(Stmt::Assign(Place::Local(slot), Value::Null));
+                let loc = Value::AddrOf(Place::Local(slot));
+                let name = Value::Use(self.var_place(fx, var, via));
+                let ty = self.sir_ty(target.ty);
+                let zero = self.zero(target.ty);
+                let call = Value::CallName { name: Box::new(name), ty, op: 3, arg: Box::new(zero), loc: Box::new(loc.clone()) };
+                fx.emit(Stmt::Eval(call));
+                Dest::Name(loc)
+            }
+            hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. } => {
+                let p = self.place(fx, target);
+                let slot = fx.temp(Ty::Opaque);
+                fx.emit(Stmt::Assign(Place::Local(slot), Value::Cast(Ty::Opaque, Box::new(Value::AddrOf(p)))));
+                Dest::Addr(Value::use_local(slot))
+            }
+            _ => {
+                let t = self.expr(fx, target);
+                let tmp = fx.temp(Ty::Text);
+                fx.emit(Stmt::Assign(Place::Local(tmp), t));
+                Dest::Text(tmp)
+            }
+        }
+    }
+
     fn assign(&mut self, fx: &mut Fx, targets: &[hir::Expr], op: AssignOp, value: &hir::Expr) {
+        let mut dests = Vec::new();
+        for (i, t) in targets.iter().enumerate() {
+            let effects_between = value.has_effects() || targets[i + 1..].iter().any(|x| x.has_effects());
+            dests.push(self.locate(fx, t, effects_between));
+        }
         let mut v = self.expr(fx, value);
         let mut from = value.ty;
         if targets.len() == 1 {
-            self.store(fx, &targets[0], op, v, from);
+            self.store_dest(fx, &targets[0], &dests[0], op, v, from);
             return;
         }
-        for t in targets.iter().rev() {
+        for (t, d) in targets.iter().zip(&dests).rev() {
             let ty = self.sir_ty(t.ty);
             let cv = self.convert(v, from, t.ty);
             let tmp = fx.temp(ty);
             fx.emit(Stmt::Assign(Place::Local(tmp), cv));
-            self.store(fx, t, op, Value::use_local(tmp), t.ty);
+            self.store_dest(fx, t, d, op, Value::use_local(tmp), t.ty);
             v = Value::use_local(tmp);
             from = t.ty;
         }
@@ -1387,7 +1461,7 @@ impl<'h> Lowerer<'h> {
             E::Real(v) => Value::Real(*v),
             E::Bool(v) => Value::Bool(*v),
             E::Char(v) => Value::Char(*v),
-            E::Text(t) => Value::Text(self.text_const(t)),
+            E::Text(t) => Value::Text(self.text_const(t, e.span)),
             E::None => Value::Null,
             E::Notext => Value::Notext,
             E::Var { .. } | E::Field { .. } | E::Index { .. } => Value::Use(self.place(fx, e)),
@@ -1492,7 +1566,7 @@ impl<'h> Lowerer<'h> {
                 let name = Value::Use(self.var_place(fx, *var, *via));
                 let ty = self.sir_ty(e.ty);
                 let zero = self.zero(e.ty);
-                Value::CallName { name: Box::new(name), ty, op: 0, arg: Box::new(zero) }
+                Value::CallName { name: Box::new(name), ty, op: 0, arg: Box::new(zero), loc: Box::new(Value::Null) }
             }
             E::Thunk { get, target, via } => {
                 let f = self.thunk(e, get, target.as_deref(), *via);
@@ -1535,32 +1609,42 @@ impl<'h> Lowerer<'h> {
         let mut fx = self.new_fx(id, via);
         let ty = self.sir_ty(e.ty);
         fx.f.env = Some(Ty::Opaque);
-        fx.f.params = vec![("_op".into(), Ty::Int), ("_v".into(), ty)];
+        fx.f.params = vec![("_op".into(), Ty::Int), ("_v".into(), ty), ("_loc".into(), Ty::Opaque)];
         fx.f.result = ty;
         let own = self.cast_ptr(Value::Use(Place::Env), self.unit_struct[&via]);
         fx.parent = self.hir.parent_unit(via).map(|_| self.outer_of(own.clone(), via));
         fx.own = Some(own);
         let op = Value::Use(Place::Param(0));
         let v = Value::Use(Place::Param(1));
+        let loc = Value::Use(Place::Param(2));
+        let op_is = |n: i64| Value::Binop(BinOp::Eq, Box::new(op.clone()), Box::new(Value::Int(n)));
         let (bget, bset) = (fx.new_block(), fx.new_block());
-        fx.terminate(Term::Branch(Value::Binop(BinOp::Eq, Box::new(op.clone()), Box::new(Value::Int(0))), bget, bset));
+        fx.terminate(Term::Branch(op_is(0), bget, bset));
         fx.switch_to(bget);
         let g = self.expr(&mut fx, get);
         fx.terminate(Term::Return(Some(g)));
         fx.switch_to(bset);
+        if let Some(t) = target {
+            let (blocate, bstore) = (fx.new_block(), fx.new_block());
+            fx.terminate(Term::Branch(op_is(3), blocate, bstore));
+            fx.switch_to(blocate);
+            self.thunk_locate(&mut fx, t, loc.clone());
+            fx.terminate(Term::Return(Some(v.clone())));
+            fx.switch_to(bstore);
+        }
         match target {
             Some(t) if e.ty == hir::Ty::Text => {
                 let (bval, bref) = (fx.new_block(), fx.new_block());
-                fx.terminate(Term::Branch(Value::Binop(BinOp::Eq, Box::new(op), Box::new(Value::Int(2))), bval, bref));
+                fx.terminate(Term::Branch(op_is(2), bval, bref));
                 fx.switch_to(bval);
-                self.store(&mut fx, t, AssignOp::Value, v.clone(), e.ty);
+                self.thunk_store(&mut fx, t, AssignOp::Value, v.clone(), e.ty, loc.clone());
                 fx.terminate(Term::Return(Some(v.clone())));
                 fx.switch_to(bref);
-                self.store(&mut fx, t, AssignOp::Ref, v.clone(), e.ty);
+                self.thunk_store(&mut fx, t, AssignOp::Ref, v.clone(), e.ty, loc);
             }
             Some(t) => {
                 let aop = if e.ty.is_ref() { AssignOp::Ref } else { AssignOp::Value };
-                self.store(&mut fx, t, aop, v.clone(), e.ty);
+                self.thunk_store(&mut fx, t, aop, v.clone(), e.ty, loc);
             }
             None => {
                 fx.emit(Stmt::Eval(rt("sim_name_assign_error", vec![])));
@@ -1570,6 +1654,47 @@ impl<'h> Lowerer<'h> {
         fx.terminate(Term::Return(Some(v)));
         self.m.functions[id] = fx.f;
         id
+    }
+
+    /// In a thunk, locates the actual parameter `t` in `*loc`: the address
+    /// of a variable, or what the actual's own thunk locates.  A text
+    /// expression is left to be evaluated when assigned to.
+    fn thunk_locate(&mut self, fx: &mut Fx, t: &hir::Expr, loc: Value) {
+        match t.kind {
+            hir::ExprKind::NameParam { var, via } => {
+                let name = Value::Use(self.var_place(fx, var, via));
+                let ty = self.sir_ty(t.ty);
+                let zero = self.zero(t.ty);
+                fx.emit(Stmt::Eval(Value::CallName { name: Box::new(name), ty, op: 3, arg: Box::new(zero), loc: Box::new(loc) }));
+            }
+            hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. } => {
+                let p = self.place(fx, t);
+                let at = Place::Deref { ptr: Box::new(loc), ty: Ty::Opaque };
+                fx.emit(Stmt::Assign(at, Value::Cast(Ty::Opaque, Box::new(Value::AddrOf(p)))));
+            }
+            _ => {}
+        }
+    }
+
+    /// In a thunk, stores `v` into the actual parameter `t`: at the address
+    /// in `*loc` if `loc` is not null, located there beforehand.
+    fn thunk_store(&mut self, fx: &mut Fx, t: &hir::Expr, op: AssignOp, v: Value, from: hir::Ty, loc: Value) {
+        match t.kind {
+            hir::ExprKind::NameParam { .. } => self.store_dest(fx, t, &Dest::Name(loc), op, v, from),
+            hir::ExprKind::Var { .. } | hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. } => {
+                let (bat, blate, join) = (fx.new_block(), fx.new_block(), fx.new_block());
+                fx.terminate(Term::Branch(Value::Binop(BinOp::Ne, Box::new(loc.clone()), Box::new(Value::Null)), bat, blate));
+                fx.switch_to(bat);
+                let at = Value::Use(Place::Deref { ptr: Box::new(loc), ty: Ty::Opaque });
+                self.store_dest(fx, t, &Dest::Addr(at), op, v.clone(), from);
+                fx.terminate(Term::Jump(join));
+                fx.switch_to(blate);
+                self.store_dest(fx, t, &Dest::Late, op, v, from);
+                fx.terminate(Term::Jump(join));
+                fx.switch_to(join);
+            }
+            _ => self.store_dest(fx, t, &Dest::Late, op, v, from),
+        }
     }
 
     /// A call of an external C procedure, passing values as cim does: a
@@ -2359,9 +2484,10 @@ impl Uses<'_> {
                 args.iter().for_each(|a| self.expr(a, func));
             }
             E::Builtin { f: Builtin::Detach, args } => {
-                if let hir::ExprKind::This { class, .. } = args[0].kind {
+                if let hir::Ty::Ref(Some(class)) = args[0].ty {
                     self.detaching.insert(class);
                 }
+                self.expr(&args[0], func);
             }
             E::New { args, .. } | E::Builtin { args, .. } => args.iter().for_each(|a| self.expr(a, func)),
             E::Binary { lhs, rhs, .. } => {

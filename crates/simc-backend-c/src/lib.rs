@@ -714,7 +714,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             Place::Param(i) => Some(self.f.params[*i].1),
             Place::Env => self.f.env,
             Place::ObjOuter { outer, .. } => outer.map(Ty::Ptr),
-            Place::Elem { ty, .. } => Some(*ty),
+            Place::Elem { ty, .. } | Place::Deref { ty, .. } => Some(*ty),
             Place::Field { st, field, .. } => match &self.m().structs[*st].fields[*field].1 {
                 FieldKind::Outer(Some(s)) => Some(Ty::Ptr(*s)),
                 FieldKind::System => Some(Ty::Opaque),
@@ -769,6 +769,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 };
                 format!("(*({} *) {})", self.e.ty(*ty), call)
             }
+            Place::Deref { ptr, ty } => format!("(*({} *) {})", self.e.ty(*ty), self.val(ptr, true)),
         }
     }
 
@@ -907,10 +908,19 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             Value::MakeName { f, env } => {
                 format!("(sim_name) {{ (void (*) (void)) {}, {} }}", self.m().functions[*f].name, self.val(env, false))
             }
-            Value::CallName { name, ty, op, arg } => {
+            Value::CallName { name, ty, op, arg, loc } => {
                 let t = self.e.ty(*ty);
                 let n = self.val(name, true);
-                format!("(({} (*) (void *, sim_int, {})) {}.fn) ({}.env, {}, {})", t, t, n, n, op, self.val(arg, false))
+                format!(
+                    "(({} (*) (void *, sim_int, {}, void *)) {}.fn) ({}.env, {}, {}, {})",
+                    t,
+                    t,
+                    n,
+                    n,
+                    op,
+                    self.val(arg, false),
+                    self.val(loc, false)
+                )
             }
         }
     }

@@ -1,0 +1,35 @@
+begin
+   class Pre;;
+   class K;
+   begin
+      outtext("K1 ");
+      detach;
+      outtext("K2 ");
+      inspect this K do detach;
+      outtext("K3 ");
+      this K.detach;
+      outtext("K4 ");
+   end;
+   ref(K) x;
+
+   ! detach is an attribute of every object: it binds through connection
+   and remote access like any other;
+   x :- new K;
+   outtext("M1 ");
+   call(x);
+   outtext("M2 ");
+   inspect x do outtext("I ");
+   call(x);
+   outtext("M3 ");
+   call(x);
+   outtext("M4 ");
+   outimage;
+
+   ! detach on a prefixed block has no effect;
+   Pre begin
+      procedure p; begin outtext("P1 "); detach; outtext("P2 ") end;
+      p;
+      outtext("B ");
+      outimage;
+   end;
+end

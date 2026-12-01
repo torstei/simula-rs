@@ -899,7 +899,7 @@ impl<'a> Parser<'a> {
             Tok::LParen => {
                 let e = self.expr()?;
                 self.expect(&Tok::RParen, "')'")?;
-                Expr { kind: e.kind, span: start.to(self.prev_span()) }
+                Expr { kind: ExprKind::Paren(Box::new(e)), span: start.to(self.prev_span()) }
             }
             Tok::Ident(name) => {
                 let id = Ident { name, span: start };

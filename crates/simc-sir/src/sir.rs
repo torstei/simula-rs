@@ -248,6 +248,8 @@ pub enum Place {
     ObjOuter { base: Box<Value>, outer: Option<StructId> },
     /// An element of type `ty` of the array `arr`, bounds checked.
     Elem { arr: Box<Value>, index: Vec<Value>, ty: Ty },
+    /// The storage of type `ty` that the pointer `ptr` points to.
+    Deref { ptr: Box<Value>, ty: Ty },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,8 +309,11 @@ pub enum Value {
     MakeName { f: FuncId, env: Box<Value> },
     /// A call of the thunk in `name`, a stable value of type `Name`, for a
     /// value of type `ty`: `op` 0 gets it, 1 assigns `arg` (by reference
-    /// for a text), 2 assigns a text value.
-    CallName { name: Box<Value>, ty: Ty, op: i64, arg: Box<Value> },
+    /// for a text), 2 assigns a text value, 3 locates the actual parameter
+    /// in `*loc`, so that a later assignment with the same `loc` stores
+    /// there without evaluating the actual again.  `loc`, a `void **`, is
+    /// null for assignments not located beforehand.
+    CallName { name: Box<Value>, ty: Ty, op: i64, arg: Box<Value>, loc: Box<Value> },
     /// A procedure parameter's value: the function `f`, whose first
     /// parameter is the environment, with `env`.
     MakeClosure { f: FuncId, env: Box<Value> },

@@ -1964,7 +1964,9 @@ state_name (const sim_object *o)
 void
 sim_detach (void *x)
 {
-  sim_object *o = x;
+  sim_object *o = sim_chk (x);
+  if (o->cls->block)
+    return;
   if (!o->cls->may_detach)
     sim_error ("detach: an object of class %s cannot detach", o->cls->name);
   switch (o->state)

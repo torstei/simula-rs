@@ -300,9 +300,11 @@ sim_int sim_switch_index (sim_int i, sim_int n);
 
 /* ---- Name parameters ------------------------------------------------- */
 
-/* A name parameter: a thunk `T fn (void *env, sim_int op, T v)` that gets
-   the actual parameter's value (op 0) or assigns v to it (op 1, or 2 for a
-   text value assignment), evaluated in env.  */
+/* A name parameter: a thunk `T fn (void *env, sim_int op, T v, void *loc)`
+   that gets the actual parameter's value (op 0) or assigns v to it (op 1,
+   or 2 for a text value assignment), evaluated in env.  Op 3 locates the
+   actual in the void * that loc points to, ahead of an assignment's right
+   part; an assignment with the same loc stores there.  */
 typedef struct
 {
   void (*fn) (void);

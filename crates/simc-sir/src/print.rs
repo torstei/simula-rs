@@ -149,6 +149,7 @@ impl Printer<'_> {
                 let s = &self.m.structs[*st];
                 format!("{}.{}::{}", self.val(base), s.name, s.fields[*field].0)
             }
+            Place::Deref { ptr, .. } => format!("*{}", self.val(ptr)),
         }
     }
 
@@ -200,7 +201,9 @@ impl Printer<'_> {
                 format!("CallClosure {} ({})", self.val(closure), a.join(", "))
             }
             Value::MakeName { f, env } => format!("Name({}, {})", self.m.functions[*f].name, self.val(env)),
-            Value::CallName { name, op, arg, .. } => format!("CallName {} ({}, {})", self.val(name), op, self.val(arg)),
+            Value::CallName { name, op, arg, loc, .. } => {
+                format!("CallName {} ({}, {}, {})", self.val(name), op, self.val(arg), self.val(loc))
+            }
         }
     }
 }

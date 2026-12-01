@@ -1,0 +1,39 @@
+begin
+   text t1, t2, prev;
+   text array ta(1:1);
+   integer i;
+
+   procedure byname(t); name t; text t;
+   begin
+      (t).putchar('X'); outint(t.pos, 3);
+      t.putchar('Y'); outint(t.pos, 3);
+   end;
+
+   ! different occurrences of a string are different text frames;
+   t1 :- "abc";
+   t2 :- "abc";
+   outtext(if t1 == t2 then "same" else "distinct"); outimage;
+   for i := 1, 2 do begin
+      t1 :- "loop";
+      if i = 2 then outtext(if t1 == prev then "loop same" else "loop distinct");
+      prev :- t1;
+   end;
+   outimage;
+   outtext(if "" == notext then "empty is notext" else "empty is not notext"); outimage;
+
+   ! a text variable in parentheses is a copy, with a pos of its own;
+   t1 :- copy("abcde");
+   t1.setpos(3);
+   (t1).putchar('3');
+   outtext(t1); outint(t1.pos, 3); outimage;
+   t1.putchar('4');
+   outtext(t1); outint(t1.pos, 3); outimage;
+   ta(1) :- copy("xyz");
+   (ta(1)).setpos(3);
+   outint(ta(1).pos, 3); outimage;
+   ((t1)).setpos(5);
+   outint(t1.pos, 3); outimage;
+   t1.setpos(1);
+   byname(t1);
+   outtext(t1); outimage;
+end
