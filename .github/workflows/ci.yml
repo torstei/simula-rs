@@ -65,6 +65,16 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/testbatch
+          key: testbatch-${{ hashFiles('tests/testbatch/COMMIT', 'tests/testbatch/SHA256SUMS') }}
+      - name: Fetch the Portable Simula TestBatch, or check the cached copy
+        run: |
+          dir=$(tests/testbatch/fetch.sh)
+          echo "SIMC_TESTBATCH=$dir" >> "$GITHUB_ENV"
+        env:
+          SIMC_TESTBATCH: ${{ runner.temp }}/testbatch
       - run: sudo apt-get update && sudo apt-get install -y gcc-14 libgccjit-14-dev
       - run: cargo clippy --workspace --all-targets --features simc/gccjit -- -D warnings
       - run: cargo test -p simc-backend-gccjit -p simc --features simc/gccjit
