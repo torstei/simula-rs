@@ -1,0 +1,6 @@
+begin
+   integer u;
+   u := 1;
+   outint(randint(1, 6, u), 3); outimage;
+   outint(randint(6, 1, u), 3); outimage;
+end

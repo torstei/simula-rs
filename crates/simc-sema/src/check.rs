@@ -2247,13 +2247,27 @@ impl Checker<'_> {
                     }
                     x.ty
                 }
+                P::RealArray => {
+                    if x.ty != Ty::Array(Elem::Real) {
+                        return err(x.span, format!("expected a real array, found {}", self.ty_name(x.ty)));
+                    }
+                    x.ty
+                }
+                P::Stream => {
+                    // Not a name parameter (9.9): the drawing advances the variable itself.
+                    let var = matches!(x.kind, ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. });
+                    if x.ty != Ty::Int || !var {
+                        return err(x.span, "the stream of a random drawing must be an integer variable");
+                    }
+                    x.ty
+                }
             };
             out.push(self.coerce(x, t)?);
         }
         let ty = match result {
             P::T(t) => t,
             P::Arith => arith,
-            P::AnyArray | P::AnyRef => unreachable!(),
+            P::AnyArray | P::AnyRef | P::RealArray | P::Stream => unreachable!(),
         };
         Ok(Self::mk(ExprKind::Builtin { f, args: out }, ty, span))
     }

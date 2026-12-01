@@ -1,0 +1,7 @@
+! error on line 4: the stream of a random drawing must be an integer variable;
+begin
+   procedure p(u); name u; integer u;
+      outint(randint(1, 6, u), 3);
+   integer seed;
+   p(seed);
+end

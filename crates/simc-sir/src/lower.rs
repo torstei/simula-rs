@@ -2217,6 +2217,17 @@ impl<'h> Lowerer<'h> {
             DateTime => "sim_datetime",
             CpuTime => "sim_cputime",
             ClockTime => "sim_clocktime",
+            Draw => "sim_draw",
+            RandInt => "sim_randint",
+            Uniform => "sim_uniform",
+            Normal => "sim_normal",
+            NegExp => "sim_negexp",
+            Poisson => "sim_poisson",
+            Erlang => "sim_erlang",
+            Discrete => "sim_discrete",
+            Linear => "sim_linear",
+            HistD => "sim_histd",
+            HistO => "sim_histo",
             SourceLine | MaxRank | MaxInt | MinInt | MaxReal | MinReal | MaxLongReal | MinLongReal | SimulaId => {
                 unreachable!("lowered as a value")
             }
@@ -2295,6 +2306,11 @@ impl<'h> Lowerer<'h> {
         }
         if matches!(f, Max | Min) && ty == hir::Ty::Real {
             vals = vals.into_iter().map(|v| Value::Cast(Ty::Real, Box::new(v))).collect();
+        }
+        // The stream of a random drawing, last, is advanced where it is.
+        if matches!(f, Draw | RandInt | Uniform | Normal | NegExp | Poisson | Erlang | Discrete | Linear | HistD) {
+            let Some(Value::Use(p)) = vals.pop() else { unreachable!("the checker lets only a variable be a stream") };
+            vals.push(Value::AddrOf(p));
         }
         let call = rt(name, vals);
         let Some(t) = writeback else { return call };

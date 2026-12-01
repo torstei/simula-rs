@@ -1887,6 +1887,193 @@ sim_switch_index (sim_int i, sim_int n)
   return i - 1;
 }
 
+/* ---- Random drawing --------------------------------------------------- */
+
+/* A basic drawing advances the stream by the multiplicative method the
+   standard gives as an example, U := U * 5**27 on 64 bits, kept odd; the
+   drawing is the upper 63 bits.  cim's generator is the same, so a stream
+   gives the same numbers under both.  */
+#define STREAM_MULTIPLIER UINT64_C (7450580596923828125)	/* 5**27 */
+#define STREAM_RANGE 9223372036854775808.0	/* 2**63 */
+
+static uint64_t
+advance (sim_int *u)
+{
+  uint64_t v = ((uint64_t) *u * STREAM_MULTIPLIER) | 1;
+  *u = (sim_int) v;
+  return v >> 1;
+}
+
+/* A basic drawing as a real in (0, 1).  */
+static sim_real
+basic (sim_int *u)
+{
+  return ((sim_real) advance (u) + 0.5) / STREAM_RANGE;
+}
+
+bool
+sim_draw (sim_real a, sim_int *u)
+{
+  return basic (u) < a;
+}
+
+sim_int
+sim_randint (sim_int a, sim_int b, sim_int *u)
+{
+  sim_real r;
+  if (b < a)
+    sim_error ("randint: the second parameter is less than the first");
+  r = (sim_real) advance (u) * ((sim_real) b - (sim_real) a + 1.0) / STREAM_RANGE + (sim_real) a;
+  return (sim_int) floor (r);
+}
+
+sim_real
+sim_uniform (sim_real a, sim_real b, sim_int *u)
+{
+  if (b < a)
+    sim_error ("uniform: the second parameter is less than the first");
+  return basic (u) * (b - a) + a;
+}
+
+/* By the rational approximation of the inverse of the normal distribution
+   of Odeh and Evans (Applied Statistics 23, 1974).  */
+sim_real
+sim_normal (sim_real a, sim_real b, sim_int *u)
+{
+  static const sim_real p[] = {
+    -0.322232431088, -1.0, -0.342242088547, -0.0204231210245, -0.0000453642210148
+  };
+  static const sim_real q[] = {
+    0.099348462606, 0.588581570495, 0.531103462366, 0.10353775285, 0.0038560700634
+  };
+  sim_real v = basic (u);
+  sim_real tail = v > 0.5 ? 1.0 - v : v;
+  sim_real y = sqrt (-log (tail * tail));
+  sim_real x = y + ((((y * p[4] + p[3]) * y + p[2]) * y + p[1]) * y + p[0])
+    / ((((y * q[4] + q[3]) * y + q[2]) * y + q[1]) * y + q[0]);
+  return b * (v < 0.5 ? -x : x) + a;
+}
+
+sim_real
+sim_negexp (sim_real a, sim_int *u)
+{
+  if (a <= 0.0)
+    sim_error ("negexp: the parameter is not positive");
+  return -log (basic (u)) / a;
+}
+
+/* The number of drawings after the first before their product falls below
+   e**-a.  */
+sim_int
+sim_poisson (sim_real a, sim_int *u)
+{
+  sim_real limit = exp (-a);
+  sim_real product = basic (u);
+  sim_int n = 0;
+  while (product >= limit)
+    {
+      product *= basic (u);
+      n++;
+    }
+  return n;
+}
+
+/* With c the whole part of b, short of b if b is whole, the sum of the
+   logarithms of c drawings and b - c times that of one more.  */
+sim_real
+sim_erlang (sim_real a, sim_real b, sim_int *u)
+{
+  sim_real sum = 0.0, whole;
+  if (a <= 0.0 || b <= 0.0)
+    sim_error ("erlang: a parameter is not positive");
+  whole = floor (b);
+  if (whole == b)
+    whole -= 1.0;
+  for (sim_real i = 0.0; i < whole; i += 1.0)
+    sum += log (basic (u));
+  return -(sum + (b - whole) * log (basic (u))) / (a * b);
+}
+
+/* The elements of the one-dimensional real array a.  */
+static const sim_real *
+real_vector (const sim_array *a, const char *who)
+{
+  if (!a)
+    sim_error ("%s: array is none", who);
+  if (a->dims != 1)
+    sim_error ("%s: the array has more than one dimension", who);
+  return (const sim_real *) a->data;
+}
+
+/* The first index i with a(i) above a drawing, or one past the last.  */
+sim_int
+sim_discrete (const sim_array *a, sim_int *u)
+{
+  const sim_real *e = real_vector (a, "discrete");
+  sim_real v = basic (u);
+  sim_int j = 0;
+  while (j < a->count && e[j] <= v)
+    j++;
+  return a->bounds[0] + j;
+}
+
+/* Interpolates b at a drawing between the points of a, which rise from 0
+   to 1.  */
+sim_real
+sim_linear (const sim_array *a, const sim_array *b, sim_int *u)
+{
+  const sim_real *x = real_vector (a, "linear");
+  const sim_real *y = real_vector (b, "linear");
+  sim_real v, d;
+  sim_int j = 0;
+  if (a->count != b->count)
+    sim_error ("linear: the arrays differ in length");
+  if (x[0] != 0.0 || x[a->count - 1] != 1.0)
+    sim_error ("linear: the first array does not go from 0 to 1");
+  v = basic (u);
+  while (x[j] < v)
+    j++;
+  d = x[j] - x[j - 1];
+  if (d == 0.0)
+    return y[j - 1];
+  return y[j - 1] + (y[j] - y[j - 1]) * (v - x[j - 1]) / d;
+}
+
+/* The index at which the running sum of a reaches a drawing of the sum,
+   at most the last.  */
+sim_int
+sim_histd (const sim_array *a, sim_int *u)
+{
+  const sim_real *e = real_vector (a, "histd");
+  sim_real total = 0.0, weight, sum = 0.0;
+  sim_int j;
+  for (j = 0; j < a->count; j++)
+    total += e[j];
+  weight = basic (u) * total;
+  for (j = 0; j < a->count - 1; j++)
+    {
+      sum += e[j];
+      if (sum >= weight)
+	break;
+    }
+  return a->bounds[0] + j;
+}
+
+/* Adds d to the element of a for the first bound in b at or above c, or to
+   the last element of a if c is above them all.  */
+void
+sim_histo (sim_array *a, const sim_array *b, sim_real c, sim_real d)
+{
+  sim_real *e = (sim_real *) real_vector (a, "histo");
+  const sim_real *bounds = real_vector (b, "histo");
+  sim_int j = 0;
+  if (a->count != b->count + 1)
+    sim_error ("histo: the first array is not one longer than the second");
+  while (j < b->count && c > bounds[j])
+    j++;
+  e[j] += d;
+}
+
 /* ---- Coroutines -------------------------------------------------------- */
 
 void sim_ctx_switch (void **save, void *to);
