@@ -155,7 +155,9 @@ fn run_one(src: &Path, sum: &str, work: &Path) -> Result<(String, String), Strin
     };
     let printed = String::from_utf8_lossy(&std::fs::read(&stdout).unwrap()).into_owned();
     let errors = printed.lines().filter(|l| is_error_line(l)).count();
-    let passed = printed.to_ascii_lowercase().contains("no errors found");
+    // simtst00 says so in words of its own.
+    let lower = printed.to_ascii_lowercase();
+    let passed = lower.contains("no errors found") || lower.contains("no significant deviations found");
     let outcome = match status {
         Some(s) if s.success() && passed && errors == 0 => "pass".to_string(),
         _ if errors > 0 => format!("reported:{}", errors),

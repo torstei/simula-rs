@@ -128,7 +128,7 @@ fn ty(t: &str, func: &str) -> String {
         "sim_name" => "Name",
         "sim_text *" => "TextPtr",
         "sim_handle" | "void *" | "const void *" | "sim_object *" | "sim_array *" | "const sim_array *" | "const sim_class *"
-        | "const sim_int *" | "const uint32_t *" | "sim_unwind *" | "char *" | "const char *" | "char **" | "void **" => "VoidPtr",
+        | "sim_int *" | "const sim_int *" | "const uint32_t *" | "sim_unwind *" | "char *" | "const char *" | "char **" | "void **" => "VoidPtr",
         _ => panic!("simrt.h: {}: no libgccjit type for '{}'", func, t),
     };
     format!("RtTy::{}", r)

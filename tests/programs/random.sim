@@ -1,0 +1,29 @@
+begin
+   integer u, i;
+   real array a(0:3), b(0:3), h(2:5), cnt(1:4), bnd(1:3);
+   procedure r(x); real x; begin outreal(x, 12, 20) end;
+
+   u := 12345;
+   for i := 1 step 1 until 3 do begin outint(randint(1, 100, u), 5); outint(u, 22); outimage end;
+   for i := 1 step 1 until 3 do begin outint(randint(-50, 50, u), 5); end; outimage;
+   for i := 1 step 1 until 4 do outtext(if draw(0.5, u) then " t" else " f"); outimage;
+   r(uniform(2.0, 5.0, u)); r(uniform(-1.0, 1.0, u)); outimage;
+   r(normal(0.0, 1.0, u)); r(normal(10.0, 2.0, u)); outimage;
+   r(negexp(2.0, u)); r(negexp(0.5, u)); outimage;
+   outint(poisson(3.0, u), 4); outint(poisson(0.5, u), 4); outint(poisson(12.0, u), 4); outimage;
+   r(erlang(1.0, 3.0, u)); r(erlang(2.0, 2.5, u)); outimage;
+   a(0) := 0.25; a(1) := 0.5; a(2) := 0.75; a(3) := 0.9;
+   for i := 1 step 1 until 6 do outint(discrete(a, u), 3); outimage;
+   a(0) := 0.0; a(1) := 0.3; a(2) := 0.3; a(3) := 1.0;
+   b(0) := 10.0; b(1) := 20.0; b(2) := 25.0; b(3) := 40.0;
+   for i := 1 step 1 until 3 do r(linear(a, b, u)); outimage;
+   h(2) := 1.0; h(3) := 3.0; h(4) := 0.0; h(5) := 6.0;
+   for i := 1 step 1 until 8 do outint(histd(h, u), 3); outimage;
+   bnd(1) := 1.0; bnd(2) := 2.0; bnd(3) := 3.0;
+   histo(cnt, bnd, 0.5, 1.0); histo(cnt, bnd, 2.0, 1.0); histo(cnt, bnd, 2.5, 2.0); histo(cnt, bnd, 7.0, 1.0);
+   for i := 1 step 1 until 4 do outfix(cnt(i), 1, 5); outimage;
+   u := -7;
+   for i := 1 step 1 until 3 do outint(randint(1, 1000, u), 6); outint(u, 22); outimage;
+   u := 0;
+   outint(randint(1, 1000, u), 6); outint(u, 22); outimage;
+end

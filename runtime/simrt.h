@@ -267,6 +267,22 @@ bool sim_digit (sim_char c);
 bool sim_fortest_i (sim_int v, sim_int until, sim_int step);
 bool sim_fortest_r (sim_real v, sim_real until, sim_real step);
 
+/* ---- Random drawing ---------------------------------------------------- */
+
+/* Each advances the stream *u by a basic drawing for each number it
+   draws (9.9); the arrays are one-dimensional and of reals.  */
+bool sim_draw (sim_real a, sim_int *u);
+sim_int sim_randint (sim_int a, sim_int b, sim_int *u);
+sim_real sim_uniform (sim_real a, sim_real b, sim_int *u);
+sim_real sim_normal (sim_real a, sim_real b, sim_int *u);
+sim_real sim_negexp (sim_real a, sim_int *u);
+sim_int sim_poisson (sim_real a, sim_int *u);
+sim_real sim_erlang (sim_real a, sim_real b, sim_int *u);
+sim_int sim_discrete (const sim_array *a, sim_int *u);
+sim_real sim_linear (const sim_array *a, const sim_array *b, sim_int *u);
+sim_int sim_histd (const sim_array *a, sim_int *u);
+void sim_histo (sim_array *a, const sim_array *b, sim_real c, sim_real d);	/* 9.11 */
+
 /* ---- Coroutines -------------------------------------------------------- */
 
 /* Simula's sequencing of objects: x is the object detaching, resumed or

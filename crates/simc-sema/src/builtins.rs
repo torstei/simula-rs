@@ -59,6 +59,18 @@ pub enum Builtin {
     DateTime,
     CpuTime,
     ClockTime,
+    // Random drawing (9.9); the stream variable comes last.
+    Draw,
+    RandInt,
+    Uniform,
+    Normal,
+    NegExp,
+    Poisson,
+    Erlang,
+    Discrete,
+    Linear,
+    HistD,
+    HistO,
     /// The checker supplies the object: the one `detach` is an attribute of.
     Detach,
     Resume,
@@ -149,6 +161,10 @@ pub enum P {
     AnyArray,
     /// A reference to an object of any class.
     AnyRef,
+    /// A one-dimensional real array.
+    RealArray,
+    /// The integer variable of a random stream, passed by address.
+    Stream,
 }
 
 use Builtin::*;
@@ -215,6 +231,17 @@ impl Builtin {
             "datetime" => DateTime,
             "cputime" => CpuTime,
             "clocktime" => ClockTime,
+            "draw" => Draw,
+            "randint" => RandInt,
+            "uniform" => Uniform,
+            "normal" => Normal,
+            "negexp" => NegExp,
+            "poisson" => Poisson,
+            "erlang" => Erlang,
+            "discrete" => Discrete,
+            "linear" => Linear,
+            "histd" => HistD,
+            "histo" => HistO,
             "argc" => Argc,
             "argv" => Argv,
             "sysenv__argument" => SysEnvArgument,
@@ -310,6 +337,14 @@ impl Builtin {
             SourceLine | MaxRank | MaxInt | MinInt => (&[], I),
             MaxReal | MinReal | MaxLongReal | MinLongReal | CpuTime | ClockTime => (&[], R),
             SimulaId | DateTime => (&[], X),
+            Draw => (&[R, Stream], B),
+            RandInt => (&[I, I, Stream], I),
+            Uniform | Normal | Erlang => (&[R, R, Stream], R),
+            NegExp => (&[R, Stream], R),
+            Poisson => (&[R, Stream], I),
+            Discrete | HistD => (&[RealArray, Stream], I),
+            Linear => (&[RealArray, RealArray, Stream], R),
+            HistO => (&[RealArray, RealArray, R, R], V),
             Max | Min => (&[Arith, Arith], Arith),
             Char | IsoChar => (&[I], C),
             Rank | IsoRank => (&[C], I),
