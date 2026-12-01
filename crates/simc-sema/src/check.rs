@@ -317,7 +317,7 @@ impl Checker<'_> {
                         }
                     }
                 }
-                ast::DeclKind::External { items, .. } => {
+                ast::DeclKind::External { items, ty, .. } => {
                     for item in items {
                         let id = &item.name;
                         match self.import(id, item.identification.as_ref().map(|(t, _)| t.as_str())) {
@@ -329,6 +329,9 @@ impl Checker<'_> {
                                         continue;
                                     }
                                     self.bind(scope, &ast::Ident { name: n, span: id.span }, b);
+                                }
+                                if let Some(ts) = ty {
+                                    self.check_external_type(scope, m, id, ts);
                                 }
                             }
                             Err(d) => self.diags.push(d),
@@ -629,6 +632,21 @@ impl Checker<'_> {
         self.check_bodies(&work);
         self.cur_module = saved;
         Ok(m)
+    }
+
+    /// Checks that the procedure `id` names in module `m` has the type an
+    /// external declaration gives it.
+    fn check_external_type(&mut self, scope: ScopeId, m: ModuleId, id: &ast::Ident, ts: &TypeSpec) {
+        let mscope = self.hir.modules[m].scope;
+        let Some(Binding::Proc(p)) = self.hir.scopes[mscope].names.get(&id.name).copied() else {
+            self.error(id.span, format!("'{}' is not a procedure of the module", id.name));
+            return;
+        };
+        match self.type_spec(scope, ts) {
+            Ok(ty) if ty == self.hir.procs[p].result => {}
+            Ok(_) => self.error(id.span, format!("'{}' does not have the type its external declaration gives it", id.name)),
+            Err(d) => self.diags.push(d),
+        }
     }
 
     /// The classes and procedures an external declaration of a module makes

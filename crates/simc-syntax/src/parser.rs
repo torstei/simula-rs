@@ -301,7 +301,8 @@ impl<'a> Parser<'a> {
                 let decl = self.proc_decl(start, pty)?;
                 return Ok(Decl { kind: DeclKind::ExternalC { name, decl }, span: start.to(self.prev_span()) });
             }
-            let procedure = if self.eat_kw(Kw::Class) {
+            let ty = if self.starts_type() { Some(self.type_spec()?) } else { None };
+            let procedure = if ty.is_none() && self.eat_kw(Kw::Class) {
                 false
             } else if self.eat_kw(Kw::Procedure) {
                 true
@@ -312,7 +313,7 @@ impl<'a> Parser<'a> {
             while self.eat(&Tok::Comma) {
                 items.push(self.external_item()?);
             }
-            return Ok(Decl { kind: DeclKind::External { procedure, items }, span: start.to(self.prev_span()) });
+            return Ok(Decl { kind: DeclKind::External { procedure, ty, items }, span: start.to(self.prev_span()) });
         }
         if self.is_kw(Kw::Switch) {
             self.bump();
