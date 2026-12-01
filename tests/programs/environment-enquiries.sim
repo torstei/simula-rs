@@ -1,0 +1,46 @@
+begin
+   text t;
+   character old;
+
+   procedure show(r); real r;
+   begin outreal(r, 10, 18); outimage end;
+
+   ! environmental enquiries (9.6);
+   outint(maxint, 0); outimage;
+   outint(minint, 0); outimage;
+   outint(maxrank, 0); outimage;
+   outreal(maxreal, 10, 18); outreal(minreal, 10, 18); outimage;
+   outreal(maxlongreal, 10, 18); outreal(minlongreal, 10, 18); outimage;
+   outint(sourceline, 4);
+   outint(
+      sourceline, 4);
+   outimage;
+
+   ! basic operations (9.1);
+   outreal(addepsilon(1.0), 20, 28); outreal(subepsilon(1.0), 20, 28); outimage;
+   outtext(if subepsilon(2.0) < 2.0 and 2.0 < addepsilon(2.0) then "between" else "not between");
+   outimage;
+
+   ! mathematical functions (9.4);
+   show(cotan(1.0));
+   show(arcsin(0.5)); show(arccos(0.5));
+   show(arctan2(1.0, 2.0)); show(arctan2(-1.0, -2.0));
+   show(arctan2(0.0, 2.0)); show(arctan2(0.0, -2.0));
+   show(sinh(1.0)); show(cosh(1.0)); show(tanh(1.0));
+
+   ! lowten and decimalmark, in editing and de-editing (9.2);
+   old := lowten('E');
+   outchar(old);
+   outreal(1.5, 3, 12); outfix(2.25, 2, 8); outimage;
+   t :- copy("3.5E2"); outreal(t.getreal, 3, 12);
+   t :- copy("3.5&2"); outreal(t.getreal, 3, 12); outint(t.pos, 3); outimage;
+   old := decimalmark(',');
+   outchar(old);
+   outreal(1.5, 3, 12); outfix(2.25, 2, 8); outimage;
+   t :- copy("4,25"); outreal(t.getreal, 3, 12);
+   t :- copy("4.25"); outreal(t.getreal, 3, 12); outint(t.pos, 3); outimage;
+   t :- blanks(10); t.putfrac(12345, 2); outtext(t);
+   t :- copy("1,5"); outint(t.getfrac, 6); outimage;
+   outchar(lowten('&')); outchar(decimalmark('.'));
+   outreal(1.5, 3, 12); outimage;
+end

@@ -1,0 +1,4 @@
+datetime has its separators: true
+cputime is not negative: true
+clocktime is within a day: true
+simulaid has eight fields: true

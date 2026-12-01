@@ -157,6 +157,11 @@ sim_int sim_t_getint (sim_text *t);
 sim_int sim_t_getfrac (sim_text *t);
 sim_real sim_t_getreal (sim_text *t);
 
+/* The characters editing and de-editing use for the power of ten and the
+   decimal mark; each sets its character and gives the one before.  */
+sim_char sim_lowten (sim_char c);
+sim_char sim_decimalmark (sim_char c);
+
 /* ---- Files ------------------------------------------------------------- */
 
 /* What the file classes of the environment (environment.sim) call.  A file
@@ -247,6 +252,12 @@ sim_int sim_mini (sim_int a, sim_int b);
 sim_real sim_sqrt (sim_real r);
 sim_real sim_ln (sim_real r);
 sim_real sim_log10 (sim_real r);
+sim_real sim_addepsilon (sim_real r);
+sim_real sim_subepsilon (sim_real r);
+sim_real sim_cotan (sim_real r);
+sim_real sim_arcsin (sim_real r);
+sim_real sim_arccos (sim_real r);
+sim_real sim_arctan2 (sim_real y, sim_real x);
 sim_char sim_tochar (sim_int i);
 sim_int sim_rank (sim_char c);
 bool sim_letter (sim_char c);
@@ -419,6 +430,15 @@ sim_text sim_sysenv_argument (sim_int i);
 sim_int sim_sysenv_envcount (void);
 sim_text sim_sysenv_envname (sim_int i);
 sim_text sim_sysenv_envvalue (sim_int i);
+
+/* Environmental enquiries and timing: simulaid with simid, the system's
+   name and version, first; the date and time; the processor time used
+   and the time since midnight, in seconds.  */
+sim_text sim_simulaid (sim_text simid);
+sim_text sim_datetime (void);
+sim_real sim_cputime (void);
+sim_real sim_clocktime (void);
+
 int sim_main (void (*main_block) (void));	/* runs the program */
 
 #endif

@@ -1,0 +1,28 @@
+begin
+   text d, id;
+   real c;
+   integer i, n;
+
+   procedure check(what, b); text what; boolean b;
+   begin
+      outtext(what);
+      outtext(if b then ": true" else ": false");
+      outimage;
+   end;
+
+   ! datetime is YYYY-MM-DD HH:MM:SS.ss... (9.10);
+   d :- datetime;
+   check("datetime has its separators",
+      d.length >= 19 and d.sub(5, 1) = "-" and d.sub(8, 1) = "-"
+      and d.sub(11, 1) = " " and d.sub(14, 1) = ":" and d.sub(17, 1) = ":");
+   check("cputime is not negative", cputime >= 0.0);
+   c := clocktime;
+   check("clocktime is within a day", c >= 0.0 and c < 86400.0);
+
+   ! simulaid has eight fields three exclamation marks apart (9.6);
+   id :- simulaid;
+   n := 0;
+   for i := 1 step 1 until id.length - 2 do
+      if id.sub(i, 3) = "!!!" then n := n + 1;
+   check("simulaid has eight fields", n = 7);
+end

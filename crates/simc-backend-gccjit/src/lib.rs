@@ -47,6 +47,9 @@ const LIBM: &[(&str, RtTy, &[RtTy], bool)] = &[
     ("tan", RtTy::Real, &[RtTy::Real], false),
     ("atan", RtTy::Real, &[RtTy::Real], false),
     ("exp", RtTy::Real, &[RtTy::Real], false),
+    ("sinh", RtTy::Real, &[RtTy::Real], false),
+    ("cosh", RtTy::Real, &[RtTy::Real], false),
+    ("tanh", RtTy::Real, &[RtTy::Real], false),
     ("fmax", RtTy::Real, &[RtTy::Real, RtTy::Real], false),
     ("fmin", RtTy::Real, &[RtTy::Real, RtTy::Real], false),
 ];

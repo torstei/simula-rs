@@ -1,0 +1,5 @@
+begin
+   outtext("before"); outimage;
+   lowten('5');
+   outtext("after"); outimage;
+end
