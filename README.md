@@ -292,6 +292,20 @@ With `CC` naming a cross compiler and `SIMC_TEST_RUNNER` an emulator to run
 the programs under, the same tests check another target; see
 [docs/porting.md](docs/porting.md).
 
+## References
+
+- **SIMULA Standard**, as defined by the SIMULA Standards Group, 1986: the
+  language simc follows.
+  <https://portablesimula.github.io/github.io/doc/SimulaStandard86/>
+- **SIMULA Implementation Guide** by Ole-Johan Dahl and Bjørn Myhrhaug,
+  Norwegian Computing Center publication S 47, 1969, revised 1973: a
+  compiler and run-time system for SIMULA 67, the run-time system described
+  in SIMULA itself.
+  <https://www.mn.uio.no/english/services/it/simula/compilers/simula-impl-guide-1973.pdf>
+- **Portable Simula TestBatch**, the self-checking programs Simula a.s. used
+  to test its compilers, run by `tests/testbatch`.
+  <https://github.com/portablesimula/TestBatch>
+
 ## Licence
 
 simula-rs is free software under the GNU General Public License, version 2 or
