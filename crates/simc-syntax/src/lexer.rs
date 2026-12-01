@@ -195,7 +195,7 @@ impl<'a> Lexer<'a> {
                 }
                 continue;
             }
-            if b.is_ascii_digit() || (b == b'.' && self.peek(1).is_ascii_digit()) {
+            if b.is_ascii_digit() || (b == b'.' && self.peek(1).is_ascii_digit()) || self.exponent_at(0) {
                 self.number(start);
                 continue;
             }
@@ -215,6 +215,17 @@ impl<'a> Lexer<'a> {
             self.pos += 1;
         }
         &self.src[start..self.pos]
+    }
+
+    /// An exponent part at `pos + i`: `&` or `&&`, a sign perhaps, and a
+    /// digit.
+    fn exponent_at(&self, i: usize) -> bool {
+        if self.peek(i) != b'&' {
+            return false;
+        }
+        let k = if self.peek(i + 1) == b'&' { i + 2 } else { i + 1 };
+        let k = if matches!(self.peek(k), b'+' | b'-') { k + 1 } else { k };
+        self.peek(k).is_ascii_digit()
     }
 
     fn number(&mut self, start: usize) {
@@ -242,26 +253,25 @@ impl<'a> Lexer<'a> {
             text.push('.');
             text.push_str(std::str::from_utf8(self.digits()).unwrap());
         }
-        if self.peek(0) == b'&' {
-            let mut k = 1;
-            if self.peek(k) == b'&' {
-                k += 1;
-            }
+        if self.exponent_at(0) {
+            let k = if self.peek(1) == b'&' { 2 } else { 1 };
             let sign = self.peek(k);
             let has_sign = sign == b'+' || sign == b'-';
-            if self.peek(k + has_sign as usize).is_ascii_digit() {
-                self.pos += k;
-                is_real = true;
-                text.push('e');
-                if has_sign {
-                    text.push(sign as char);
-                    self.pos += 1;
-                }
-                text.push_str(std::str::from_utf8(self.digits()).unwrap());
+            self.pos += k;
+            is_real = true;
+            text.push('e');
+            if has_sign {
+                text.push(sign as char);
+                self.pos += 1;
             }
+            text.push_str(std::str::from_utf8(self.digits()).unwrap());
         }
-        if text.starts_with('.') || text.starts_with('e') {
+        // A number with no digits before its exponent part is 1 times a
+        // power of ten (1.5).
+        if text.starts_with('.') {
             text.insert(0, '0');
+        } else if text.starts_with('e') {
+            text.insert(0, '1');
         }
         if is_ident_char(self.peek(0)) {
             self.error(start, "malformed number");
@@ -426,13 +436,17 @@ mod tests {
 
     #[test]
     fn numbers() {
-        assert_eq!(toks("12 1.5 .5 1&3 2&-1 16RFF"), vec![
+        assert_eq!(toks("12 1.5 .5 1&3 2&-1 16RFF &3 &&-2 &+1 2&&4"), vec![
             Tok::Int(12),
             Tok::Real(1.5),
             Tok::Real(0.5),
             Tok::Real(1000.0),
             Tok::Real(0.2),
             Tok::Int(255),
+            Tok::Real(1000.0),
+            Tok::Real(0.01),
+            Tok::Real(10.0),
+            Tok::Real(20000.0),
             Tok::Eof
         ]);
     }

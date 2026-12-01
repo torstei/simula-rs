@@ -1,0 +1,16 @@
+begin
+   real r;
+   text t;
+
+   ! a number may be an exponent part alone, a power of ten (1.5);
+   r := &3; outreal(r, 3, 12);
+   r := &-2; outreal(r, 3, 12);
+   r := &&4; outreal(r, 3, 12);
+   r := 2 * &+1; outreal(r, 3, 12);
+   r := 1.5&2; outreal(r, 3, 12);
+   outimage;
+
+   ! & between texts still concatenates;
+   t :- "ab" & "cd"; outtext(t);
+   t :- t&"ef"; outtext(t); outimage;
+end

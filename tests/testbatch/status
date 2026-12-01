@@ -14,7 +14,7 @@ simtst00   pass    8.6 8.7 9.1
 simtst01   pass    4.2
 simtst02   pass    3.4
 simtst03   pass    3.3
-simtst04   fail    1.5         a number consisting of an exponent part alone, &3, is not parsed
+simtst04   fail    1.5         its NOTE lines expect 32-bit integers, single precision reals and two-digit exponents; as under cim
 simtst05   pass    3.3 9.6
 simtst06   pass    3.5 9.1 9.4
 simtst07   pass    3.5 9.1 9.4
@@ -92,7 +92,7 @@ simtst78   pass    9.9 10.1
 simtst79   pass    10.1
 simtst80   pass    10.1
 simtst81   pass    10.1
-simtst82   fail    1.5 3.5     a number consisting of an exponent part alone, &2, is not parsed
+simtst82   pass    1.5 3.5
 simtst83   pass    3.1 5.5
 simtst84   pass    10.7
 simtst85   fail    10.6        outreal writes a three-digit exponent where the test expects two, as under cim
