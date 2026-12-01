@@ -1644,6 +1644,7 @@ impl<'h> Lowerer<'h> {
         fx.terminate(Term::Branch(op_is(0), bget, bset));
         fx.switch_to(bget);
         let g = self.expr(&mut fx, get);
+        let g = self.convert(g, get.ty, e.ty);
         fx.terminate(Term::Return(Some(g)));
         fx.switch_to(bset);
         if let Some(t) = target {
