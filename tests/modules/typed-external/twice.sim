@@ -1,0 +1,2 @@
+integer procedure twice(n); integer n;
+   twice := 2 * n;

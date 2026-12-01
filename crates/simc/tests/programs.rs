@@ -214,6 +214,33 @@ fn modules_match_cim() {
     assert!(failures.is_empty(), "{} of {} cases failed:\n\n{}", failures.len(), cases.len(), failures.join("\n"));
 }
 
+/// A typed external declaration must match the type of the procedure the
+/// module declares, and name a procedure.
+#[test]
+fn external_types_are_checked() {
+    let case = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/modules/typed-external");
+    let dir = std::env::temp_dir().join(format!("simc-external-types-{}", std::process::id()));
+    copy_case(&case, &dir);
+    let out = simc(&dir, &["-c", "twice.sim"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let cases = [
+        ("real procedure twice", "does not have the type its external declaration gives it"),
+        ("procedure twice", ""),
+        ("integer procedure other", "declares no other"),
+    ];
+    for (decl, message) in cases {
+        std::fs::write(dir.join("bad.sim"), format!("begin\n   external {} = \"twice.sim\";\nend\n", decl)).unwrap();
+        let out = simc(&dir, &["bad.sim", "-S", "-o", "-"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if message.is_empty() {
+            assert!(out.status.success(), "{}: {}", decl, stderr);
+        } else {
+            assert!(!out.status.success() && stderr.contains(message), "{}: {}", decl, stderr);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The driver's handling of interfaces: written with -J and found with
 /// -I, left alone when unchanged, written alone with --interface-only, and
 /// a module compiled against an older version of another found out.

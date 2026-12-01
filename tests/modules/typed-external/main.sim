@@ -1,0 +1,4 @@
+begin
+   external integer procedure twice = "twice.sim";
+   outint(twice(21), 3); outimage;
+end
