@@ -9,6 +9,12 @@
 //! unless `SIMC_TESTBATCH` is set.  Each program is copied into a directory
 //! of its own and compiled only if the copy matches its checksum in
 //! tests/testbatch/SHA256SUMS.
+//!
+//! What a program needs that the TestBatch lacks is in
+//! tests/testbatch/fixtures/NAME: the files there are copied next to it,
+//! but for `stdin`, which it reads on standard input, and `expected`, the
+//! output it must give, from cim, for a program that judges no result of
+//! its own.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -121,6 +127,20 @@ fn run_one(src: &Path, sum: &str, work: &Path) -> Result<(String, String), Strin
     if sha256(&copy) != sum {
         return Err(format!("{}: does not match SHA256SUMS, so was not compiled", name));
     }
+    let fixtures = testbatch_dir().join("fixtures").join(&name);
+    if let Ok(files) = std::fs::read_dir(&fixtures) {
+        for f in files {
+            let f = f.unwrap().path();
+            let file = f.file_name().unwrap();
+            if file != "stdin" && file != "expected" {
+                std::fs::copy(&f, work.join(file)).unwrap();
+            }
+        }
+    }
+    let stdin = match std::fs::File::open(fixtures.join("stdin")) {
+        Ok(f) => Stdio::from(f),
+        Err(_) => Stdio::null(),
+    };
     let out = Command::new(env!("CARGO_BIN_EXE_simc"))
         .current_dir(work)
         .arg(src.file_name().unwrap())
@@ -136,7 +156,7 @@ fn run_one(src: &Path, sum: &str, work: &Path) -> Result<(String, String), Strin
     let stderr = work.join("stderr");
     let mut child = runner(&work.join(&name))
         .current_dir(work)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(std::fs::File::create(&stdout).unwrap())
         .stderr(std::fs::File::create(&stderr).unwrap())
         .spawn()
@@ -153,7 +173,17 @@ fn run_one(src: &Path, sum: &str, work: &Path) -> Result<(String, String), Strin
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let printed = String::from_utf8_lossy(&std::fs::read(&stdout).unwrap()).into_owned();
+    let bytes = std::fs::read(&stdout).unwrap();
+    let printed = String::from_utf8_lossy(&bytes).into_owned();
+    if let Ok(expected) = std::fs::read(fixtures.join("expected")) {
+        let outcome = match status {
+            Some(s) if s.success() && bytes == expected => "pass",
+            None => "timeout",
+            _ => "different",
+        };
+        let printed = printed + &String::from_utf8_lossy(&std::fs::read(&stderr).unwrap());
+        return Ok((outcome.to_string(), printed));
+    }
     let errors = printed.lines().filter(|l| is_error_line(l)).count();
     // simtst00 says so in words of its own.
     let lower = printed.to_ascii_lowercase();
