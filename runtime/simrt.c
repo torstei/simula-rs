@@ -2183,6 +2183,62 @@ sim_argv (void)
   return (sim_int) (intptr_t) main_argv;
 }
 
+/* ---- sysenv: the command line and the environment, copied ------------ */
+
+extern char **environ;
+
+static sim_text
+text_of (const char *s, size_t n)
+{
+  sim_text t = new_text ((sim_int) n);
+  if (n > 0)
+    memcpy (chars (t), s, n);
+  return t;
+}
+
+sim_text
+sim_sysenv_argument (sim_int i)
+{
+  if (i < 0 || i >= main_argc)
+    sim_error ("sysenv: no command-line word %lld", (long long) i);
+  return text_of (main_argv[i], strlen (main_argv[i]));
+}
+
+sim_int
+sim_sysenv_envcount (void)
+{
+  sim_int n = 0;
+  while (environ && environ[n])
+    n++;
+  return n;
+}
+
+/* Entry i of the environment, counted from 1 as the arrays holding it
+   are; an entry without '=' is a name with an empty value.  */
+static const char *
+env_entry (sim_int i)
+{
+  if (i < 1 || i > sim_sysenv_envcount ())
+    sim_error ("sysenv: no environment variable %lld", (long long) i);
+  return environ[i - 1];
+}
+
+sim_text
+sim_sysenv_envname (sim_int i)
+{
+  const char *e = env_entry (i);
+  const char *eq = strchr (e, '=');
+  return text_of (e, eq ? (size_t) (eq - e) : strlen (e));
+}
+
+sim_text
+sim_sysenv_envvalue (sim_int i)
+{
+  const char *e = env_entry (i);
+  const char *eq = strchr (e, '=');
+  return eq ? text_of (eq + 1, strlen (eq + 1)) : SIM_NOTEXT;
+}
+
 /* ---- Calls from C ----------------------------------------------------- */
 
 /* The procedure an external C procedure gets for a procedure parameter
@@ -2382,8 +2438,8 @@ sim_text_cstr_or_null (sim_text t)
 
 /* The environment's procedures making the system files and writing what
    is left in sysout (environment.sim), as the compiler names them.  */
-void simenv__simenv__start (void *env);
-void simenv__simenv__stop (void *env);
+void Simenv__simenv__start (void *env);
+void Simenv__simenv__stop (void *env);
 
 /* Whether the runtime has started, by sim_main or sim_start.  Starting it
    again would make the collector scan only part of the main stack.  */
@@ -2397,13 +2453,13 @@ sim_start_at (int argc, char **argv, void *stack_top)
   running = 1;
   sim_main_stack_top = stack_top;
   sim_init (argc, argv);
-  simenv__simenv__start (NULL);
+  Simenv__simenv__start (NULL);
 }
 
 void
 sim_stop (void)
 {
-  simenv__simenv__stop (NULL);
+  Simenv__simenv__stop (NULL);
   fflush (stdout);
 }
 

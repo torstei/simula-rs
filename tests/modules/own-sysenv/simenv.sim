@@ -1,0 +1,6 @@
+! Expected output written by hand: cim has no built-in sysenv;
+! A module of the user's own, named as simc's file classes are;
+procedure hello;
+begin
+   outtext("the program's own simenv"); outimage;
+end;

@@ -1,0 +1,15 @@
+! Expected output written by hand: cim has no built-in sysenv;
+begin
+   external class simenv;
+   ! Without an identification, sysenv is the program's own module;
+   begin
+      external class sysenv;
+      getenv;
+      hello;
+   end;
+   ! With one, the module built into simc;
+   begin
+      external class sysenv = "<sysenv>";
+      outint(getarguments.count, 2); outimage;
+   end;
+end

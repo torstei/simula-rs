@@ -410,6 +410,13 @@ void sim_init (int argc, char **argv);
    name included, and the C argument vector as an integer.  */
 sim_int sim_argc (void);
 sim_int sim_argv (void);
+
+/* For the sysenv module: command-line word i, counted from 0, and the
+   environment's variables, counted from 1, each as a new text.  */
+sim_text sim_sysenv_argument (sim_int i);
+sim_int sim_sysenv_envcount (void);
+sim_text sim_sysenv_envname (sim_int i);
+sim_text sim_sysenv_envvalue (sim_int i);
 int sim_main (void (*main_block) (void));	/* runs the program */
 
 #endif

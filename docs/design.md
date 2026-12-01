@@ -131,7 +131,13 @@ no frame: its procedures and classes get no environment.  The hash covers
 the source, the name, the imports' hashes and the compiler's version, so an
 interface file is rewritten only when the module changes, and a module
 compiled against an older version of another is found out.  Programs and
-modules import with cim's `external class NAME;`.
+modules import with cim's `external class NAME;`, or with an external
+identification, the Standard's string after the name: as in cim the path of
+the module's file, or `"<NAME>"` for a module built into simc.  Built-in
+modules have capitalised names inside simc, `Simenv` and `Sysenv`, which no
+module compiled from a file has, being named after its file in lower case;
+so a program's own module may have the same name, and their symbols
+differ.
 
 ## Architecture
 
@@ -175,6 +181,11 @@ programs write under lock is seen.  `sysin` and `sysout` are objects of
 its classes, made at the start of the program, and two scopes around every
 program and module stand for `inspect sysin do inspect sysout do`, so that a
 module's `outtext` writes to the same `sysout` as the program's.
+A second built-in module, `sysenv` (`runtime/sysenv.sim`), is imported only
+by the programs naming it, as `"<sysenv>"`, and compiled with every program
+like the environment.  It holds the command line and the environment variables in
+objects of classes that only keep what they are given; the procedures
+making them copy what the runtime gives, so tests can make their own.
 
 ## The intermediate form (SIR)
 

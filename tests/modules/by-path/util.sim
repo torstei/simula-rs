@@ -1,0 +1,6 @@
+class counter;
+begin
+   integer n;
+   procedure up;
+      n := n + 1;
+end;

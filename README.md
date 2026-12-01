@@ -91,7 +91,11 @@ compiled against and a hash of all that.  The interface is written next to
 the object file unless `-J` says otherwise, and found in the current
 directory or a directory given with `-I`; it is rewritten only when the
 module has changed, so build tools rebuild only what depends on a real
-change.  As in cim, importing a module also makes visible what it imports.
+change.  As in cim, an external identification names the module's file
+instead, with or without `.sim` or `.simi`: `external class point =
+"lib/geometry.sim";` reads `lib/geometry.simi`, and `point` is then a class
+the module declares.  The identification `"<NAME>"` names a module built
+into simc.  As in cim, importing a module also makes visible what it imports.
 A program is linked with the object files of the modules it imports,
 directly or not.  Importing a module compiled against an older version of
 another is an error, naming the module to compile again.
@@ -209,6 +213,28 @@ Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
 the number of command-line words, the program's name included, and the
 address of the C argument vector.
 
+### The command line and the environment
+
+The module `sysenv`, built into simc, gives the command line and the
+environment variables to a program that imports it by its identification,
+`"<sysenv>"`, which leaves the name `sysenv` free for a module of the
+program's own:
+
+```simula
+external class sysenv = "<sysenv>";
+ref(commandlinearguments) args;
+ref(environmentinformation) env;
+args :- getarguments;    ! args.arguments(0) is the program's name
+env :- getenv;           ! env.lookup("HOME"), env.defined("HOME")
+```
+
+Each kind of information is an object of a class of its own, holding copies
+made when the procedure is called, and nothing more: `count` gives the
+number of words or variables, `lookup` a variable's value, or `notext` if
+it is not set, and `defined` whether it is set at all.  A test can make its
+own, with `new commandlinearguments(words)` or
+`new environmentinformation(names, values)` on text arrays it fills in.
+
 Compiled programs read a few environment variables:
 
 | variable | effect |
@@ -242,8 +268,9 @@ cargo test
 compiles every program in `tests/programs` with `simc`, runs it, and compares
 its output with the `.expected` file beside it.  Those files come from cim, the
 reference implementation; `tests/update-expected.sh` regenerates them (it needs
-`cim` on `PATH`).  A program reads `NAME.input` on standard input and gets the
-lines of `NAME.args` as arguments, where those exist.
+`cim` on `PATH`).  A program reads `NAME.input` on standard input, gets the
+lines of `NAME.args` as arguments, and runs with the `NAME=VALUE` lines of
+`NAME.env` added to its environment, where those exist.
 A program that ends in a run-time error has a `NAME.stderr` with cim's message;
 simc's must name the same source line.  Where cim gets a program wrong, its
 first line says the expected output is written by hand, and the script leaves

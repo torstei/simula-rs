@@ -66,12 +66,21 @@ pub enum DeclKind {
     Switch { name: Ident, targets: Vec<Expr> },
     Proc(ProcDecl),
     Class(ClassDecl),
-    /// `external class a, b;` or `external procedure p;`: the modules of
-    /// those names, whose declarations become visible here.
-    External { procedure: bool, names: Vec<Ident> },
+    /// `external class a, b = "lib/b.sim";` or `external procedure p;`: the
+    /// modules of those names, whose declarations become visible here.
+    External { procedure: bool, items: Vec<ExternalItem> },
     /// `external C procedure name is <procedure heading>;;`: the C function
     /// `name`, spelt as written, called as the procedure declared.
     ExternalC { name: String, decl: ProcDecl },
+}
+
+/// A module named in an external declaration, with the string identifying
+/// it, if one is given: `"<name>"` for a module built into simc, or else
+/// the path of the module's file.
+#[derive(Clone, Debug)]
+pub struct ExternalItem {
+    pub name: Ident,
+    pub identification: Option<(String, Span)>,
 }
 
 #[derive(Clone, Debug)]

@@ -123,8 +123,18 @@ pub use simc_sema::ENVIRONMENT;
 /// The environment's source, built into simc.
 pub const ENVIRONMENT_SOURCE: &str = include_str!("../../../runtime/environment.sim");
 
-/// Finds interfaces in the directories of `-I` options, and the
-/// environment in simc itself.
+/// The module of information about the program's surroundings.
+pub const SYSENV: &str = "Sysenv";
+pub const SYSENV_SOURCE: &str = include_str!("../../../runtime/sysenv.sim");
+
+/// The modules built into simc, compiled and linked with every program: their
+/// names, file names and sources.  A program names one by the external
+/// identification "<name>", the name in lower case.
+pub const BUILT_IN: [(&str, &str, &str); 2] =
+    [(ENVIRONMENT, "environment.sim", ENVIRONMENT_SOURCE), (SYSENV, "sysenv.sim", SYSENV_SOURCE)];
+
+/// Finds interfaces in the directories of `-I` options, and the built-in
+/// modules in simc itself.
 pub struct FileLoader {
     pub search: Vec<PathBuf>,
     /// The modules' sources, for rendering diagnostics.
@@ -138,27 +148,47 @@ impl FileLoader {
         FileLoader { search, files: Vec::new(), objects: Vec::new() }
     }
 
-    fn find(&self, name: &str) -> Option<PathBuf> {
-        self.search.iter().map(|d| d.join(format!("{}.simi", name))).find(|p| p.is_file())
+    fn find(&self, file: &str) -> Option<PathBuf> {
+        self.search.iter().map(|d| d.join(file)).find(|p| p.is_file())
+    }
+
+    /// The interface of the module `name`, or of the module whose file an
+    /// external identification names: with or without `.sim` or `.simi`,
+    /// from the current directory or a directory of `-I`.
+    fn find_interface(&self, name: &str, identification: Option<&str>) -> Result<PathBuf, String> {
+        let dirs = || self.search.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ");
+        let Some(path) = identification else {
+            return self.find(&format!("{}.simi", name)).ok_or_else(|| {
+                let mut e = format!("no interface {}.simi in {}; compile the module with -c, or give its directory with -I", name, dirs());
+                if BUILT_IN.iter().any(|m| m.0.eq_ignore_ascii_case(name)) {
+                    e += &format!("; for the module built into simc, say external class {} = \"<{}>\"", name, name);
+                }
+                e
+            });
+        };
+        let stem = path.strip_suffix(".simi").or_else(|| path.strip_suffix(".sim")).unwrap_or(path);
+        let file = format!("{}.simi", stem);
+        let found = if Path::new(&file).is_absolute() { Some(PathBuf::from(&file)).filter(|p| p.is_file()) } else { self.find(&file) };
+        found.ok_or_else(|| format!("no interface {} in {}; compile the module with -c, or give its directory with -I", file, dirs()))
     }
 }
 
 impl Loader for FileLoader {
-    fn load(&mut self, name: &str) -> Result<LoadedModule, String> {
-        if name == ENVIRONMENT {
-            let source = ENVIRONMENT_SOURCE.as_bytes().to_vec();
+    fn load(&mut self, name: &str, identification: Option<&str>) -> Result<LoadedModule, String> {
+        if let Some(built_in) = identification.and_then(|i| i.strip_prefix('<')).and_then(|i| i.strip_suffix('>')) {
+            let Some(&(name, file_name, source)) = BUILT_IN.iter().find(|m| m.0.to_ascii_lowercase() == built_in) else {
+                return Err(format!("no module <{}> is built into simc", built_in));
+            };
+            let source = source.as_bytes().to_vec();
             let iface = Interface { name: name.to_string(), object: None, imports: Vec::new(), source: source.clone() };
             let base = FIRST_BASE + (self.files.len() as u32) * (1 << 26);
-            let file = SourceFile::with_base("environment.sim", source, base);
+            let file = SourceFile::with_base(file_name, source, base);
             let unit = simc_syntax::parse_unit(&file).map_err(|d| d.render(&file))?;
-            let simc_syntax::ast::Unit::Module(decls) = unit else { unreachable!("the environment is a module") };
+            let simc_syntax::ast::Unit::Module(decls) = unit else { unreachable!("a built-in module is a module") };
             self.files.push(file);
             return Ok(LoadedModule { name: name.to_string(), hash: iface.hash(), imports: Vec::new(), decls });
         }
-        let path = self.find(name).ok_or_else(|| {
-            let dirs: Vec<String> = self.search.iter().map(|d| d.display().to_string()).collect();
-            format!("no interface {}.simi in {}; compile the module with -c, or give its directory with -I", name, dirs.join(", "))
-        })?;
+        let path = self.find_interface(name, identification)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
         let (iface, hash) = Interface::parse(&bytes, &path)?;
         if iface.hash() != hash {
@@ -173,7 +203,9 @@ impl Loader for FileLoader {
             simc_syntax::ast::Unit::Program(_) => return Err(format!("{} holds a program, not a module", path.display())),
         };
         self.files.push(file);
-        self.objects.push(object);
+        if !self.objects.contains(&object) {
+            self.objects.push(object);
+        }
         Ok(LoadedModule { name: iface.name, hash, imports: iface.imports, decls })
     }
 }

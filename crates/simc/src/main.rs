@@ -3,7 +3,7 @@
 
 mod interface;
 
-use interface::{FileLoader, Interface, ENVIRONMENT, ENVIRONMENT_SOURCE};
+use interface::{FileLoader, Interface, BUILT_IN};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -251,14 +251,18 @@ fn run_cc(o: &Opts, mut cmd: Command) -> Result<(), String> {
     }
 }
 
-/// The environment module, lowered.
-fn environment_sir() -> Result<simc_sir::Module, String> {
-    let file = simc_syntax::SourceFile::new("environment.sim", ENVIRONMENT_SOURCE.as_bytes().to_vec());
+/// A built-in module, lowered.
+fn built_in_sir(name: &str, file_name: &str, source: &str) -> Result<simc_sir::Module, String> {
+    let file = simc_syntax::SourceFile::new(file_name, source.as_bytes().to_vec());
     let unit = simc_syntax::parse_unit(&file).map_err(|d| d.render(&file))?;
-    let simc_syntax::ast::Unit::Module(m) = unit else { unreachable!("the environment is a module") };
+    let simc_syntax::ast::Unit::Module(m) = unit else { unreachable!("a built-in module is a module") };
     let mut loader = FileLoader::new(Vec::new());
-    let hir = simc_sema::check(simc_sema::Source::Module(&m), ENVIRONMENT, None, &mut loader).map_err(|d| d.render(&file))?;
-    Ok(simc_sir::lower(&hir, ENVIRONMENT, &file))
+    let hir = simc_sema::check(simc_sema::Source::Module(&m), name, None, &mut loader).map_err(|d| {
+        let mut files = vec![&file];
+        files.extend(loader.files.iter());
+        d.render_in(&files)
+    })?;
+    Ok(simc_sir::lower(&hir, name, &file))
 }
 
 /// Compiles a module to an object file through libgccjit.
@@ -276,18 +280,22 @@ fn gccjit_object(_: &Opts, _: &simc_sir::Module, _: &Path) -> Result<(), String>
 /// Links `inputs` with the runtime and the environment into an executable.
 fn link(o: &Opts, scratch: &Scratch, inputs: &[PathBuf], output: &Path) -> Result<(), String> {
     let rt = scratch.runtime();
-    let env_sir = environment_sir()?;
-    let env = if o.gccjit {
-        let env = rt.join("simenv.o");
-        gccjit_object(o, &env_sir, &env)?;
-        env
-    } else {
-        let env = rt.join("simenv.c");
-        std::fs::write(&env, simc_backend_c::emit(&env_sir, &simc_backend_c::Options { line_directives: false })).map_err(|e| e.to_string())?;
-        env
-    };
+    let mut built_in = Vec::new();
+    for (name, file_name, source) in BUILT_IN {
+        let sir = built_in_sir(name, file_name, source)?;
+        let path = if o.gccjit {
+            let path = rt.join(format!("{}.o", name));
+            gccjit_object(o, &sir, &path)?;
+            path
+        } else {
+            let path = rt.join(format!("{}.c", name));
+            std::fs::write(&path, simc_backend_c::emit(&sir, &simc_backend_c::Options { line_directives: false })).map_err(|e| e.to_string())?;
+            path
+        };
+        built_in.push(path);
+    }
     let mut cmd = cc_command(o, scratch);
-    cmd.arg("-o").arg(output).args(inputs).arg(&env).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
+    cmd.arg("-o").arg(output).args(inputs).args(&built_in).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
     cmd.args(&o.link).arg("-lm");
     run_cc(o, cmd)
 }

@@ -1,0 +1,4 @@
+! error on line 3: expected a string identifying the module;
+begin
+   external class sysenv = 3;
+end

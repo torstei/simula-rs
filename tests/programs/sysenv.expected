@@ -1,0 +1,12 @@
+ 4
+[one]
+[]
+[three words here]
+hello, world
+SYSENV_EMPTY is defined
+and is notext
+SYSENV_UNSET is not
+and is notext
+ 2-v
+ 3firstsecond
+the program's own

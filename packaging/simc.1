@@ -26,6 +26,20 @@ A program or module imports a module with
 which looks for \fIname\fB.simi\fR in the current directory and the
 directories given with
 .BR \-I .
+.BR "external class \fIname\fB = \(dq\fIfile\fB\(dq;"
+reads the interface of the module in \fIfile\fR, with or without
+.BR .sim ;
+.BR "\(dq<\fIname\fB>\(dq"
+names a module built into
+.BR simc .
+The built-in module
+.BR sysenv ,
+imported with
+.BR "external class sysenv = \(dq<sysenv>\(dq;" ,
+gives a program its command line, with
+.BR getarguments ,
+and its environment variables, with
+.BR getenv .
 A procedure declared
 .B external C procedure
 calls a C function, linked from an object or C file given on the command

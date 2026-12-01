@@ -1,0 +1,70 @@
+% sysenv.sim -- what a program can learn about its surroundings, for a
+% program or module saying external class sysenv = "<sysenv>";.  simc
+% builds it in and links it with every program.
+%
+% Copyright (C) 2026 Torstein Tauno Svendsen
+% SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
+% See EXCEPTION in this directory.
+%
+% Each kind of information is an object of a class of its own, holding
+% copies made when a procedure get... is called; the objects only hold
+% them, so a test can make its own with new.  Names with a double
+% underscore are the module's own, not part of its interface.
+
+! The command-line words, arguments(0) being the program's name;
+class commandlinearguments(arguments); text array arguments;
+begin
+   integer procedure count;
+      count := upperbound(arguments, 1) - lowerbound(arguments, 1) + 1;
+end;
+
+! The environment's variables: names(i) is set to values(i);
+class environmentinformation(names, values); text array names, values;
+begin
+   integer procedure count;
+      count := upperbound(names, 1) - lowerbound(names, 1) + 1;
+
+   ! Where variable is in names, or lowerbound - 1 if it is not;
+   integer procedure sysenv__find(variable); text variable;
+   begin
+      integer i;
+      sysenv__find := lowerbound(names, 1) - 1;
+      for i := upperbound(names, 1) step -1 until lowerbound(names, 1) do
+         if names(i) = variable then sysenv__find := i;
+   end;
+
+   boolean procedure defined(variable); text variable;
+      defined := sysenv__find(variable) >= lowerbound(names, 1);
+
+   ! The variable's value, notext if it is not set;
+   text procedure lookup(variable); text variable;
+   begin
+      integer i;
+      i := sysenv__find(variable);
+      if i >= lowerbound(names, 1) then lookup :- values(i);
+   end;
+end;
+
+ref(commandlinearguments) procedure getarguments;
+begin
+   text array words(0:Argc - 1);
+   integer i;
+   for i := 0 step 1 until Argc - 1 do
+      words(i) :- sysenv__argument(i);
+   getarguments :- new commandlinearguments(words);
+end;
+
+ref(environmentinformation) procedure getenv;
+begin
+   integer n, i;
+   n := sysenv__envcount;
+   begin
+      text array names, values(1:n);
+      for i := 1 step 1 until n do
+      begin
+         names(i) :- sysenv__envname(i);
+         values(i) :- sysenv__envvalue(i);
+      end;
+      getenv :- new environmentinformation(names, values);
+   end;
+end;

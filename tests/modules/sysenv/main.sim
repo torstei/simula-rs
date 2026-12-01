@@ -1,0 +1,13 @@
+! Expected output written by hand: cim has no sysenv;
+begin
+   external class settings;
+   text array names, values(1:1);
+   ref(environmentinformation) env;
+
+   ! Importing settings makes sysenv's classes and procedures visible too;
+   outint(getarguments.count, 2); outimage;
+   names(1) :- "COLOUR"; values(1) :- "blue";
+   env :- new environmentinformation(names, values);
+   outtext(setting(env, "COLOUR", "red")); outimage;
+   outtext(setting(env, "SIZE", "large")); outimage;
+end
