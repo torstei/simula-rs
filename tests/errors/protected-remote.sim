@@ -3,5 +3,5 @@ begin
    class A; protected p; hidden protected h;
    begin integer p, h; procedure f; ; end;
    ref(A) x; x :- new A;
-   outint(x.p, 3)
+   outint(x.p, 3);
 end

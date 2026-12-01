@@ -9,7 +9,7 @@ begin
    procedure swap(x, y); name x, y; integer x, y;
    begin
       integer tmp;
-      tmp := x; x := y; y := tmp
+      tmp := x; x := y; y := tmp;
    end;
 
    procedure inc(x); name x; real x;
@@ -39,5 +39,5 @@ begin
    settext(t);
    outtext(t); outimage;
 
-   assign(i + 1)
+   assign(i + 1);
 end

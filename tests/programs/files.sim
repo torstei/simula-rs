@@ -53,5 +53,5 @@ begin
    sysout.outtext("via sysout"); outint(sysout.pos, 4); outimage;
    outtext("abc"); sysout.setpos(2); outtext("X"); outimage;
    outtext("prompt> "); breakoutimage; outtext("after the break"); outimage;
-   inspect sysout do begin outtext("inspected sysout"); outimage end
+   inspect sysout do begin outtext("inspected sysout"); outimage end;
 end

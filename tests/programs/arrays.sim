@@ -14,12 +14,12 @@ begin
       procedure push (x); integer x;
       begin
          top := top + 1;
-         items (top) := x
+         items (top) := x;
       end;
       integer procedure pop;
       begin
          pop := items (top);
-         top := top - 1
+         top := top - 1;
       end;
    end;
 
@@ -30,20 +30,20 @@ begin
       integer k, total;
       for k := lowerbound (v, 1) step 1 until upperbound (v, 1) do
          total := total + v (k);
-      sum := total
+      sum := total;
    end;
 
    procedure clobber (v); value v; integer array v;
    begin
       v (1) := -99;
-      outint (v (1), 4); outimage
+      outint (v (1), 4); outimage;
    end;
 
    procedure fill (v, x); integer array v; integer x;
    begin
       integer k;
       for k := lowerbound (v, 1) step 1 until upperbound (v, 1) do
-         v (k) := x
+         v (k) := x;
    end;
 
    for i := 1 step 1 until 5 do
@@ -57,7 +57,7 @@ begin
    begin
       for j := -1 step 1 until 1 do
          outfix (m (i, j), 1, 6);
-      outimage
+      outimage;
    end;
    outint (lowerbound (m, 2), 3); outint (upperbound (m, 2), 3); outimage;
 
@@ -74,7 +74,7 @@ begin
    names (2) := "BETA";
    for i := 1 step 1 until 3 do
    begin
-      outtext (names (i)); outchar (' ')
+      outtext (names (i)); outchar (' ');
    end;
    outimage;
    names (1).setpos (3);
@@ -109,7 +109,7 @@ begin
    for n := 2, 4 do
    begin
       integer array b (1:n);
-      outint (upperbound (b, 1), 3)
+      outint (upperbound (b, 1), 3);
    end;
    outimage;
 

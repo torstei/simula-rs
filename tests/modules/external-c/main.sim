@@ -41,5 +41,5 @@ begin
    outfix(r, 2, 6); outimage;
    outfix(cscale(1.25, 3), 2, 6); outfix(new cwrap.twice(4.5), 2, 6);
    outint(new cwrap.vowels("seventeen bananas"), 3); outimage;
-   say("from Simula")
+   say("from Simula");
 end

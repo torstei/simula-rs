@@ -1,5 +1,5 @@
 ! error on line 4: 'f' is protected in class a;
 begin
    class A; protected f; begin procedure f; outtext("f"); end;
-   new A.f
+   new A.f;
 end

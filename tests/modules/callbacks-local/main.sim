@@ -13,17 +13,17 @@ begin
       procedure count(n); integer n;
       begin
          total := total + n;
-         outtext(tag); outint(total, 5); outimage
+         outtext(tag); outint(total, 5); outimage;
       end;
       total := start;
-      ontick(count)
+      ontick(count);
    end;
 
    procedure garbage;
    begin
       integer i;
       text t;
-      for i := 1 step 1 until 20000 do t :- blanks(50)
+      for i := 1 step 1 until 20000 do t :- blanks(50);
    end;
 
    register(100, "first");
@@ -31,5 +31,5 @@ begin
    garbage;
    tick(1);
    garbage;
-   tick(2)
+   tick(2);
 end

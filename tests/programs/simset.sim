@@ -8,9 +8,9 @@ Simset begin
       while x =/= none do
       begin
          outint(x.v, 3);
-         x :- x.suc
+         x :- x.suc;
       end;
-      outint(h.cardinal, 5); outimage
+      outint(h.cardinal, 5); outimage;
    end;
 
    ref(Head) a, b;
@@ -36,5 +36,5 @@ Simset begin
    a.clear;
    show(a);
    if a.empty and not b.empty then outtext("a empty, b not");
-   outimage
+   outimage;
 end

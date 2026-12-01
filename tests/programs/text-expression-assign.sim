@@ -9,14 +9,14 @@ begin
    text procedure middle(s); text s;
    begin
       calls := calls + 1;
-      middle :- s.sub(3, 4)
+      middle :- s.sub(3, 4);
    end;
 
    ! Right-justify t in field, as simula-libs' utilities does;
    procedure rjust(field, t); text field, t;
    begin
       field := notext;
-      field.sub(field.length - t.length + 1, t.length) := t
+      field.sub(field.length - t.length + 1, t.length) := t;
    end;
 
    field :- blanks(10);
@@ -41,5 +41,5 @@ begin
 
    t :- copy("x  y  ");
    t.strip := "ab";
-   outtext("["); outtext(t); outtext("]"); outimage
+   outtext("["); outtext(t); outtext("]"); outimage;
 end

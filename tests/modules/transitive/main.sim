@@ -5,5 +5,5 @@ begin
    ref(middle) m;
    m :- new middle;
    outint(m.quad(3), 4); outint(square(5), 4); outint(new base.twice(7), 4);
-   outimage
+   outimage;
 end

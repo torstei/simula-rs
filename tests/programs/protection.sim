@@ -10,7 +10,7 @@ begin
       begin
          balance := balance + x;
          secret := secret + 1;
-         log("deposit")
+         log("deposit");
       end;
       ! Remote access to another object's protected attributes, from
         inside the class;
@@ -19,14 +19,14 @@ begin
          begin
             outtext(owner); outtext(" has ");
             outtext(if balance > other.balance then "more" else "less");
-            outtext(", secrets"); outint(secret + other.secret, 3); outimage
+            outtext(", secrets"); outint(secret + other.secret, 3); outimage;
          end;
       class Statement;
       begin
-         outtext("statement for "); outtext(owner); outfix(balance, 2, 8); outimage
+         outtext("statement for "); outtext(owner); outfix(balance, 2, 8); outimage;
       end;
       procedure printstatement; new Statement;
-      inner
+      inner;
    end;
 
    ! A subclass sees the protected attributes, but not the hidden one,
@@ -40,7 +40,7 @@ begin
       begin
          balance := balance * (1 + rate);
          secret := 99;
-         log("interest")
+         log("interest");
       end;
       procedure peek(a); ref(Account) a;
       begin outtext("peek"); outfix(a.balance, 2, 8); outimage end;
@@ -52,7 +52,7 @@ begin
    begin
       real balance;
       balance := -1;
-      outtext("locked has its own balance"); outfix(balance, 2, 7); outimage
+      outtext("locked has its own balance"); outfix(balance, 2, 7); outimage;
    end;
    Account class Checking;
    begin
@@ -77,6 +77,6 @@ begin
    Account("dee") begin
       procedure log(t); text t; begin outtext("block log: "); outtext(t); outimage end;
       deposit(5);
-      outfix(balance, 2, 6); outimage
-   end
+      outfix(balance, 2, 6); outimage;
+   end;
 end

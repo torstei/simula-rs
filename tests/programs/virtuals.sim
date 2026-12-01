@@ -6,7 +6,7 @@ begin
       procedure show;
       begin
          describe;
-         outtext (" area "); outfix (area, 2, 8); outimage
+         outtext (" area "); outfix (area, 2, 8); outimage;
       end;
    end;
 
@@ -26,7 +26,7 @@ begin
    begin
       procedure describe;
       begin
-         outtext (colour); outtext (" tile")
+         outtext (colour); outtext (" tile");
       end;
    end;
 
@@ -38,7 +38,7 @@ begin
       begin
          integer i;
          for i := 1 step 1 until times do outtext ("...");
-         outimage
+         outimage;
       end;
       integer procedure legs; legs := 4;
       speak (1);
@@ -50,7 +50,7 @@ begin
       begin
          integer i;
          for i := 1 step 1 until times do outtext ("woof ");
-         outimage
+         outimage;
       end;
    end;
 
@@ -71,7 +71,7 @@ begin
       begin
          outtext ("("); if left =/= none then left.visit;
          outtext (","); if right =/= none then right.visit;
-         outtext (")")
+         outtext (")");
       end;
    end;
 

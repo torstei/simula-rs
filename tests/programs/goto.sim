@@ -7,21 +7,21 @@ begin
    begin
       outtext("leave "); outint(k, 2); outimage;
       if k > 0 then goto done;
-      outtext("not left"); outimage
+      outtext("not left"); outimage;
    end;
 
    procedure deep(k); integer k;
    begin
       if k = 0 then goto t(1);
       deep(k - 1);
-      outtext("not reached"); outimage
+      outtext("not reached"); outimage;
    end;
 
    class Jumper(k); integer k;
    begin
       outtext("jumper "); outint(k, 2); outimage;
       if k = 2 then goto later;
-      outtext("jumper done"); outimage
+      outtext("jumper done"); outimage;
    end;
 
    ! A backward local jump as a loop;
@@ -40,7 +40,7 @@ again:
          x :- new Jumper(1);
          if j = 7 then goto out1;
       end;
-      outtext("not reached"); outimage
+      outtext("not reached"); outimage;
    end;
 out1:
    outtext("out of blocks"); outimage;
@@ -78,23 +78,23 @@ later:
          procedure inner2;
          begin
             count := count + 1;
-            goto retry
+            goto retry;
          end;
       retry:
          if count < 3 then inner2;
-         outtext("count "); outint(count, 2); outimage
+         outtext("count "); outint(count, 2); outimage;
       end;
-      outer
+      outer;
    end;
    ! Out of a while loop and a for loop;
    i := 0;
    while true do
    begin
       i := i + 1;
-      if i = 5 then goto w
+      if i = 5 then goto w;
    end;
 w: outint(i, 3); outimage;
    for i := 1 step 1 until 100 do
       if i * i > 50 then goto f;
-f: outint(i, 3); outimage
+f: outint(i, 3); outimage;
 end

@@ -2,5 +2,5 @@
 begin
    integer k;
    integer n = k + 1;
-   outint(n, 3)
+   outint(n, 3);
 end

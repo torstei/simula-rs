@@ -7,7 +7,7 @@ begin
       procedure hit(n); integer n;
       begin
          procedure add; begin hits := hits + n; g := g + 1 end;
-         add; add
+         add; add;
       end;
       ref(Base) procedure me; me :- this Base;
    end;
@@ -17,7 +17,7 @@ begin
       integer local;
       procedure deeper; local := local + n;
       if n > 0 then begin deeper; walk := local + walk(n - 1) end
-      else walk := 0
+      else walk := 0;
    end;
 
    integer seen;

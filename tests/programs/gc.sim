@@ -27,9 +27,9 @@ begin
             detach;
             if local.v <> k then outtext("local lost");
             held.v := held.v + 1;
-            k := k + 1
-         end
-      end
+            k := k + 1;
+         end;
+      end;
    end;
 
    ref(Node) list, x;
@@ -46,8 +46,8 @@ begin
       begin
          g :- new Node(k);
          g.tag :- blanks(40);
-         g.next :- new Node(-k)
-      end
+         g.next :- new Node(-k);
+      end;
    end;
 
    ! A procedure declaring a class, so its frame is on the heap, with a
@@ -60,7 +60,7 @@ begin
       a :- new Holder(n);
       garbage(2000);
       s := a.w + n;
-      frames := s
+      frames := s;
    end;
 
    for i := 1 step 1 until 200 do
@@ -69,19 +69,19 @@ begin
       x.next :- list;
       x.tag :- copy("node");
       list :- x;
-      garbage(50)
+      garbage(50);
    end;
    for i := 1 step 1 until 50 do keep(i) :- new Node(i * i);
    for i := 1 step 1 until 20 do
    begin
       texts(i) :- blanks(5);
-      texts(i).putint(i)
+      texts(i).putint(i);
    end;
    kp :- new Keeper;
    for i := 1 step 1 until 300 do
    begin
       resume(kp);
-      garbage(100)
+      garbage(100);
    end;
    j := 7;
    for i := 1 step 1 until 5 do sum := sum + frames(j);
@@ -91,7 +91,7 @@ begin
    begin
       if x.tag <> "node" then outtext("tag lost");
       i := i + x.v;
-      x :- x.next
+      x :- x.next;
    end;
    outint(i, 8); outimage;
    i := 0;
@@ -110,12 +110,12 @@ begin
          for r := 1 step 1 until 20 do
          begin
             garbage(30);
-            hold(n)
+            hold(n);
          end;
-         done := done + 1
+         done := done + 1;
       end;
       for i := 1 step 1 until 30 do activate new Worker(i);
       hold(1000);
-      outint(done, 4); outimage
-   end
+      outint(done, 4); outimage;
+   end;
 end

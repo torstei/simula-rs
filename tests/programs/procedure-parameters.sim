@@ -6,7 +6,7 @@ begin
       real h, s; integer i;
       h := (b - a) / n;
       for i := 0 step 1 until n - 1 do s := s + f(a + (i + 0.5) * h);
-      integral := s * h
+      integral := s * h;
    end;
 
    ! A formal procedure passed on;
@@ -22,14 +22,14 @@ begin
    integer procedure twice(k); integer k;
    begin
       outtext("twice"); outint(2 * k, 4); outimage;
-      twice := 2 * k
+      twice := 2 * k;
    end;
 
    ! Parameterless, and a name parameter in the specification;
    procedure repeat(n, body); integer n; procedure body is procedure body;;
    begin
       integer i;
-      for i := 1 step 1 until n do body
+      for i := 1 step 1 until n do body;
    end;
    procedure bump(x, by); name x; integer x; procedure by is procedure by(v); name v; integer v;;
       by(x);
@@ -39,7 +39,7 @@ begin
    procedure each(t, act); text t; procedure act is procedure act(c); character c;;
    begin
       t.setpos(1);
-      while t.more do act(t.getchar)
+      while t.more do act(t.getchar);
    end;
    procedure putup(c); character c; outchar(char(rank(c) - 32));
 
@@ -51,7 +51,7 @@ begin
       procedure discard(f); procedure f is procedure f;;
       begin outtext("discarding"); outimage; f end;
       report(area);
-      discard(area)
+      discard(area);
    end;
    Shape class Square(s); real s;
    begin
@@ -61,7 +61,7 @@ begin
 
    procedure visit(n, f); ref(Node) n; procedure f is procedure f(x); ref(Node) x;;
    begin
-      while n =/= none do begin f(n); n :- n.next end
+      while n =/= none do begin f(n); n :- n.next end;
    end;
    class Node(v); integer v; begin ref(Node) next; end;
    procedure printnode(x); ref(Node) x; outint(x.v, 3);
@@ -72,7 +72,7 @@ begin
       integer total;
       procedure add(k); integer k; total := total + k * n;
       apply(add, 1); apply(add, 2); apply(add, 3);
-      counter := total
+      counter := total;
    end;
 
    ! A typed formal passed on for an untyped one;
@@ -94,5 +94,5 @@ begin
    for i := 1 step 1 until 4 do begin ref(Node) x; x :- new Node(i); x.next :- list; list :- x end;
    visit(list, printnode); outimage;
    outint(counter(10), 5); outimage;
-   passtyped(twice)
+   passtyped(twice);
 end
