@@ -1,0 +1,41 @@
+begin
+   integer i;
+
+   procedure who(t); text t;
+   begin outtext("global who from "); outtext(t); outimage; end;
+
+   ! B matches the virtual of A and hides it, so who in C is a new
+     procedure, and calls through A still reach the one in B;
+   class A; protected who; virtual: procedure who;
+   begin
+      procedure who(t); text t;
+      begin outtext("A.who from "); outtext(t); outimage; end;
+      procedure callwho(t); text t; who(t);
+   end;
+   A class B; hidden who;
+   begin
+      procedure who(t); text t;
+      begin outtext("B.who from "); outtext(t); outimage; end;
+   end;
+   B class C;
+   begin
+      procedure who(t); text t;
+      begin outtext("C.who from "); outtext(t); outimage; end;
+      who("C");
+      callwho("C");
+      inspect this A do who("inspect this A in C");
+   end;
+
+   ! E hides i of D, uncovering i of P, and F hides that, uncovering the
+     global i;
+   class P; protected i; begin integer i; i := 1; end;
+   P class D; protected i; begin integer i; i := 2; end;
+   D class E; hidden i; begin outint(i, 2); outimage; end;
+   E class F; hidden i; begin outint(i, 2); outimage; end;
+
+   i := 3;
+   new C;
+   inspect new B do who("inspect new B");
+   E begin outint(i, 2); outimage; end;
+   F begin outint(i, 2); outimage; end;
+end

@@ -1,0 +1,7 @@
+class guarded; protected p; protected who; virtual: procedure who;
+begin
+   integer p;
+   procedure who; begin outtext("guarded.who"); outimage; end;
+   procedure callwho; who;
+   p := 1;
+end;

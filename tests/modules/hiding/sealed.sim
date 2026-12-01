@@ -1,0 +1,6 @@
+external class guarded;
+
+guarded class sealed; hidden who;
+begin
+   procedure who; begin outtext("sealed.who"); outimage; end;
+end;

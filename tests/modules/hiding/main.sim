@@ -1,0 +1,12 @@
+begin
+   ! who in leaf does not match the virtual sealed hides;
+   external class sealed;
+   sealed class leaf;
+   begin
+      procedure who; begin outtext("leaf.who"); outimage; end;
+      outint(p, 2); outimage;
+      callwho;
+      who;
+   end;
+   new leaf;
+end

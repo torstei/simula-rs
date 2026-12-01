@@ -172,10 +172,10 @@ struct Checker<'l> {
     virtual_sig_known: HashSet<VirtId>,
     /// Whether the system classes are declared, in the main scope.
     library: bool,
-    /// The attributes each class's heading specifies as protected or as
-    /// hidden.
+    /// The attributes each class's heading specifies as protected, and
+    /// those it hides, with the class declaring each.
     protected: HashMap<ClassId, HashSet<String>>,
-    hidden: HashMap<ClassId, HashSet<String>>,
+    hidden: HashMap<ClassId, HashMap<String, ClassId>>,
     /// The value of each constant, and the assignments storing the
     /// constants of each scope, made on entry.
     const_values: HashMap<VarId, Expr>,
@@ -793,11 +793,16 @@ impl Checker<'_> {
 
     /// Records the protection parts.  `protected` and `hidden` name
     /// attributes of the class itself; `hidden` may also name a protected
-    /// attribute of a prefix, which subclasses then no longer see.
+    /// attribute of a prefix, which subclasses then no longer see.  A
+    /// procedure matching a prefix's virtual is that prefix's attribute.
     fn protections(&mut self, work: &Work) {
         let own = |c: &Self, k: ClassId, n: &str| {
             c.hir.scopes[c.hir.classes[k].scope].names.contains_key(n)
                 || c.hir.classes[k].virtuals.iter().any(|&v| c.hir.virtuals[v].name == n)
+        };
+        let matches_virtual = |c: &Self, k: ClassId, n: &str| {
+            matches!(c.hir.scopes[c.hir.classes[k].scope].names.get(n), Some(Binding::Proc(_)))
+                && c.hir.chain(k).iter().any(|&p| c.hir.classes[p].virtuals.iter().any(|&v| c.hir.virtuals[v].name == n))
         };
         // Own attributes first, so that hiding a prefix's finds them.
         let mut of_prefix = Vec::new();
@@ -809,14 +814,13 @@ impl Checker<'_> {
                         self.error(n.span, format!("'{}' is specified twice as hidden or protected", n.name));
                         continue;
                     }
-                    if own(self, *id, &n.name) {
-                        if p.protected {
-                            self.protected.entry(*id).or_default().insert(n.name.clone());
+                    let hides_only = p.hidden && !p.protected;
+                    if own(self, *id, &n.name) && !(hides_only && matches_virtual(self, *id, &n.name)) {
+                        self.protected.entry(*id).or_default().insert(n.name.clone());
+                        if p.hidden && p.protected {
+                            self.hidden.entry(*id).or_default().insert(n.name.clone(), *id);
                         }
-                        if p.hidden {
-                            self.hidden.entry(*id).or_default().insert(n.name.clone());
-                        }
-                    } else if p.hidden && !p.protected {
+                    } else if hides_only {
                         of_prefix.push((*id, n));
                     } else {
                         self.error(n.span, format!("'{}' is not an attribute of class {}", n.name, cd.name.name));
@@ -824,11 +828,19 @@ impl Checker<'_> {
                 }
             }
         }
+        // Prefixes first, so that a level a prefix hides is passed over.
+        of_prefix.sort_by_key(|(id, _)| self.hir.classes[*id].depth);
         for (id, n) in of_prefix {
-            let level = self.hir.chain(id).into_iter().rev().skip(1).find(|&k| own(self, k, &n.name));
+            let level = self
+                .hir
+                .chain(id)
+                .into_iter()
+                .rev()
+                .skip(1)
+                .find(|&k| own(self, k, &n.name) && self.hider(&n.name, k, id).is_none());
             match level {
                 Some(k) if self.protected.get(&k).is_some_and(|s| s.contains(&n.name)) => {
-                    self.hidden.entry(id).or_default().insert(n.name.clone());
+                    self.hidden.entry(id).or_default().insert(n.name.clone(), k);
                 }
                 Some(_) => self.error(n.span, format!("'{}' is not protected in a prefix, so it cannot be hidden", n.name)),
                 None => {
@@ -839,25 +851,36 @@ impl Checker<'_> {
         }
     }
 
+    /// The class hiding attribute `name` of class `level` from the body of
+    /// class `k`: a prefix of `k`, not `k` itself.
+    fn hider(&self, name: &str, level: ClassId, k: ClassId) -> Option<ClassId> {
+        self.hidden
+            .iter()
+            .find(|&(&h, names)| names.get(name) == Some(&level) && h != k && self.hir.is_subclass(k, h))
+            .map(|(&h, _)| h)
+    }
+
+    /// The class whose protection part governs attribute `b` declared in
+    /// class `k`: a match of a virtual is protected as the virtual is.
+    fn protection_level(&self, k: ClassId, b: Binding) -> ClassId {
+        match b {
+            Binding::Proc(p) => self.hir.procs[p].virt.map_or(k, |v| self.hir.virtuals[v].class),
+            _ => k,
+        }
+    }
+
     /// Whether attribute `name` of class `level` may be used at `from`.
     /// A protected attribute may be used only inside the body of the class
     /// or of a subclass, and not inside the body of a subclass below a
-    /// class that hides it.  A hidden attribute is protected, but hides
-    /// nothing unless the class declaring it protects it.
+    /// class that hides it.
     fn accessible(&self, name: &str, level: ClassId, from: ScopeId) -> bool {
-        let in_set = |m: &HashMap<ClassId, HashSet<String>>, k: ClassId| m.get(&k).is_some_and(|s| s.contains(name));
-        if !in_set(&self.protected, level) && !in_set(&self.hidden, level) {
+        if !self.protected.get(&level).is_some_and(|s| s.contains(name)) {
             return true;
         }
-        let hiders: Vec<ClassId> = if in_set(&self.protected, level) {
-            self.hidden.keys().copied().filter(|&h| in_set(&self.hidden, h) && self.hir.is_subclass(h, level)).collect()
-        } else {
-            Vec::new()
-        };
         let mut s = Some(from);
         while let Some(id) = s {
             if let ScopeKind::Class(k) = self.hir.scopes[id].kind {
-                if self.hir.is_subclass(k, level) && !hiders.iter().any(|&h| k != h && self.hir.is_subclass(k, h)) {
+                if self.hir.is_subclass(k, level) && self.hider(name, level, k).is_none() {
                     return true;
                 }
             }
@@ -893,8 +916,10 @@ impl Checker<'_> {
             .chain(class)
             .into_iter()
             .rev()
-            .find(|&k| self.hir.scopes[self.hir.classes[k].scope].names.contains_key(name)
-                || self.hir.classes[k].virtuals.iter().any(|&v| self.hir.virtuals[v].name == name))
+            .find_map(|k| match self.hir.scopes[self.hir.classes[k].scope].names.get(name) {
+                Some(&b) => Some(self.protection_level(k, b)),
+                None => self.hir.classes[k].virtuals.iter().any(|&v| self.hir.virtuals[v].name == name).then_some(k),
+            })
             .unwrap_or(class);
         let enclosing: Vec<ClassId> = std::iter::successors(Some(from), |&s| self.hir.scopes[s].parent)
             .filter_map(|s| match self.hir.scopes[s].kind {
@@ -902,11 +927,7 @@ impl Checker<'_> {
                 _ => None,
             })
             .collect();
-        let protected_here = self.protected.get(&level).is_some_and(|s| s.contains(name));
-        let hider = self.hidden.iter().find_map(|(&h, names)| {
-            let hides = protected_here && names.contains(name) && self.hir.is_subclass(h, level);
-            (hides && enclosing.iter().any(|&k| k != h && self.hir.is_subclass(k, h))).then_some(h)
-        });
+        let hider = enclosing.iter().find_map(|&k| self.hider(name, level, k));
         match hider {
             Some(h) => format!("'{}' is hidden by class {} and cannot be used here", name, self.hir.classes[h].name),
             None => format!("'{}' is protected in class {} and cannot be used here", name, self.hir.classes[level].name),
@@ -959,14 +980,16 @@ impl Checker<'_> {
     }
 
     /// Finds the virtual a class attribute procedure matches, and checks
-    /// that its parameters and type agree with it.
+    /// that its parameters and type agree with it.  A virtual hidden by a
+    /// prefix is matched no more.
     fn match_virtual(&mut self, id: ProcId, p: &ast::ProcDecl) -> CResult<()> {
         let ScopeKind::Class(c) = self.hir.scopes[self.hir.procs[id].parent].kind else {
             return Ok(());
         };
         let name = &self.hir.procs[id].name;
         let Some(v) = self.hir.chain(c).iter().rev().find_map(|&k| {
-            self.hir.classes[k].virtuals.iter().copied().find(|&v| &self.hir.virtuals[v].name == name)
+            let v = self.hir.classes[k].virtuals.iter().copied().find(|&v| &self.hir.virtuals[v].name == name)?;
+            self.hider(name, k, c).is_none().then_some(v)
         }) else {
             return Ok(());
         };
@@ -1314,7 +1337,7 @@ impl Checker<'_> {
                 None => cl.virtuals.iter().find(|&&v| self.hir.virtuals[v].name == name).map(|&v| Binding::Virtual(v)),
             };
             if let Some(b) = found {
-                if from.is_none_or(|f| self.accessible(name, k, f)) {
+                if from.is_none_or(|f| self.accessible(name, self.protection_level(k, b), f)) {
                     return Some(b);
                 }
             }
