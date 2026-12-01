@@ -545,8 +545,14 @@ LLVM tools become worth the dependency.
 - **Differential testing against cim**: the same program compiled by both, the
   outputs compared.  cim's examples, the test programs of
   [simula-libs](https://github.com/torstei/simula-libs) (settools, utilities,
-  windowtools), and the Portable Simula test programs serve as regression
-  tests.
+  windowtools) serve as regression tests.
+- **Conformance to the SIMULA Standard**: the Portable Simula TestBatch,
+  self-checking programs from Simula a.s., fetched at a pinned commit and
+  checked against `tests/testbatch/SHA256SUMS` before running.
+  `tests/testbatch/status` marks each program `pass`, `fail` or `ignore`,
+  with the sections of the standard it exercises and, unless it passes,
+  why not.  A program marked `pass` that fails fails the build, as does one
+  marked `fail` that passes, so the record stays true as fixes land.
 - **Random program generation** compared against cim, aimed at coroutines,
   non-local jumps and garbage collection, where subtle bugs live.
 - **Unit tests** for the parser and checker in Rust, and golden SIR dumps for

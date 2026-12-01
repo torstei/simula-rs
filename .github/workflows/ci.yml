@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# The TestBatch runs third-party programs, so no job gets write access.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -14,6 +18,16 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/testbatch
+          key: testbatch-${{ hashFiles('tests/testbatch/COMMIT', 'tests/testbatch/SHA256SUMS') }}
+      - name: Fetch the Portable Simula TestBatch, or check the cached copy
+        run: |
+          dir=$(tests/testbatch/fetch.sh)
+          echo "SIMC_TESTBATCH=$dir" >> "$GITHUB_ENV"
+        env:
+          SIMC_TESTBATCH: ${{ runner.temp }}/testbatch
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - name: cargo test, collecting before every allocation
