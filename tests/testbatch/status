@@ -20,14 +20,14 @@ simtst08   pass    5.6
 simtst09   pass    3.3
 simtst10   pass    1.6 3.7
 simtst11   pass    8.1
-simtst12   fail    3.3 3.7     two occurrences of "abc" must be different text frames (3.7)
+simtst12   pass    3.3 3.7
 simtst13   pass    4.1
 simtst14   pass    8.2
 simtst15   pass    8.3
 simtst16   pass    8.4
 simtst17   pass    8.6
 simtst18   fail    8.6 8.7     as under cim; not yet examined
-simtst19   fail    3.7 8.2     putchar on a parenthesised text expression moves the pos of the variable (8.2)
+simtst19   pass    3.7 8.2
 simtst20   pass    3.3
 simtst21   pass    5.2
 simtst22   pass    4.4
@@ -77,14 +77,14 @@ simtst65   fail    4.7 5.5     as under cim; not yet examined
 simtst66   fail    7.3 10.4    needs the input file any66
 simtst67   pass    7.3
 simtst68   pass    7.3
-simtst69   fail    4.8 7.3     detach in inspect X do detach is not bound to X (4.8, 7.3.1)
+simtst69   pass    4.8 7.3
 simtst70   pass    8.1 8.2
 simtst71   pass    5.6
-simtst72   fail    4.1 4.6     the left part of an assignment is evaluated after the right part (4.1)
+simtst72   pass    4.1 4.6
 simtst73   fail    5.4         formal procedure specified without an is clause; cim rejects it too
 simtst74   pass    7.3
 simtst75   fail    4.6 5.5     formal procedure specified without an is clause; cim rejects it too
-simtst76   fail    7.3 11      detach is not an attribute of every class (5.5.6)
+simtst76   pass    7.3 11
 simtst77   fail    10.4        needs the input file any77
 simtst78   fail    9.9 10.1    randint is missing (9.9)
 simtst79   pass    10.1

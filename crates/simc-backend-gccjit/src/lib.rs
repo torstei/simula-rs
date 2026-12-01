@@ -1223,6 +1223,13 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 let lv = gcc_jit_rvalue_dereference(self.g.cast(p.rv, pt), self.loc);
                 L { lv, t, k, volatile: false }
             }
+            Place::Deref { ptr, ty } => {
+                let p = self.val(ptr);
+                let (t, k) = self.g.ty(*ty);
+                let pt = gcc_jit_type_get_pointer(t);
+                let lv = gcc_jit_rvalue_dereference(self.g.cast(p.rv, pt), self.loc);
+                L { lv, t, k, volatile: false }
+            }
         }
     }
 
@@ -1526,18 +1533,21 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 let (fpt, vp) = ((self.g.ty.fn_ptr, K::Ptr), (self.g.ty.void_ptr, K::Ptr));
                 self.pair(|t| &t.name, fpt, vp, fp, e)
             }
-            Value::CallName { name, ty, op, arg } => {
+            Value::CallName { name, ty, op, arg, loc: at } => {
                 let n = self.val(name);
                 let fp = gcc_jit_rvalue_access_field(n.rv, loc, self.g.ty.name.fields[0]);
                 let n = self.val(name);
                 let env = gcc_jit_rvalue_access_field(n.rv, loc, self.g.ty.name.fields[1]);
                 let tv = self.g.ty(*ty);
-                let ps = [(self.g.ty.void_ptr, K::Ptr), (self.g.ty.i64_, K::Int), tv];
+                let ps = [(self.g.ty.void_ptr, K::Ptr), (self.g.ty.i64_, K::Int), tv, (self.g.ty.void_ptr, K::Ptr)];
                 let a = self.val(arg);
+                let l = self.val(at);
+                let l = self.coerce(l, self.g.ty.void_ptr, K::Ptr);
                 let vs = vec![
                     V { rv: env, t: self.g.ty.void_ptr, k: K::Ptr },
                     V { rv: self.g.int(self.g.ty.i64_, *op), t: self.g.ty.i64_, k: K::Int },
                     a,
+                    l,
                 ];
                 self.call_ptr(fp, &ps, *ty, vs)
             }

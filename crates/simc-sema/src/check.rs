@@ -1279,14 +1279,13 @@ impl Checker<'_> {
                 return Some((*b, id));
             }
             match sc.kind {
-                ScopeKind::Class(c) => {
-                    if let Some(b) = self.lookup_attr(c, name, Some(scope)) {
-                        return Some((b, id));
-                    }
-                }
-                ScopeKind::Connect { class, .. } | ScopeKind::SysFile { class, .. } => {
+                ScopeKind::Class(class) | ScopeKind::Connect { class, .. } | ScopeKind::SysFile { class, .. } => {
                     if let Some(b) = self.lookup_attr(class, name, Some(scope)) {
                         return Some((b, id));
+                    }
+                    // The one attribute of the fictitious prefix of every class (5.5.6).
+                    if name == "detach" {
+                        return Some((Binding::Builtin(Builtin::Detach), id));
                     }
                 }
                 ScopeKind::System => return Builtin::global(name).map(|b| (Binding::Builtin(b), id)),
@@ -1818,6 +1817,17 @@ impl Checker<'_> {
             A::Bool(v) => Self::mk(ExprKind::Bool(*v), Ty::Bool, span),
             A::None => Self::mk(ExprKind::None, Ty::Ref(None), span),
             A::Notext => Self::mk(ExprKind::Notext, Ty::Text, span),
+            A::Paren(inner) => {
+                let x = self.expr(scope, inner)?;
+                // A text variable in parentheses is a value: an anonymous
+                // copy of the variable, so its pos is the copy's (3.7, 8.2).
+                let var = matches!(x.kind, ExprKind::Var { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::NameParam { .. });
+                if x.ty == Ty::Text && var {
+                    Self::mk(ExprKind::Convert(Box::new(x)), Ty::Text, span)
+                } else {
+                    x
+                }
+            }
             A::Name(id) => self.name(scope, id, &[], span)?,
             A::Call { callee, args } => match &callee.kind {
                 A::Name(id) => self.name(scope, id, args, span)?,
@@ -2046,6 +2056,14 @@ impl Checker<'_> {
             return err(id.span, msg);
         };
         let via = self.hir.unit(found);
+        if b == Binding::Builtin(Builtin::Detach) {
+            let obj = match (self.connected_object(found, span), self.hir.scopes[found].kind) {
+                (Some((obj, _)), _) => obj,
+                (None, ScopeKind::Class(class)) => Self::mk(ExprKind::This { class, via }, Ty::Ref(Some(class)), span),
+                _ => unreachable!(),
+            };
+            return self.detach(obj, args, span);
+        }
         if let Some((obj, _)) = self.connected_object(found, span) {
             return self.connected(scope, b, obj, args, id, span);
         }
@@ -2162,6 +2180,7 @@ impl Checker<'_> {
                     self.call(scope, b, Some(o), via, args, span)
                 }
                 Some(_) => err(attr.span, format!("'{}' cannot be accessed remotely", attr.name)),
+                None if attr.name == "detach" => self.detach(o, args, span),
                 None if self.lookup_attr(c, &attr.name, None).is_some() => {
                     err(attr.span, self.protection_message(c, &attr.name, scope))
                 }
@@ -2172,16 +2191,12 @@ impl Checker<'_> {
         }
     }
 
-    /// `this K` for the innermost class body K enclosing `scope`.
-    fn enclosing_object(&self, scope: ScopeId) -> Option<Expr> {
-        let mut s = Some(self.hir.unit(scope));
-        while let Some(u) = s {
-            if let ScopeKind::Class(k) = self.hir.scopes[u].kind {
-                return Some(Self::mk(ExprKind::This { class: k, via: u }, Ty::Ref(Some(k)), Span::default()));
-            }
-            s = self.hir.parent_unit(u);
+    /// `obj.detach`.
+    fn detach(&self, obj: Expr, args: &[ast::Expr], span: Span) -> CResult<Expr> {
+        if !args.is_empty() {
+            return err(span, "'detach' takes no parameters");
         }
-        None
+        Ok(Self::mk(ExprKind::Builtin { f: Builtin::Detach, args: vec![obj] }, Ty::Void, span))
     }
 
     fn builtin(
@@ -2203,13 +2218,6 @@ impl Checker<'_> {
             };
             let class = if f == Builtin::SysIn { i } else { o };
             return Ok(Self::mk(ExprKind::Builtin { f, args: Vec::new() }, Ty::Ref(Some(class)), span));
-        }
-        if f == Builtin::Detach {
-            if !args.is_empty() {
-                return err(span, "'detach' takes no parameters");
-            }
-            let obj = self.enclosing_object(scope).ok_or_else(|| Diagnostic::error(span, "'detach' outside a class body"))?;
-            return Ok(Self::mk(ExprKind::Builtin { f, args: vec![obj] }, Ty::Void, span));
         }
         if params.len() != args.len() {
             return err(span, format!("'{}' takes {} parameter(s), {} given", name, params.len(), args.len()));
