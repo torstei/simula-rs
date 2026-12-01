@@ -1,0 +1,12 @@
+--- START Simula a.s. TEST 84 (test PRINTFILE)
+    The program prints on "new printfile(print84)",
+    compare that output to program source after exec.
+    In addition, "OK" is printed 5 times on sysout.
+
+OK
+OK
+OK
+OK
+OK
+
+--- END Simula a.s. TEST 84

@@ -1,0 +1,46 @@
+--- START Simula a.s. TEST 83
+--- Test type procedures as attributes to class, and dot access.
+
+
+Romeo was born in 1910. The parents were unknown.
+
+Juliet was born in 1930. The parents were unknown.
+
+Donald was born in 1930. The parents were unknown.
+
+Daisy was born in 1935. The parents were unknown.
+
+In 1955 Romeo marries Juliet and Daisy marries Donald.
+
+Lucy was born in 1956. The parents were Donald and Daisy.
+
+Linus was born in 1957. The parents were Donald and Daisy.
+
+Charlie was born in 1960. The parents were Donald and Daisy.
+
+Snoopy was born in 1962. The parents were Donald and Daisy.
+
+Scroeder was born in 1956. The parents were Romeo and Juliet.
+
+In 1980 Lucy marries Scroeder (and his piano).
+
+Wolfgang was born in 1981. The parents were Scroeder and Lucy.
+
+In 1982 Romeo and Juliet are killed in a car accident.
+
+**** IT IS NOW 1983 AND THE FAMILY SITUATION IS AS FOLLOWS : ****
+
+                                        !**** NUMBER OF ****! YOUNGEST
+NAME     FATHER   MOTHER   BORN DEAD AGE!SIBL BROT SIST CHIL! CHILD    FIRSTBORN
+Donald   UNKNOWN  UNKNOWN  1930   no  53    0    0    0    4  Snoopy   Lucy
+Daisy    UNKNOWN  UNKNOWN  1935   no  48    0    0    0    4  Snoopy   Lucy
+Lucy     Donald   Daisy    1956   no  27    3    3    0    1  Wolfgang Wolfgang
+Linus    Donald   Daisy    1957   no  26    3    2    1    0
+Charlie  Donald   Daisy    1960   no  23    3    2    1    0
+Snoopy   Donald   Daisy    1962   no  21    3    2    1    0
+Romeo    UNKNOWN  UNKNOWN  1910 1982  72    0    0    0    1  Scroeder Scroeder
+Juliet   UNKNOWN  UNKNOWN  1930 1982  52    0    0    0    1  Scroeder Scroeder
+Scroeder Romeo    Juliet   1956   no  27    0    0    0    1  Wolfgang Wolfgang
+Wolfgang Scroeder Lucy     1981   no   2    0    0    0    0
+
+--- end Simula a.s. TEST 83

@@ -1,0 +1,5 @@
+--- START Simula a.s. TEST 88
+--- input from SYSIN, no more than 5 chars.
+ ('!' terminates the program)
+     abc  de$fg*h  $   ij
+--- END Simula a.s. TEST 88

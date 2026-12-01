@@ -1,0 +1,36 @@
+--- START Simula a.s. TEST 86
+    The program must get input on SYSIN. Compare output with input!!!
+
+  I : INTEGER
+  R : REAL with 2,5,10,15 20 and 25 decimals
+  D : REAL with choice of decimals and field
+  H : This menu
+  E : Exit
+Command :
+Give INTEGER number:
+          42
+Command :
+Give REAL number:
+                FIX :                          REAL :
+                               3.25                           3.2&+000
+                            3.25000                        3.2500&+000
+                       3.2500000000                   3.250000000&+000
+                  3.250000000000000              3.25000000000000&+000
+             3.25000000000000000000         3.2500000000000000000&+000
+        3.2500000000000000000000000    3.250000000000000000000000&+000
+Command :
+Give parameter nr 2 of OUTREAL/OUTFIX :
+Give length of field :
+Give REAL number:
+             -1.5000         -1.500&+000
+Command :
+ 'H' = Help
+Command :
+  I : INTEGER
+  R : REAL with 2,5,10,15 20 and 25 decimals
+  D : REAL with choice of decimals and field
+  H : This menu
+  E : Exit
+Command :
+
+--- END Simula a.s. TEST 86

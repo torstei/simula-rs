@@ -1,8 +1,9 @@
 # What each TestBatch program is expected to do under simc, with the
 # sections of the SIMULA Standard (1986) it exercises.
 #   pass    must print "NO ERRORS FOUND", or simtst00's "no significant
-#           deviations found", and no "*** ERROR" line; anything else
-#           fails the test
+#           deviations found", and no "*** ERROR" line, or, with an
+#           expected output in fixtures/NAME/expected, print exactly that;
+#           anything else fails the test
 #   fail    a known failure, run but not judged; if it passes, the test
 #           fails until it is marked pass here
 #   ignore  not run
@@ -75,7 +76,7 @@ simtst62   fail    5.4 7.3     formal procedure specified without an is clause; 
 simtst63   fail    4.6 5.4     formal procedure specified without an is clause; cim rejects it too
 simtst64   fail    4.7 5.5     as under cim; not yet examined
 simtst65   fail    4.7 5.5     as under cim; not yet examined
-simtst66   fail    7.3 10.4    needs the input file any66
+simtst66   pass    7.3 10.4
 simtst67   pass    7.3
 simtst68   pass    7.3
 simtst69   pass    4.8 7.3
@@ -86,26 +87,26 @@ simtst73   fail    5.4         formal procedure specified without an is clause; 
 simtst74   pass    7.3
 simtst75   fail    4.6 5.5     formal procedure specified without an is clause; cim rejects it too
 simtst76   pass    7.3 11
-simtst77   fail    10.4        needs the input file any77
+simtst77   pass    10.4
 simtst78   pass    9.9 10.1
 simtst79   pass    10.1
-simtst80   fail    10.1        needs the input file any8089
-simtst81   fail    10.1        needs the input file any8189
+simtst80   pass    10.1
+simtst81   pass    10.1
 simtst82   fail    1.5 3.5     a number consisting of an exponent part alone, &2, is not parsed
-simtst83   ignore  3.1 5.5     prints no verdict line; its output would have to be checked by hand
-simtst84   ignore  10.7        prints no verdict line; its output would have to be checked by hand
+simtst83   pass    3.1 5.5
+simtst84   pass    10.7
 simtst85   fail    10.6        outreal writes a three-digit exponent where the test expects two, as under cim
-simtst86   fail    10.4        needs input on SYSIN
+simtst86   pass    10.4
 simtst87   fail    9.9 12      this kund in a connection block for kund is rejected (3.8); it prints no verdict line either
-simtst88   fail    7.3         needs input on SYSIN
-simtst89   fail    10.9 10.10  needs input on SYSIN naming its files
+simtst88   pass    7.3
+simtst89   pass    10.9 10.10
 simtst90   pass    8.6 8.7
 simtst91   pass    5.5
 simtst92   fail    5.5         virtual labels and switches are not supported
 simtst93   pass    11
 simtst94   pass    11
 simtst95   pass    5.5
-simtst96   fail    12          needs the input file data96
+simtst96   pass    12
 simtst97   pass    12.1 12.2
 simtst98   fail    5.5 5.6     a label reached through inspect cannot be the target of goto
 simtst99   pass    9.6

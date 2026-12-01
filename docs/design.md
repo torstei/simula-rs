@@ -553,6 +553,9 @@ LLVM tools become worth the dependency.
   with the sections of the standard it exercises and, unless it passes,
   why not.  A program marked `pass` that fails fails the build, as does one
   marked `fail` that passes, so the record stays true as fixes land.
+  `tests/testbatch/fixtures` holds what programs need besides themselves:
+  input files, standard input, and, for programs that judge no result of
+  their own, the output cim gives.
 - **Random program generation** compared against cim, aimed at coroutines,
   non-local jumps and garbage collection, where subtle bugs live.
 - **Unit tests** for the parser and checker in Rust, and golden SIR dumps for
