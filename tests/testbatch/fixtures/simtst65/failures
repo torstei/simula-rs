@@ -1,3 +1,4 @@
-# As under cim; not yet examined.
+# It expects real items with two exponent digits, on lines without a NOTE;
+# with three it passes, under cim too.
 *** ERROR : Value of attributes (1).
 *** ERROR : Value of attributes (2).
