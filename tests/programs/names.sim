@@ -5,11 +5,14 @@ begin
    real array m(1:3, 1:3);
    text t;
    ref(Node) head;
+   ref(Leaf) lf;
 
    class Node(val); integer val;
    begin
       ref(Node) next;
    end;
+
+   Node class Leaf;;
 
    ! Jensen's device: the term is evaluated afresh for each value of k;
    real procedure sum(k, lo, hi, term); name k, term; integer k, lo, hi; real term;
@@ -70,6 +73,18 @@ begin
       p :- x;
    end;
 
+   ! A name of a subclass passed on as one of its prefix;
+   procedure bump(p); name p; ref(Node) p;
+   begin
+      outint(p.val, 3);
+      p :- new Leaf(p.val + 1);
+   end;
+
+   procedure bumpleaf(p); name p; ref(Leaf) p;
+   begin
+      bump(p); bump(p);
+   end;
+
    procedure jump(l, b); label l; boolean b;
    begin
       if b then goto l;
@@ -114,6 +129,10 @@ begin
       head :- head.next;
    end;
    outimage;
+
+   lf :- new Leaf(7);
+   bumpleaf(lf);
+   outint(lf.val, 3); outimage;
 
    jump(here, false);
    jump(here, true);

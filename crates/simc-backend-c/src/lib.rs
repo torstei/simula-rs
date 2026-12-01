@@ -483,7 +483,7 @@ impl<'a> Emitter<'a> {
         if f.linkage == Linkage::Import {
             return;
         }
-        let fx = FnEmitter { e: self, f, last_line: 0, cur_line: 0 };
+        let fx = FnEmitter { e: self, f, src_line: 0, directive: None, cur_line: 0 };
         let text = fx.emit();
         self.out.push_str(&text);
     }
@@ -492,7 +492,10 @@ impl<'a> Emitter<'a> {
 struct FnEmitter<'a, 'b> {
     e: &'b Emitter<'a>,
     f: &'b Function,
-    last_line: u32,
+    /// The Simula line of the code being written, 0 for none.
+    src_line: u32,
+    /// The line of the last `#line` directive, and where in the output it ends.
+    directive: Option<(u32, usize)>,
     /// The value `sim_pos.line` is known to hold in the current basic block.
     cur_line: u32,
 }
@@ -502,18 +505,24 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
         self.e.m
     }
 
-    fn line_directive(&mut self, out: &mut String, n: u32) {
-        if self.e.opts.line_directives && n != self.last_line {
-            let _ = writeln!(out, "#line {} {}", n, c_string(self.m().source.as_bytes()));
-            self.last_line = n;
+    /// Before a C line of code, a `#line` directive if the C compiler would
+    /// otherwise count its way to a line other than `src_line`.
+    fn sync_line(&mut self, out: &mut String) {
+        if !self.e.opts.line_directives || self.src_line == 0 {
+            return;
+        }
+        let counted = self.directive.map(|(n, at)| n + out[at..].bytes().filter(|&b| b == b'\n').count() as u32);
+        if counted != Some(self.src_line) {
+            let _ = writeln!(out, "#line {} {}", self.src_line, c_string(self.m().source.as_bytes()));
+            self.directive = Some((self.src_line, out.len()));
         }
     }
 
     fn emit(mut self) -> String {
         let f = self.f;
         let mut out = String::new();
-        let line = f.line;
-        self.line_directive(&mut out, line);
+        self.src_line = f.line;
+        self.sync_line(&mut out);
         let sig = self.e.signature(f);
         let _ = writeln!(out, "{}", sig);
         let _ = writeln!(out, "{{");
@@ -556,11 +565,13 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
         }
         // The environment's code has no lines, and leaves the position its
         // caller's.
-        let source = if f.blocks.iter().any(|b| b.stmts.iter().any(|s| matches!(s, Stmt::Line(_)))) {
-            Some(format!("  sim_pos.source = {};", c_string(self.m().source.as_bytes())))
-        } else {
-            None
-        };
+        let has_lines = f.blocks.iter().any(|b| b.stmts.iter().any(|s| matches!(s, Stmt::Line(_))));
+        let source = has_lines.then(|| format!("  sim_pos.source = {};", c_string(self.m().source.as_bytes())));
+        // Code before a function's first line is its own setup, written
+        // where it falls; a function without lines is all on its own.
+        if has_lines {
+            self.src_line = 0;
+        }
         if let Some(s) = &source {
             let _ = writeln!(out, "{}", s);
         }
@@ -612,16 +623,18 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             for s in &block.stmts {
                 match s {
                     Stmt::Line(n) => {
-                        self.line_directive(&mut out, *n);
                         if *n != self.cur_line {
                             let _ = writeln!(out, "  sim_pos.line = {};", n);
                             self.cur_line = *n;
                         }
+                        self.src_line = *n;
                     }
                     Stmt::Assign(p, v) => {
+                        self.sync_line(&mut out);
                         let _ = writeln!(out, "  {} = {};", self.place(p), self.val(v, false));
                     }
                     Stmt::Eval(v) => {
+                        self.sync_line(&mut out);
                         let _ = writeln!(out, "  {};", self.val(v, false));
                     }
                 }
@@ -634,6 +647,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 }
                 Term::Branch(c, t, e) => {
                     let cs = self.val(c, false);
+                    self.sync_line(&mut out);
                     if Some(*t) == next {
                         let _ = writeln!(out, "  if (!({})) goto L{};", cs, e);
                     } else if Some(*e) == next {
@@ -643,6 +657,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     }
                 }
                 Term::Switch(v, ts) => {
+                    self.sync_line(&mut out);
                     let _ = writeln!(out, "  switch ({})", self.val(v, false));
                     let _ = writeln!(out, "    {{");
                     for (i, t) in ts.iter().enumerate() {
@@ -665,6 +680,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     }
                     match v {
                         Some(v) => {
+                            self.sync_line(&mut out);
                             let _ = writeln!(out, "  return {};", self.val(v, false));
                         }
                         None => {
@@ -678,7 +694,6 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
         }
         let _ = writeln!(out, "}}");
         let _ = writeln!(out);
-        self.last_line = 0;
         out
     }
 
