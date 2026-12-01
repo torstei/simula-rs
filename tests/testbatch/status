@@ -37,16 +37,16 @@ simtst22   pass    4.4
 simtst23   pass    2.6 4.4
 simtst24   pass    3.2 4.2
 simtst25   pass    4.1
-simtst26   fail    3.9 4.5     as under cim; not yet examined
+simtst26   fail    3.9 4.5     goes from t1 to l3 where it means l2: the condition it needs false is true while b is false (switches tests the same ground)
 simtst27   pass    4.3
-simtst28   fail    4.6         as under cim; not yet examined
+simtst28   fail    4.6         expects reals with two exponent digits, long reals with three, as its header NOTE says to adapt; with three for both it passes, under cim too
 simtst29   pass    4.6
 simtst30   fail    4.6 5.6     the formal b hides class B in ref(B); cim accepts it, the standard does not settle it
-simtst31   fail    4.6 5.3     as under cim; not yet examined
-simtst32   fail    5.4         formal procedure specified without an is clause; cim rejects it too
+simtst31   fail    4.6 5.3     check 10 expects b false after nine flips of it, and the checks after it fail with it
+simtst32   fail    5.4         untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
 simtst33   pass    4.6
-simtst34   fail    5.4         formal procedure specified without an is clause; cim rejects it too
-simtst35   fail    5.4         formal procedure specified without an is clause; cim rejects it too
+simtst34   fail    5.4         untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst35   fail    5.4         a typed formal procedure without an is clause is rejected, as by cim (#61)
 simtst36   pass    4.6
 simtst37   pass    4.6
 simtst38   pass    5.4
@@ -65,18 +65,18 @@ simtst50   pass    4.8
 simtst51   pass    5.5
 simtst52   pass    5.5
 simtst53   pass    5.5
-simtst54   fail    5.5         virtual labels and switches are not supported
-simtst55   fail    5.5         typed match of an untyped virtual procedure is rejected; cim rejects it too
-simtst56   fail    5.4 5.5     formal procedure specified without an is clause; cim rejects it too
-simtst57   fail    5.5         match of an untyped virtual procedure with parameters is rejected; cim rejects it too
+simtst54   fail    5.5         virtual labels and switches are not supported (#63)
+simtst55   fail    5.5         untyped virtual procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too
+simtst56   fail    5.4 5.5     untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst57   fail    5.5         untyped virtual procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too
 simtst58   pass    4.5 4.8
 simtst59   ignore  5.5 6.4     the batch lacks the module c59
 simtst60   pass    5.5
 simtst61   pass    5.5
-simtst62   fail    5.4 7.3     formal procedure specified without an is clause; cim rejects it too
-simtst63   fail    4.6 5.4     formal procedure specified without an is clause; cim rejects it too
-simtst64   fail    4.7 5.5     as under cim; not yet examined
-simtst65   fail    4.7 5.5     as under cim; not yet examined
+simtst62   fail    5.4 7.3     untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst63   fail    4.6 5.4     untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
+simtst64   fail    4.7 5.5     expects real items with two exponent digits, on lines without a NOTE; with three it passes, under cim too
+simtst65   fail    4.7 5.5     expects real items with two exponent digits, on lines without a NOTE; with three it passes, under cim too
 simtst66   pass    7.3 10.4
 simtst67   pass    7.3
 simtst68   pass    7.3
@@ -84,9 +84,9 @@ simtst69   pass    4.8 7.3
 simtst70   pass    8.1 8.2
 simtst71   pass    5.6
 simtst72   pass    4.1 4.6
-simtst73   fail    5.4         formal procedure specified without an is clause; cim rejects it too
+simtst73   fail    5.4         untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
 simtst74   pass    7.3
-simtst75   fail    4.6 5.5     formal procedure specified without an is clause; cim rejects it too
+simtst75   fail    4.6 5.5     untyped formal procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too (#61)
 simtst76   pass    7.3 11
 simtst77   pass    10.4
 simtst78   pass    9.9 10.1
@@ -103,11 +103,11 @@ simtst88   pass    7.3
 simtst89   pass    10.9 10.10
 simtst90   pass    8.6 8.7
 simtst91   pass    5.5
-simtst92   fail    5.5         virtual labels and switches are not supported
+simtst92   fail    5.5         virtual labels and switches are not supported (#63); it has an untyped virtual procedure too
 simtst93   pass    11
 simtst94   pass    11
 simtst95   pass    5.5
 simtst96   pass    12
 simtst97   pass    12.1 12.2
-simtst98   fail    5.5 5.6     hidden attributes do not stop virtual matching or uncover the attributes they hide (5.5)
+simtst98   fail    5.5 5.6     hidden attributes do not stop virtual matching or uncover the attributes they hide (5.5, #62)
 simtst99   pass    9.6

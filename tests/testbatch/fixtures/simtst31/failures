@@ -1,4 +1,5 @@
-# As under cim; not yet examined.
+# Check 10 expects b to be false after nine flips of it; the checks after it
+# compare the whole path, and fail with it.
 *** ERROR : Wrong path selected (10).
 *** ERROR : Wrong path selected (11).
 *** ERROR : Wrong path selected (12).

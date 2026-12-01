@@ -1,4 +1,5 @@
-# As under cim; not yet examined.
+# It expects reals with two exponent digits and long reals with three, as
+# its header NOTE says to adapt; with three for both it passes, under cim too.
 *** ERROR: Call with constants as actual parameters (1).
 *** ERROR: Call with constants with type conversion
 *** ERROR: Call with simple variables as actual
