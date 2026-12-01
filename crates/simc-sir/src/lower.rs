@@ -1541,9 +1541,12 @@ impl<'h> Lowerer<'h> {
             E::Binary { op, lhs, rhs } => self.binary(fx, *op, lhs, rhs),
             E::Cond { cond, then, els } => {
                 let c = self.expr(fx, cond);
+                // A branch of a subclass is widened to the common type.
                 if !then.has_effects() && !els.has_effects() {
                     let t = self.expr(fx, then);
+                    let t = self.convert(t, then.ty, e.ty);
                     let f = self.expr(fx, els);
+                    let f = self.convert(f, els.ty, e.ty);
                     return Value::Cond(Box::new(c), Box::new(t), Box::new(f));
                 }
                 let ty = self.sir_ty(e.ty);
@@ -1552,10 +1555,12 @@ impl<'h> Lowerer<'h> {
                 fx.terminate(Term::Branch(c, bt, bf));
                 fx.switch_to(bt);
                 let t = self.expr(fx, then);
+                let t = self.convert(t, then.ty, e.ty);
                 fx.emit(Stmt::Assign(Place::Local(tmp), t));
                 fx.terminate(Term::Jump(join));
                 fx.switch_to(bf);
                 let f = self.expr(fx, els);
+                let f = self.convert(f, els.ty, e.ty);
                 fx.emit(Stmt::Assign(Place::Local(tmp), f));
                 fx.terminate(Term::Jump(join));
                 fx.switch_to(join);

@@ -1,0 +1,61 @@
+begin
+   class Base;
+   begin integer n; text tag; end;
+   Base class Left; begin n := 1; tag :- "left"; end;
+   Base class Right;
+   begin
+      n := 2; tag :- "right";
+   L:
+   end;
+   Base class Third;
+   begin
+      ref(Base) procedure pick(x); ref(Base) x;
+      begin
+         ! the innermost of a class body and connection blocks gives this;
+         pick :- this Base;
+         inspect x when Left do pick :- this Base;
+      end;
+      n := 3;
+   end;
+   ref(Base) b;
+   ref(Left) lo;
+   ref(Right) ro;
+   ref(Third) to3;
+   boolean which;
+
+   lo :- new Left; ro :- new Right; to3 :- new Third;
+
+   ! an attribute seen through connection as controlled variable (4.4);
+   inspect lo do
+      for n := 5, n + 1, n * 3 do outint(n, 3);
+   outint(lo.n, 3);
+   outimage;
+
+   ! a when clause that can never match is no error (4.8);
+   inspect lo when Right do outtext("never") when Left do outtext("Left");
+   inspect ro when Left do outtext("never") otherwise outtext("otherwise");
+   outimage;
+
+   ! this C in a connection block is the connected object (3.8);
+   inspect ro when Right do
+      outtext(if this Right == ro then "this Right is ro" else "wrong");
+   outimage;
+   outtext(if to3.pick(lo) == lo then "pick gives lo" else "wrong");
+   outchar(' ');
+   outtext(if to3.pick(ro) == to3 then "and then to3" else "wrong");
+   outimage;
+
+   ! a goto in a connection block goes past the object's labels (4.8);
+   inspect ro do goto L;
+   outtext("not reached");
+L: outtext("outer L");
+   outimage;
+
+   ! a conditional of references to sibling classes has their common prefix;
+   for which := true, false do
+   begin
+      b :- if which then lo else ro;
+      outtext(b.tag); outchar(' ');
+   end;
+   outimage;
+end
