@@ -245,7 +245,6 @@ impl<'a> Emitter<'a> {
             self.w("int");
             self.w("main (int argc, char **argv)");
             self.w("{");
-            self.w(&format!("  sim_source = {};", c_string(m.source.as_bytes())));
             self.w("  sim_init (argc, argv);");
             self.w(&format!("  return sim_main ({});", m.functions[main].name));
             self.w("}");
@@ -494,7 +493,7 @@ struct FnEmitter<'a, 'b> {
     e: &'b Emitter<'a>,
     f: &'b Function,
     last_line: u32,
-    /// The value `sim_line` is known to hold in the current basic block.
+    /// The value `sim_pos.line` is known to hold in the current basic block.
     cur_line: u32,
 }
 
@@ -551,13 +550,26 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             };
             let _ = writeln!(out, "  {} = {};", decl, self.e.zero(l.ty));
         }
-        let restores_line = !matches!(f.kind, FuncKind::Main);
-        if restores_line {
-            let _ = writeln!(out, "  uint32_t _line = sim_line;");
+        let restores_pos = !matches!(f.kind, FuncKind::Main);
+        if restores_pos {
+            let _ = writeln!(out, "  struct sim_pos _pos = sim_pos;");
+        }
+        // The environment's code has no lines, and leaves the position its
+        // caller's.
+        let source = if f.blocks.iter().any(|b| b.stmts.iter().any(|s| matches!(s, Stmt::Line(_)))) {
+            Some(format!("  sim_pos.source = {};", c_string(self.m().source.as_bytes())))
+        } else {
+            None
+        };
+        if let Some(s) = &source {
+            let _ = writeln!(out, "{}", s);
         }
 
         let order = self.reachable();
         let mut targets = HashSet::new();
+        // Where a jump out of a called procedure lands, with the position
+        // that procedure's.
+        let mut resumes = HashSet::new();
         for (k, &b) in order.iter().enumerate() {
             let next = order.get(k + 1).copied();
             match self.f.blocks[b].term.as_ref().unwrap() {
@@ -577,6 +589,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 Term::Switch(_, ts) => targets.extend(ts.iter().copied()),
                 Term::Setjmp { normal, resume, .. } => {
                     targets.insert(*resume);
+                    resumes.insert(*resume);
                     if Some(*normal) != next {
                         targets.insert(*normal);
                     }
@@ -589,6 +602,11 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             if targets.contains(&b) {
                 let _ = writeln!(out, " L{}:;", b);
             }
+            if let Some(s) = &source {
+                if resumes.contains(&b) {
+                    let _ = writeln!(out, "{}", s);
+                }
+            }
             let block = &self.f.blocks[b];
             self.cur_line = 0;
             for s in &block.stmts {
@@ -596,7 +614,7 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     Stmt::Line(n) => {
                         self.line_directive(&mut out, *n);
                         if *n != self.cur_line {
-                            let _ = writeln!(out, "  sim_line = {};", n);
+                            let _ = writeln!(out, "  sim_pos.line = {};", n);
                             self.cur_line = *n;
                         }
                     }
@@ -642,8 +660,8 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                 }
                 Term::Unreachable => {}
                 Term::Return(v) => {
-                    if restores_line {
-                        let _ = writeln!(out, "  sim_line = _line;");
+                    if restores_pos {
+                        let _ = writeln!(out, "  sim_pos = _pos;");
                     }
                     match v {
                         Some(v) => {

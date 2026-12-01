@@ -146,9 +146,9 @@ fn simc(dir: &Path, args: &[&str]) -> std::process::Output {
 
 /// Each directory in tests/modules holds modules, compiled with -c in the
 /// order its `modules` file gives, and a program `main.sim` importing them,
-/// linked with the directory's C files, which must print `main.expected`.
-/// Without `main.sim`, the program is the C files, linked with the modules'
-/// objects.
+/// linked with the directory's C files, which must print `main.expected`,
+/// and `main.stderr` on standard error where that exists.  Without
+/// `main.sim`, the program is the C files, linked with the modules' objects.
 #[test]
 fn modules_match_cim() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/modules");
@@ -198,6 +198,12 @@ fn modules_match_cim() {
         if run.stdout != expected || !run.status.success() {
             let (expected, actual) = (String::from_utf8_lossy(&expected), String::from_utf8_lossy(&run.stdout));
             failures.push(format!("{}: output differs\n--- expected\n{}--- actual\n{}{}", name, expected, actual, String::from_utf8_lossy(&run.stderr)));
+        }
+        if let Ok(expected) = std::fs::read_to_string(case.join("main.stderr")) {
+            let actual = String::from_utf8_lossy(&run.stderr);
+            if actual != expected {
+                failures.push(format!("{}: standard error differs\n--- expected\n{}--- actual\n{}", name, expected, actual));
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&work);

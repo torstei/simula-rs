@@ -29,8 +29,7 @@
 
 static const char *program_name = "simula";
 
-const char *sim_source;
-uint32_t sim_line;
+struct sim_pos sim_pos;
 
 /* Starts a diagnostic of the given kind, naming the source line being
    executed when there is one.  */
@@ -38,8 +37,8 @@ static void
 report (const char *kind)
 {
   fflush (stdout);
-  if (sim_source && sim_line)
-    fprintf (stderr, "%s:%" PRIu32 ": %s: ", sim_source, sim_line, kind);
+  if (sim_pos.source && sim_pos.line)
+    fprintf (stderr, "%s:%" PRIu32 ": %s: ", sim_pos.source, sim_pos.line, kind);
   else
     fprintf (stderr, "%s: %s: ", program_name, kind);
 }
@@ -1876,10 +1875,10 @@ transfer (sim_ctx *to)
 {
   sim_ctx *from = sim_cur;
   from->unwind = unwind_top;
-  from->line = sim_line;
+  from->pos = sim_pos;
   sim_cur = to;
   unwind_top = to->unwind;
-  sim_line = to->line;
+  sim_pos = to->pos;
   sim_ctx_switch (&from->sp, to->sp);
   after_switch ();
 }
@@ -1937,7 +1936,7 @@ component_start (sim_object *x, struct sim_system *sys)
       mprotect (c->ctx.stack, page, PROT_NONE);
     }
   c->ctx.sp = sim_ctx_init ((char *) c->ctx.stack + c->ctx.size, component_entry, x);
-  c->ctx.line = sim_line;
+  c->ctx.pos = sim_pos;
   c->ctx.owner = x;
   c->sys = sys;
   x->comp = c;
@@ -2241,7 +2240,7 @@ call_back (cim_callback cb, const char *fmt, va_list ap)
   size_t n = strlen (fmt);
   sim_callarg args[n ? n : 1];
   sim_callarg result;
-  uint32_t line = sim_line;
+  struct sim_pos pos = sim_pos;
   memset (&result, 0, sizeof result);
   for (size_t k = 0; k < n; k++)
     switch (fmt[k])
@@ -2265,7 +2264,7 @@ call_back (cim_callback cb, const char *fmt, va_list ap)
 	sim_error ("cim_call: unknown argument kind '%c' in \"%s\"", fmt[k], fmt);
       }
   ((callback_fn) cb->proc.fn) (cb->proc.env, args, &result);
-  sim_line = line;
+  sim_pos = pos;
   return result;
 }
 

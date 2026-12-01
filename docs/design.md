@@ -433,9 +433,11 @@ int sim_main (void (*main_block) (void));         /* runs the program as the
   whatever runs when no resumed object does.  The stack switching itself is a
   few dozen lines of assembly per CPU; [porting.md](porting.md) gives the
   contract.
-- **Line information.**  Each statement stores its line in `sim_line`, and
-  procedures restore their caller's on return, so run-time errors name the
-  line being executed.
+- **Line information.**  Each statement stores its line in `sim_pos`, and
+  each procedure its source file; procedures restore their caller's position
+  on return, so run-time errors name the file and line being executed, also
+  in separately compiled modules.  The environment's code sets neither, so
+  errors in it name the statement that called it.
 
 ## Calling between C and Simula
 

@@ -389,9 +389,14 @@ void *sim_alloc (size_t size, const uint32_t *ref_offsets);
 /* ---- Errors ----------------------------------------------------------- */
 
 /* The source file and the line being executed, for diagnostics.  Each
-   statement sets the line; procedures restore their caller's on return.  */
-extern const char *sim_source;
-extern uint32_t sim_line;
+   statement sets the line and each procedure its file; procedures restore
+   their caller's position on return.  */
+struct sim_pos
+{
+  const char *source;
+  uint32_t line;
+};
+extern struct sim_pos sim_pos;
 
 _Noreturn void sim_error (const char *fmt, ...);
 void sim_warning (const char *fmt, ...);

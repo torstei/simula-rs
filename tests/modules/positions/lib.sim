@@ -1,0 +1,18 @@
+! Expected output written by hand: the run-time warnings name each file
+  and line as simc reports them;
+procedure warn; outint(12345, 2);
+
+procedure callback(q); procedure q is procedure q;;
+begin
+   q;
+   outint(12345, 2);
+end;
+
+procedure jump(l); label l; goto l;
+
+class pinger;
+begin
+   detach;
+   outint(12345, 2);
+   detach;
+end;
