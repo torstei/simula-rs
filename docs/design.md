@@ -265,9 +265,15 @@ What lowering decides, so neither backend has to:
   needs no knowledge of the actual.
 - **Procedure and switch parameters**: an actual procedure or switch becomes a
   closure, its function paired with its environment, called with the
-  signature its specification gives (`is` clauses are required, as in cim).
-  A typed procedure standing for an untyped formal gets an adapter that
-  drops the result.
+  signature its `is` clause gives.  A typed procedure standing for an
+  untyped formal gets an adapter that drops the result.  A formal specified
+  by its type alone (or, as in SIMULA 67, by `procedure` alone) has no
+  parameters known where it is called: the call describes its actual
+  parameters in an array -- each a thunk of its own type, an array, or a
+  procedure -- and the procedure passed gets an adapter that checks them
+  against its own formal parameters at run time, as the Standard requires
+  of formal procedures (4.6).  Passed on to a formal with an `is` clause,
+  such a closure gets an adapter the other way.
 - **`inner` and prefixed blocks**: `New` calls the first level's body; each
   level calls `Inner` where the source has `inner`, or at its end.
 - **Virtual procedures**: `CallVirtual` with a slot number.

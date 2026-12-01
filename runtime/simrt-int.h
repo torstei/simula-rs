@@ -83,7 +83,8 @@ enum sim_gc_kind
   SIM_GC_REFS,			/* at the offsets given */
   SIM_GC_OBJECT,		/* the header's, and at the offsets given */
   SIM_GC_ARRAY,			/* the elements, by the array's kind */
-  SIM_GC_COMPONENT		/* a struct sim_component, and its stack */
+  SIM_GC_COMPONENT,		/* a struct sim_component, and its stack */
+  SIM_GC_WORDS			/* every word, as a possible pointer */
 };
 
 /* A zeroed block of `size` bytes.  */

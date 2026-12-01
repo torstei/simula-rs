@@ -1,0 +1,72 @@
+! Expected output written by hand: cim rejects a formal procedure
+  specified without an is clause, which the SIMULA Standard allows (5.4);
+begin
+   class A; begin integer n; end;
+   A class B; begin integer m; end;
+   class Shape; virtual: integer procedure area;
+   begin end;
+   Shape class Square(s); integer s;
+   begin integer procedure area; area := s * s; end;
+
+   integer i;
+   real x;
+   text t;
+   ref (A) ra;
+   ref (Shape) sh;
+   integer array v(1:3);
+
+   integer procedure sq(n); integer n; sq := n * n;
+   integer procedure tenths(r); real r; tenths := entier(r * 10);
+   procedure incr(k); name k; integer k; k := k + 1;
+   procedure scale(r); name r; real r; r := r * 1.5;
+   procedure settext(s); name s; text s; s :- "xy";
+   procedure fill(w, c); integer array w; integer c;
+   begin integer k; for k := 1 step 1 until 3 do w(k) := c * k; end;
+   procedure keep(r); ref (A) r; ra :- r;
+   integer procedure seven; seven := 7;
+   integer procedure twice(f, n); integer procedure f is integer procedure f(n); integer n;; integer n;
+      twice := f(f(n));
+   procedure count; i := i + 1;
+
+   integer procedure apply(f, a); integer procedure f; integer a;
+      apply := f(a);
+   integer procedure applyr(f, a); integer procedure f; real a;
+      applyr := f(a);
+   integer procedure value0(f); integer procedure f;
+      value0 := f;
+   procedure call1(p, a); name a; procedure p; integer a;
+      p(a);
+   procedure callt(p, s); name s; procedure p; text s;
+      p(s);
+   procedure callr(p, a); procedure p; ref (B) a;
+      p(a);
+   procedure call2(p, a, b); procedure p; integer array a; integer b;
+      p(a, b);
+   procedure call0(p); procedure p;
+      p;
+   procedure pass(p, a); name a; procedure p; integer a;
+      call1(p, a);
+   integer procedure through(f, g, n); integer procedure f; integer procedure g; integer n;
+      through := f(g, n);
+   integer procedure known(f, n); integer procedure f is integer procedure f(n); integer n;; integer n;
+      known := f(n);
+   integer procedure viaknown(g, n); integer procedure g; integer n;
+      viaknown := known(g, n);
+
+   outint(apply(sq, 4), 4); outimage;
+   outint(apply(sq, 2.6), 4); outimage;
+   outint(applyr(tenths, 2.25), 4); outimage;
+   outint(apply(tenths, 3), 4); outimage;
+   i := 3; call1(incr, i); outint(i, 4); outimage;
+   call1(scale, i); outint(i, 4); outimage;
+   x := 2; call1(scale, x); outfix(x, 2, 6); outimage;
+   callt(settext, t); outtext(t); outimage;
+   call2(fill, v, 2); outint(v(1), 4); outint(v(3), 4); outimage;
+   callr(keep, new B); outtext(if ra is B then "B" else "?"); outimage;
+   outint(apply(sq, seven), 4); outimage;
+   i := 0; call0(count); call0(seven); pass(incr, i); outint(i, 4); outimage;
+   outint(through(twice, sq, 3), 6); outimage;
+   outint(viaknown(sq, 5), 4); outimage;
+   sh :- new Square(4);
+   outint(value0(sh.area), 4); outimage;
+end

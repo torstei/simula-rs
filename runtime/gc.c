@@ -313,6 +313,9 @@ scan (header *h)
 	    mark (((sim_text *) a->data)[k].obj);
 	break;
       }
+    case SIM_GC_WORDS:
+      mark_range (p, p + h->size);
+      break;
     case SIM_GC_COMPONENT:
       {
 	struct sim_component *c = (struct sim_component *) p;

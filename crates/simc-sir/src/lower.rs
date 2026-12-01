@@ -1594,6 +1594,11 @@ impl<'h> Lowerer<'h> {
                 let closure = Value::Use(self.var_place(fx, *var, *via));
                 let hir::Ty::Proc(sig) = self.hir.vars[*var].ty else { unreachable!() };
                 let sig = &self.hir.sigs[sig];
+                if sig.open {
+                    let result = sig.result;
+                    let a = self.open_args(fx, args);
+                    return Value::CallClosure { closure: Box::new(closure), params: vec![Ty::Opaque], result: self.sir_ty(result), args: vec![a] };
+                }
                 let params = sig.params.iter().map(|&p| self.var_ty(p)).collect();
                 let result = self.sir_ty(sig.result);
                 let sparams = sig.params.clone();
@@ -1825,7 +1830,8 @@ impl<'h> Lowerer<'h> {
 
     /// A procedure as a closure.  With `adapt`, a typed procedure stands
     /// for an untyped formal of signature `sig`, and an adapter function
-    /// calls it and drops the result.
+    /// calls it and drops the result.  Where either is specified by its
+    /// type alone, an adapter passes the parameters between the two forms.
     fn proc_value(
         &mut self,
         fx: &mut Fx,
@@ -1834,6 +1840,25 @@ impl<'h> Lowerer<'h> {
         obj: Option<&hir::Expr>,
         sig: hir::SigId,
     ) -> Value {
+        let open = self.hir.sigs[sig].open;
+        let actual_open = self.formal_open(actual);
+        if open || actual_open.is_some() {
+            let env = match actual {
+                hir::ProcActual::Formal { var, via } => {
+                    let c = Value::Use(self.var_place(fx, var, via));
+                    if open && actual_open.is_some() && !adapt {
+                        return c;
+                    }
+                    rt("sim_closure_box", vec![c])
+                }
+                _ => self.actual_env(fx, actual, obj),
+            };
+            let f = match actual_open {
+                Some(result) if !open => self.reopen(sig, result),
+                _ => self.open_adapter(actual, self.hir.sigs[sig].result),
+            };
+            return Value::MakeClosure { f, env: Box::new(env) };
+        }
         match actual {
             hir::ProcActual::Decl { proc, .. } => {
                 let env = self.actual_env(fx, actual, obj);
@@ -1905,17 +1930,264 @@ impl<'h> Lowerer<'h> {
             fx.f.params.push((format!("_p{}", i), self.var_ty(p)));
         }
         let args: Vec<Value> = (0..params.len()).map(|i| Value::Use(Place::Param(i))).collect();
-        let call = self.call_actual(&mut fx, actual, args);
+        let call = self.call_actual(&mut fx, actual, args, &params);
         fx.emit(Stmt::Eval(call));
         fx.terminate(Term::Return(None));
         self.m.functions[id] = fx.f;
         id
     }
 
+    /// The result type of a formal procedure passed as `actual`, if it is
+    /// specified by its type alone.
+    fn formal_open(&self, actual: hir::ProcActual) -> Option<hir::Ty> {
+        let hir::ProcActual::Formal { var, .. } = actual else { return None };
+        let hir::Ty::Proc(s) = self.hir.vars[var].ty else { unreachable!() };
+        let s = &self.hir.sigs[s];
+        s.open.then_some(s.result)
+    }
+
+    /// `R f(void *env, void *args)`, R the SIR type of `result`: the
+    /// closure of a procedure for a formal specified by its type alone.  It
+    /// checks and converts the actual parameters described in args for the
+    /// procedure's formal parameters and calls it, dropping its result for
+    /// an untyped formal.  For a formal procedure passed on, env holds its
+    /// closure.
+    fn open_adapter(&mut self, actual: hir::ProcActual, result: hir::Ty) -> FuncId {
+        let name = format!("{}_open{}", self.m.name, self.m.functions.len());
+        let id = self.placeholder(name, FuncKind::Proc, 0);
+        let mut fx = self.new_fx(id, self.hir.main);
+        fx.f.env = Some(Ty::Opaque);
+        fx.f.params = vec![("_args".into(), Ty::Opaque)];
+        fx.f.result = self.sir_ty(result);
+        let a = Value::Use(Place::Param(0));
+        let (params, own) = match actual {
+            hir::ProcActual::Decl { proc, .. } => (self.hir.procs[proc].params.clone(), self.hir.procs[proc].result),
+            hir::ProcActual::Virtual { virt, .. } => (self.hir.virtuals[virt].params.clone(), self.hir.virtuals[virt].result),
+            hir::ProcActual::Formal { var, .. } => {
+                let hir::Ty::Proc(s) = self.hir.vars[var].ty else { unreachable!() };
+                (self.hir.sigs[s].params.clone(), self.hir.sigs[s].result)
+            }
+            hir::ProcActual::Switch { .. } => unreachable!("a switch is never passed for a procedure"),
+        };
+        let call = match self.formal_open(actual) {
+            Some(r) => self.call_open(&mut fx, Value::Use(Place::Env), r, a),
+            None => {
+                fx.emit(Stmt::Eval(rt("sim_args_count", vec![a.clone(), Value::Int(params.len() as i64)])));
+                let vals = params.iter().enumerate().map(|(k, &p)| self.open_param(&mut fx, a.clone(), k, p)).collect();
+                self.call_actual(&mut fx, actual, vals, &params)
+            }
+        };
+        self.finish_adapter(fx, id, call, own, result)
+    }
+
+    /// Returns `call`, of type `own`, from an adapter of result type
+    /// `result`: dropped for an untyped one, cast for a reference.
+    fn finish_adapter(&mut self, mut fx: Fx, id: FuncId, call: Value, own: hir::Ty, result: hir::Ty) -> FuncId {
+        if result == hir::Ty::Void {
+            fx.emit(Stmt::Eval(call));
+            fx.terminate(Term::Return(None));
+        } else {
+            let v = if own == result { call } else { Value::Cast(self.sir_ty(result), Box::new(call)) };
+            fx.terminate(Term::Return(Some(v)));
+        }
+        self.m.functions[id] = fx.f;
+        id
+    }
+
+    /// In an open adapter, the value for the formal parameter `p` taken
+    /// from parameter `k` of those described in `args`.
+    fn open_param(&mut self, fx: &mut Fx, args: Value, k: usize, p: VarId) -> Value {
+        let var = &self.hir.vars[p];
+        let (ty, by_value) = (var.ty, var.kind == VarKind::Param(hir::ParamMode::Value));
+        let ki = Value::Int(k as i64);
+        let unsupported = |fx: &mut Fx, t: Ty| {
+            fx.emit(Stmt::Eval(rt("sim_args_unsupported", vec![args.clone(), ki.clone()])));
+            Value::use_local(fx.temp(t))
+        };
+        if var.kind == VarKind::Param(hir::ParamMode::Name) {
+            return match ty {
+                hir::Ty::Label => unsupported(fx, Ty::Name),
+                hir::Ty::Array(e) => {
+                    let [code, q] = self.type_code(e.ty());
+                    rt("sim_args_get_array_name", vec![args.clone(), ki, code, q])
+                }
+                _ => {
+                    let [code, q] = self.type_code(ty);
+                    rt("sim_args_get_name", vec![args.clone(), ki, code, q])
+                }
+            };
+        }
+        match ty {
+            hir::Ty::Proc(s) => {
+                let s = &self.hir.sigs[s];
+                if s.switch {
+                    return unsupported(fx, Ty::Closure);
+                }
+                let (open, result) = (s.open, s.result);
+                let [code, q] = self.type_code(result);
+                let c = rt("sim_args_get_proc", vec![args.clone(), ki, code, q]);
+                if open {
+                    return c;
+                }
+                let hir::Ty::Proc(sig) = ty else { unreachable!() };
+                let f = self.reopen(sig, result);
+                Value::MakeClosure { f, env: Box::new(rt("sim_closure_box", vec![c])) }
+            }
+            hir::Ty::Label => unsupported(fx, Ty::Label),
+            hir::Ty::Array(e) => {
+                let [code, q] = self.type_code(e.ty());
+                let a = rt("sim_args_get_array", vec![args.clone(), ki, code, q]);
+                if by_value {
+                    rt("sim_array_copy", vec![a])
+                } else {
+                    a
+                }
+            }
+            hir::Ty::Ref(c) => {
+                let q = c.map_or(Value::Null, Value::ClassDesc);
+                Value::Cast(self.sir_ty(ty), Box::new(rt("sim_args_get_ref", vec![args.clone(), ki, q])))
+            }
+            hir::Ty::Text if by_value => rt("sim_copy", vec![rt("sim_args_get_text", vec![args.clone(), ki])]),
+            _ => rt(open_get(ty), vec![args.clone(), ki]),
+        }
+    }
+
+    /// `R f(void *env, P1 p1, ...)` for the signature `sig`, whose env holds
+    /// the closure of a formal procedure specified by its type alone, of
+    /// type `result`: describes its parameters for that closure and calls
+    /// it.
+    fn reopen(&mut self, sig: hir::SigId, result: hir::Ty) -> FuncId {
+        let name = format!("{}_reopen{}", self.m.name, self.m.functions.len());
+        let id = self.placeholder(name, FuncKind::Proc, 0);
+        let mut fx = self.new_fx(id, self.hir.main);
+        let s = &self.hir.sigs[sig];
+        let (params, want) = (s.params.clone(), s.result);
+        fx.f.env = Some(Ty::Opaque);
+        for (i, &p) in params.iter().enumerate() {
+            fx.f.params.push((format!("_p{}", i), self.var_ty(p)));
+        }
+        fx.f.result = self.sir_ty(want);
+        let vals: Vec<Value> = (0..params.len()).map(|i| Value::Use(Place::Param(i))).collect();
+        let a = self.pack_args(&mut fx, vals, &params);
+        let call = self.call_open(&mut fx, Value::Use(Place::Env), result, a);
+        self.finish_adapter(fx, id, call, result, want)
+    }
+
+    /// A call through the boxed closure `boxed` of a procedure specified by
+    /// its type alone, of type `result`, with the parameters `args`
+    /// describes.
+    fn call_open(&mut self, fx: &mut Fx, boxed: Value, result: hir::Ty, args: Value) -> Value {
+        let c = fx.temp(Ty::Closure);
+        fx.emit(Stmt::Assign(Place::Local(c), rt("sim_closure_unbox", vec![boxed])));
+        Value::CallClosure { closure: Box::new(Value::use_local(c)), params: vec![Ty::Opaque], result: self.sir_ty(result), args: vec![args] }
+    }
+
+    /// The values `vals` of the formal parameters `params`, described for a
+    /// procedure specified by its type alone, in a local.
+    fn pack_args(&mut self, fx: &mut Fx, vals: Vec<Value>, params: &[VarId]) -> Value {
+        let a = fx.temp(Ty::Opaque);
+        fx.emit(Stmt::Assign(Place::Local(a), rt("sim_args_new", vec![Value::Int(params.len() as i64)])));
+        let a = Value::use_local(a);
+        for (k, (v, &p)) in vals.into_iter().zip(params).enumerate() {
+            let var = &self.hir.vars[p];
+            let ki = Value::Int(k as i64);
+            let ty = var.ty;
+            let by_name = var.kind == VarKind::Param(hir::ParamMode::Name);
+            let call = if by_name && ty == hir::Ty::Label {
+                rt("sim_args_unsupported", vec![a.clone(), ki])
+            } else if let (true, hir::Ty::Array(e)) = (by_name, ty) {
+                let [code, q] = self.type_code(e.ty());
+                let arr = Value::CallName { name: Box::new(v), ty: Ty::Array, op: 0, arg: Box::new(Value::Null), loc: Box::new(Value::Null) };
+                rt("sim_args_array", vec![a.clone(), ki, code, q, arr])
+            } else if by_name {
+                let [code, q] = self.type_code(ty);
+                rt("sim_args_name", vec![a.clone(), ki, code, q, v])
+            } else {
+                match ty {
+                    hir::Ty::Proc(s) if self.hir.sigs[s].switch => rt("sim_args_unsupported", vec![a.clone(), ki]),
+                    hir::Ty::Proc(s) => {
+                        let s = &self.hir.sigs[s];
+                        let (open, result) = (s.open, s.result);
+                        let c = if open {
+                            v
+                        } else {
+                            let f = self.open_adapter(hir::ProcActual::Formal { var: p, via: self.hir.main }, result);
+                            Value::MakeClosure { f, env: Box::new(rt("sim_closure_box", vec![v])) }
+                        };
+                        let [code, q] = self.type_code(result);
+                        rt("sim_args_proc", vec![a.clone(), ki, code, q, c])
+                    }
+                    hir::Ty::Label => rt("sim_args_unsupported", vec![a.clone(), ki]),
+                    hir::Ty::Array(e) => {
+                        let [code, q] = self.type_code(e.ty());
+                        rt("sim_args_array", vec![a.clone(), ki, code, q, v])
+                    }
+                    hir::Ty::Ref(c) => {
+                        let q = c.map_or(Value::Null, Value::ClassDesc);
+                        rt("sim_args_put_ref", vec![a.clone(), ki, q, v])
+                    }
+                    _ => rt(open_put(ty), vec![a.clone(), ki, v]),
+                }
+            };
+            fx.emit(Stmt::Eval(call));
+        }
+        a
+    }
+
+    /// The actual parameters of a call through a formal procedure specified
+    /// by its type alone, described in a local: each a procedure, an array,
+    /// or a name parameter of its own type.
+    fn open_args(&mut self, fx: &mut Fx, args: &[hir::Expr]) -> Value {
+        let a = fx.temp(Ty::Opaque);
+        fx.emit(Stmt::Assign(Place::Local(a), rt("sim_args_new", vec![Value::Int(args.len() as i64)])));
+        let a = Value::use_local(a);
+        for (k, x) in args.iter().enumerate() {
+            let ki = Value::Int(k as i64);
+            let v = self.expr(fx, x);
+            let call = match x.ty {
+                hir::Ty::Proc(s) => {
+                    let [code, q] = self.type_code(self.hir.sigs[s].result);
+                    rt("sim_args_proc", vec![a.clone(), ki, code, q, v])
+                }
+                hir::Ty::Array(e) => {
+                    let [code, q] = self.type_code(e.ty());
+                    rt("sim_args_array", vec![a.clone(), ki, code, q, v])
+                }
+                t => {
+                    let [code, q] = self.type_code(t);
+                    rt("sim_args_name", vec![a.clone(), ki, code, q, v])
+                }
+            };
+            fx.emit(Stmt::Eval(call));
+        }
+        a
+    }
+
+    /// A type as the runtime describes it for procedures specified by their
+    /// type alone: its enum sim_type, and a reference's qualification.
+    fn type_code(&self, t: hir::Ty) -> [Value; 2] {
+        let code = match t {
+            hir::Ty::Void => 0,
+            hir::Ty::Int => 1,
+            hir::Ty::Real => 2,
+            hir::Ty::Bool => 3,
+            hir::Ty::Char => 4,
+            hir::Ty::Text => 5,
+            hir::Ty::Ref(_) => 6,
+            _ => unreachable!("no value of type {:?} is described", t),
+        };
+        let q = match t {
+            hir::Ty::Ref(Some(c)) => Value::ClassDesc(c),
+            _ => Value::Null,
+        };
+        [Value::Int(code), q]
+    }
+
     /// A call of the procedure `actual`, from an adapter whose environment
     /// is the closure's: the procedure's enclosing frame or object, or for
-    /// a formal procedure passed on its closure, boxed.
-    fn call_actual(&mut self, fx: &mut Fx, actual: hir::ProcActual, args: Vec<Value>) -> Value {
+    /// a formal procedure passed on its closure, boxed.  `args` are values
+    /// of the formal parameters `params`.
+    fn call_actual(&mut self, fx: &mut Fx, actual: hir::ProcActual, args: Vec<Value>, params: &[VarId]) -> Value {
         let env = Value::Use(Place::Env);
         match actual {
             hir::ProcActual::Decl { proc, .. } => {
@@ -1937,6 +2209,11 @@ impl<'h> Lowerer<'h> {
             hir::ProcActual::Formal { var, .. } => {
                 let hir::Ty::Proc(asig) = self.hir.vars[var].ty else { unreachable!() };
                 let asig = &self.hir.sigs[asig];
+                if asig.open {
+                    let result = asig.result;
+                    let a = self.pack_args(fx, args, params);
+                    return self.call_open(fx, env, result, a);
+                }
                 let c = fx.temp(Ty::Closure);
                 fx.emit(Stmt::Assign(Place::Local(c), rt("sim_closure_unbox", vec![env])));
                 Value::CallClosure {
@@ -1971,7 +2248,8 @@ impl<'h> Lowerer<'h> {
             .enumerate()
             .map(|(i, &p)| rt(callarg("sim_callarg", self.hir.vars[p].ty), vec![Value::Use(Place::Param(0)), Value::Int(i as i64)]))
             .collect();
-        let call = self.call_actual(&mut afx, actual, args);
+        let params = sig.params.clone();
+        let call = self.call_actual(&mut afx, actual, args, &params);
         let stmt = if result == hir::Ty::Void {
             call
         } else {
@@ -2327,6 +2605,30 @@ impl<'h> Lowerer<'h> {
         };
         self.store(fx, &args[0], AssignOp::Ref, Value::use_local(t), hir::Ty::Text);
         result
+    }
+}
+
+/// The runtime function taking a value of the type from the parameters of
+/// a procedure specified by its type alone.
+fn open_get(t: hir::Ty) -> &'static str {
+    match t {
+        hir::Ty::Int => "sim_args_get_int",
+        hir::Ty::Real => "sim_args_get_real",
+        hir::Ty::Bool => "sim_args_get_bool",
+        hir::Ty::Char => "sim_args_get_char",
+        _ => "sim_args_get_text",
+    }
+}
+
+/// The runtime function describing a value of the type as a parameter of
+/// a procedure specified by its type alone.
+fn open_put(t: hir::Ty) -> &'static str {
+    match t {
+        hir::Ty::Int => "sim_args_put_int",
+        hir::Ty::Real => "sim_args_put_real",
+        hir::Ty::Bool => "sim_args_put_bool",
+        hir::Ty::Char => "sim_args_put_char",
+        _ => "sim_args_put_text",
     }
 }
 
