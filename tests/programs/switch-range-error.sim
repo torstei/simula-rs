@@ -1,0 +1,10 @@
+! Expected output written by hand: for a switch index out of range, cim
+  names the line declaring the switch, simc the line of the goto;
+begin
+   integer i;
+   switch s := one, two;
+   i := 3;
+   goto s(i);
+one: outtext("one"); outimage;
+two: outtext("two"); outimage;
+end

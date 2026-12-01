@@ -1,0 +1,69 @@
+begin
+   integer i, k, n;
+   boolean flag;
+
+   procedure note(t); text t;
+   begin outtext(t); outchar(' ') end;
+
+   ! Switches whose elements are other switches' elements, their own, and
+     conditional, each evaluated when a goto takes it, with the values the
+     variables have then.  Each step notes the label it reaches and goes on
+     through route;
+   begin
+      switch sa := x1, sb(k), if flag then x3 else sa(1), sb(i + 1);
+      switch sb := sa(2 * k), x2, if i > k then x4 else sb(2), x5;
+      switch route := sa(4), sb(3), sb(3), sa(3), sa(3), sb(1), sa(2), done;
+
+      procedure prepare;
+      begin
+         if n = 3 then i := 2;
+         if n = 5 then flag := true;
+         if n = 6 then begin k := 2; i := 3 end;
+      end;
+
+      i := 1; k := 1;
+      goto walk;
+   x1: note("x1"); goto walk;
+   x2: note("x2"); goto walk;
+   x3: note("x3"); goto walk;
+   x4: note("x4"); goto walk;
+   x5: note("x5"); goto walk;
+   walk:
+      n := n + 1;
+      prepare;
+      goto route(n);
+   done:
+      note("done");
+      outimage;
+   end;
+
+   ! Through a switch out of an inner block, a procedure and an object's
+     body, to labels of the block that declares it;
+   begin
+      switch back := b1, b2, b3;
+      integer m;
+      class Mover(j); integer j;
+      begin note("in object"); goto back(j); note("not reached") end;
+      ref(Mover) obj;
+
+      procedure leave(j); integer j;
+      begin note("in procedure"); goto back(j); note("not reached") end;
+
+      begin
+         switch via := back(m + 1), back(3);
+         note("in block");
+         m := 0;
+         goto via(1);
+         note("not reached");
+      end;
+   b1: note("b1");
+      leave(2);
+      note("not reached");
+   b2: note("b2");
+      obj :- new Mover(3);
+      note("not reached");
+   b3: note("b3");
+      outtext(if obj == none then "obj is none" else "obj is an object");
+      outimage;
+   end;
+end
