@@ -297,6 +297,10 @@ the programs under, the same tests check another target; see
 - **SIMULA Standard**, as defined by the SIMULA Standards Group, 1986: the
   language simc follows.
   <https://portablesimula.github.io/github.io/doc/SimulaStandard86/>
+- **SIMULA 67 Common Base Language** by Ole-Johan Dahl, Bjørn Myhrhaug and
+  Kristen Nygaard, Norwegian Computing Center, 1970: the language before the
+  Standard.
+  <https://web.archive.org/web/20200929104451/http://simula67.at.ifi.uio.no/Standard-70/Simula-1970-NR-22.pdf>
 - **SIMULA Implementation Guide** by Ole-Johan Dahl and Bjørn Myhrhaug,
   Norwegian Computing Center publication S 47, 1969, revised 1973: a
   compiler and run-time system for SIMULA 67, the run-time system described
@@ -305,6 +309,10 @@ the programs under, the same tests check another target; see
 - **Portable Simula TestBatch**, the self-checking programs Simula a.s. used
   to test its compilers, run by `tests/testbatch`.
   <https://github.com/portablesimula/TestBatch>
+- **Simula** by Rochus Keller: a SIMULA 67 parser, IDE and compiler, with a
+  collection of SIMULA programs, among them DEMOS, and a grammar of the
+  language.
+  <https://github.com/rochus-keller/Simula>
 
 ## Licence
 
