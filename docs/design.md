@@ -589,8 +589,9 @@ them with values whose types it only learns from the description.  This makes
 what the runtime already has usable from C, and adds what it does not have:
 `sim_class` stays the identity of a class, `sim_callarg` the way values are
 passed, and handles and the entered runtime work as they do for the static
-functions.  The interface is a C one; nothing in the design depends on the
-runtime's or the compiler's language.
+functions.  The aim is that C can control, use and embed Simula through the
+runtime's interface; it does not mean that a Simula procedure becomes a C
+function, which only the static header does, for what a module exports.
 
 **What is new.**  The runtime knows a class's name, prefix chain, size and
 where its references are.  It does not know the names of attributes,
