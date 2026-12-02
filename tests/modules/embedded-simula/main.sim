@@ -1,6 +1,7 @@
 begin
    external class animal = "zoo.sim";
    external class victim = "fails.sim";
+   external class bag = "vectors.sim";
 
    external C procedure emb_start is integer procedure embstart;;
    external C procedure emb_stop is procedure embstop(h); integer h;;
@@ -31,6 +32,13 @@ begin
    external C procedure emb_args_char is procedure embargschar(a, v); integer a; character v;;
    external C procedure emb_args_text is procedure embargstext(a, v); integer a; value v; text v;;
    external C procedure emb_args_ref is procedure embargsref(a, o); integer a, o;;
+   external C procedure emb_args_int_array is
+      procedure embargsintarray(a, lo, hi, x); integer a, lo, hi; integer array x;;
+   external C procedure emb_args_real_array is
+      procedure embargsrealarray(a, lo, hi, x); integer a, lo, hi; real array x;;
+   external C procedure emb_result_array_count is integer procedure embresultarraycount(r); integer r;;
+   external C procedure emb_result_array_int is integer procedure embresultarrayint(r, p); integer r, p;;
+   external C procedure emb_result_array_real is real procedure embresultarrayreal(r, p); integer r, p;;
    external C procedure emb_result_new is integer procedure embresultnew;;
    external C procedure emb_result_free is procedure embresultfree(r); integer r;;
    external C procedure emb_result_kind is integer procedure embresultkind(r); integer r;;
@@ -61,6 +69,8 @@ begin
       procedure argchar(v); character v; embargschar(args, v);
       procedure argtext(v); value v; text v; embargstext(args, v);
       procedure argref(o); integer o; embargsref(args, o);
+      procedure argintarray(x); integer array x; embargsintarray(args, lowerbound(x, 1), upperbound(x, 1), x);
+      procedure argrealarray(x); real array x; embargsrealarray(args, lowerbound(x, 1), upperbound(x, 1), x);
       integer procedure create(c); integer c; begin create := embcreate(h, c, args); embargsclear(args); end;
       procedure call(o, m); integer o, m; begin embcallmethod(h, o, m, args, res); embargsclear(args); end;
       procedure callproc(p); integer p; begin embcallproc(h, p, args, res); embargsclear(args); end;
@@ -74,6 +84,9 @@ begin
       text procedure restext; restext :- copy(embresulttext(res));
       integer procedure resref; resref := embresultref(res);
       integer procedure reskind; reskind := embresultkind(res);
+      integer procedure resarraycount; resarraycount := embresultarraycount(res);
+      integer procedure resarrayint(p); integer p; resarrayint := embresultarrayint(res, p);
+      real procedure resarrayreal(p); integer p; resarrayreal := embresultarrayreal(res, p);
    end;
 
    ! Calls an embedded runtime from a coroutine, as a program does that
@@ -93,10 +106,13 @@ begin
 
    ref(SimulaRuntime) z, bad;
    ref(Counter) c1, c2;
-   integer animalc, dogc, rex, tom, i;
+   integer animalc, dogc, rex, tom, i, bagc, b;
+   integer array ia(1:3);
+   real array xs(0:2);
 
    z :- new SimulaRuntime; z.open;
    outtext(if z.addmodule("zoo") then "zoo added" else "no zoo"); outimage;
+   z.addmodule("vectors");
    outtext(if z.addmodule("nothing") then "nothing added" else "no module nothing"); outimage;
    z.argint(21); z.callproc(z.findproc("twice"));
    outtext("twice(21) = "); outint(z.resint, 0); outimage;
@@ -122,6 +138,23 @@ begin
    z.getattr(rex, z.findattr(dogc, "weight"));
    outtext("weight "); outfix(z.resreal, 1, 0); outimage;
    z.release(rex); z.release(tom);
+
+   ! Arrays are copied in, and back for a parameter by reference;
+   ia(1) := 3; ia(2) := 5; ia(3) := 7;
+   z.argintarray(ia); z.callproc(z.findproc("isum"));
+   outtext("isum "); outint(z.resint, 0); outimage;
+   xs(0) := 1.5; xs(1) := 2.0; xs(2) := 3.0;
+   z.argrealarray(xs); z.argreal(2.0); z.callproc(z.findproc("scale"));
+   outtext("scaled"); for i := 0 step 1 until 2 do outfix(xs(i), 1, 5); outimage;
+   z.argrealarray(xs); z.callproc(z.findproc("rtotal"));
+   outtext("rtotal "); outfix(z.resreal, 1, 0); outtext(", xs(0) is still "); outfix(xs(0), 1, 0); outimage;
+   bagc := z.findclass("bag"); b := z.create(bagc);
+   z.argint(2); z.call(b, z.findmethod(bagc, "bump"));
+   z.argint(2); z.call(b, z.findmethod(bagc, "bump"));
+   z.argint(4); z.call(b, z.findmethod(bagc, "bump"));
+   z.getattr(b, z.findattr(bagc, "counts"));
+   outtext("counts"); for i := 0 step 1 until z.resarraycount - 1 do outint(z.resarrayint(i), 2); outimage;
+   z.release(b);
 
    c1 :- new Counter(z, "first "); c2 :- new Counter(z, "second");
    for i := 1 step 1 until 3 do begin resume(c1); resume(c2) end;

@@ -890,6 +890,7 @@ impl<'a> Gen<'a> {
             Ty::Char => Some('c'),
             Ty::Text => Some('t'),
             Ty::Ptr(_) | Ty::Object => Some('p'),
+            Ty::Array => Some('a'),
             _ => None,
         };
         let mut key = String::new();
@@ -922,7 +923,7 @@ impl<'a> Gen<'a> {
         let mut sig = vec![(void_ptr, K::Ptr)];
         let mut args = vec![V { rv: gcc_jit_param_as_rvalue(ps[1]), t: void_ptr, k: K::Ptr }];
         for (k, t) in params.iter().enumerate() {
-            let (pt, pk) = if matches!(t, Ty::Ptr(_) | Ty::Object) { (void_ptr, K::Ptr) } else { fx.g.ty(*t) };
+            let (pt, pk) = if matches!(t, Ty::Ptr(_) | Ty::Object | Ty::Array) { (void_ptr, K::Ptr) } else { fx.g.ty(*t) };
             let lv = slot(&fx, ps[2], k, pt);
             sig.push((pt, pk));
             args.push(V { rv: gcc_jit_lvalue_as_rvalue(lv), t: pt, k: pk });

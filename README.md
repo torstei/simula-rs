@@ -252,8 +252,15 @@ sim_call_method (rt, a, sim_find_method (rt, account, "deposit", 0),
 
 Names are found without regard to case.  Arguments are checked against the
 description, and a mismatch is an error naming the procedure and the parameter.
-Integers, reals, booleans, characters, texts and objects can be passed; other
-types are described but cannot be passed yet.  Attributes that a class's heading
+Integers, reals, booleans, characters, texts, objects and arrays of integers,
+reals, booleans or characters can be passed; other types are described but
+cannot be passed yet.  An array is passed as its element type, its bounds and
+the caller's elements laid out row by row (`sim_array_value`, or
+`sim_arglist_array1` and `_array2`): they are copied into a Simula array, and
+copied back after the call when the parameter is by reference, as it is unless
+declared `value`.  An array attribute is read into a result, which holds its own
+copy (`sim_result_array_dims`, `_lower`, `_upper`, `_int`, ...), and assigned
+from an array like a parameter.  Attributes that a class's heading
 protects or hides are found only if the host allows it.
 
 Code that cannot build a `sim_value`, such as Simula calling through an external

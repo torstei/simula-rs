@@ -3,12 +3,14 @@
 #include <stdlib.h>
 #include "sim-lookup.h"
 #include "zoo.h"
+#include "vectors.h"
 
 int
 main (int argc, char **argv)
 {
   sim_runtime *rt = sim_start (argc, argv);
   sim_runtime_add_module (rt, &zoo__module);
+  sim_runtime_add_module (rt, &vectors__module);
 
   const sim_xproc *twice = sim_find_proc (rt, "twice");
   printf ("twice(21) = %ld\n", (long) sim_call_proc (rt, twice, (sim_value[]) { sim_int_value (21) }, 1).i);
@@ -106,9 +108,63 @@ main (int argc, char **argv)
   printf ("weight %.2f\n", sim_result_real (res));
   sim_arglist_clear (al);
   printf ("arguments held: %u\n", sim_arglist_count (al));
+  sim_handle_free (pip);
+
+  /* Arrays: copied in, and copied back when passed by reference.  */
+  sim_int ia[] = { 3, 5, 7 };
+  printf ("isum %ld\n", (long) sim_call_proc (rt, sim_find_proc (rt, "isum"),
+					    (sim_value[]) { sim_array_value (SIM_X_INT, 1, (sim_int[]) { 1, 3 }, ia) }, 1).i);
+  sim_real xs[] = { 1.5, 2, 3 };
+  sim_call_proc (rt, sim_find_proc (rt, "scale"),
+		 (sim_value[]) { sim_array_value (SIM_X_REAL, 1, (sim_int[]) { 0, 2 }, xs), sim_real_value (2) }, 2);
+  printf ("scaled %.1f %.1f %.1f\n", xs[0], xs[1], xs[2]);
+  printf ("rtotal %.1f, then %.1f %.1f %.1f\n",
+	  sim_call_proc (rt, sim_find_proc (rt, "rtotal"),
+			 (sim_value[]) { sim_array_value (SIM_X_REAL, 1, (sim_int[]) { 0, 2 }, xs) }, 1).r,
+	  xs[0], xs[1], xs[2]);
+  bool flags[] = { true, false, true, true };
+  sim_call_proc (rt, sim_find_proc (rt, "invert"),
+		 (sim_value[]) { sim_array_value (SIM_X_BOOL, 1, (sim_int[]) { -1, 2 }, flags) }, 1);
+  printf ("inverted %d %d %d %d\n", flags[0], flags[1], flags[2], flags[3]);
+  sim_char word[] = { 'a', 'b', 'c', 'd', 'e' };
+  sim_call_proc (rt, sim_find_proc (rt, "reverse"),
+		 (sim_value[]) { sim_array_value (SIM_X_CHAR, 1, (sim_int[]) { 1, 5 }, word) }, 1);
+  printf ("reversed %c%c%c%c%c\n", word[0], word[1], word[2], word[3], word[4]);
+  sim_int grid[2][3];
+  sim_call_proc (rt, sim_find_proc (rt, "fill"),
+		 (sim_value[]) { sim_array_value (SIM_X_INT, 2, (sim_int[]) { 1, 2, 5, 7 }, grid) }, 1);
+  printf ("grid %ld %ld %ld / %ld %ld %ld\n", (long) grid[0][0], (long) grid[0][1], (long) grid[0][2],
+	  (long) grid[1][0], (long) grid[1][1], (long) grid[1][2]);
+
+  /* Through a list and a result, with an array attribute read and assigned.  */
+  const sim_xclass *bag = sim_find_class (rt, "bag");
+  sim_arglist_clear (al);
+  sim_handle b = sim_create_instance_with (rt, bag, al);
+  sim_arglist_int (al, 2);
+  sim_call_method_with (rt, b, sim_find_method (rt, bag, "bump", 0), al, res);
+  sim_call_method_with (rt, b, sim_find_method (rt, bag, "bump", 0), al, res);
+  sim_arglist_clear (al);
+  sim_get_attr_with (rt, b, sim_find_attr (rt, bag, "counts", 0), res);
+  printf ("counts: kind %u of %u, %u dimension, %ld:%ld, %ld elements:", sim_result_kind (res),
+	  sim_result_array_elem (res), sim_result_array_dims (res), (long) sim_result_array_lower (res, 1),
+	  (long) sim_result_array_upper (res, 1), (long) sim_result_array_count (res));
+  for (sim_int i = 0; i < sim_result_array_count (res); i++)
+    printf (" %ld", (long) sim_result_array_int (res, i));
+  printf ("\n");
+  sim_real ws[] = { 0.5, 1.5, 2.5 };
+  sim_arglist_array1 (al, SIM_X_REAL, 0, 2, ws);
+  sim_set_attr_with (rt, b, sim_find_attr (rt, bag, "weights", 0), al);
+  ws[1] = 99;
+  sim_get_attr_with (rt, b, sim_find_attr (rt, bag, "weights", 0), res);
+  printf ("weights %.1f %.1f %.1f\n", sim_result_array_real (res, 0), sim_result_array_real (res, 1), sim_result_array_real (res, 2));
+  sim_arglist_clear (al);
+  sim_int ib[] = { 4, 4, 4 };
+  sim_arglist_array1 (al, SIM_X_INT, 1, 3, ib);
+  sim_call_proc_with (rt, sim_find_proc (rt, "isum"), al, res);
+  printf ("isum through a list %ld\n", (long) sim_result_int (res));
+  sim_handle_free (b);
   sim_arglist_free (al);
   sim_result_free (res);
-  sim_handle_free (pip);
 
   sim_handle_free (rex);
   sim_handle_free (tom);

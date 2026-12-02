@@ -19,9 +19,9 @@
    Names are found without regard to case, as in Simula.  An argument is
    checked against the description: its number and kind, and a handle
    must hold an object of the parameter's class.  Integers, reals,
-   booleans, characters, texts and objects can be passed; the other types
-   are described but cannot be passed yet, and calling such a procedure is
-   an error saying so.  Handles are the runtime's, freed with
+   booleans, characters, texts, objects and arrays of integers, reals,
+   booleans or characters can be passed; the other types are described but
+   cannot be passed yet, and calling such a procedure is an error saying so.  Handles are the runtime's, freed with
    sim_handle_free.  */
 
 #ifndef SIM_LOOKUP_H
@@ -120,6 +120,13 @@ typedef struct
     const char *t;		/* in: copied into a new text; out: a new C
 				   string, to free; NULL for notext */
     sim_handle h;		/* in: none if NULL; out: a new handle, to free */
+    struct
+    {
+      uint8_t elem;		/* SIM_X_INT, SIM_X_REAL, SIM_X_BOOL or SIM_X_CHAR */
+      uint8_t dims;		/* 0 for none */
+      const sim_int *bounds;	/* lower and upper bound of each dimension */
+      void *data;		/* the caller's elements, row by row */
+    } a;			/* in only: see sim_array_value */
   };
 } sim_value;
 
@@ -129,6 +136,13 @@ sim_value sim_bool_value (bool b);
 sim_value sim_char_value (sim_char c);
 sim_value sim_text_value (const char *t);
 sim_value sim_ref_value (sim_handle h);
+/* An array of integers (sim_int), reals (sim_real), booleans (bool) or
+   characters (sim_char) laid out row by row, indexed from the bounds given
+   for each dimension.  The call copies the elements into a Simula array and,
+   for a parameter passed by reference, copies them back, so the data and
+   bounds must stay valid until it returns.  dims 0 is an array that is
+   none.  */
+sim_value sim_array_value (unsigned elem, unsigned dims, const sim_int *bounds, void *data);
 
 /* An argument list and a result owned by the caller, independent of any
    runtime: they can be built, read and freed on any thread, and by code
@@ -147,6 +161,10 @@ void sim_arglist_bool (sim_arglist *a, bool b);
 void sim_arglist_char (sim_arglist *a, sim_char c);
 void sim_arglist_text (sim_arglist *a, const char *t);
 void sim_arglist_ref (sim_arglist *a, sim_handle h);
+/* As sim_array_value: the list copies the bounds, not the elements.  */
+void sim_arglist_array (sim_arglist *a, unsigned elem, unsigned dims, const sim_int *bounds, void *data);
+void sim_arglist_array1 (sim_arglist *a, unsigned elem, sim_int lo, sim_int hi, void *data);
+void sim_arglist_array2 (sim_arglist *a, unsigned elem, sim_int lo1, sim_int hi1, sim_int lo2, sim_int hi2, void *data);
 
 sim_result *sim_result_new (void);
 void sim_result_free (sim_result *r);
@@ -160,6 +178,20 @@ sim_char sim_result_char (const sim_result *r);
 /* Owned by the result, until the next call that fills it in or its free;
    NULL for notext.  */
 const char *sim_result_text (const sim_result *r);
+/* An array has its own copy of the elements, row by row, until the result
+   is filled in again or freed.  The bounds count dimensions from 1.  An array
+   that is none has no dimensions, count 0 and no data.  */
+unsigned sim_result_array_elem (const sim_result *r);
+unsigned sim_result_array_dims (const sim_result *r);
+sim_int sim_result_array_lower (const sim_result *r, unsigned dim);
+sim_int sim_result_array_upper (const sim_result *r, unsigned dim);
+sim_int sim_result_array_count (const sim_result *r);
+void *sim_result_array_data (const sim_result *r);
+/* The element at a position counted from 0, row by row.  */
+sim_int sim_result_array_int (const sim_result *r, sim_int pos);
+sim_real sim_result_array_real (const sim_result *r, sim_int pos);
+bool sim_result_array_bool (const sim_result *r, sim_int pos);
+sim_char sim_result_array_char (const sim_result *r, sim_int pos);
 /* The handle the call made, which is the caller's to free with
    sim_handle_free in the runtime, once; the result does not free it.  None
    is NULL.  */

@@ -13,11 +13,13 @@
 #include "sim-lookup.h"
 #include "zoo.h"
 #include "fails.h"
+#include "vectors.h"
 
 /* A program names the modules it lets its embedded runtimes use.  */
 static const struct { const char *name; const sim_module *module; } known[] = {
   { "zoo", &zoo__module },
   { "fails", &fails__module },
+  { "vectors", &vectors__module },
 };
 
 enum op
@@ -213,3 +215,11 @@ char emb_result_bool (long r) { return sim_result_bool ((sim_result *) r); }
 char emb_result_char (long r) { return (char) sim_result_char ((sim_result *) r); }
 char *emb_result_text (long r) { const char *t = sim_result_text ((sim_result *) r); return (char *) (t ? t : ""); }
 long emb_result_ref (long r) { return (long) sim_result_ref ((sim_result *) r); }
+
+/* An array of Simula's comes as the address of its first element; the
+   call reads it and, for a parameter by reference, writes it back.  */
+void emb_args_int_array (long a, long lo, long hi, long *x) { sim_arglist_array1 ((sim_arglist *) a, SIM_X_INT, lo, hi, x); }
+void emb_args_real_array (long a, long lo, long hi, double *x) { sim_arglist_array1 ((sim_arglist *) a, SIM_X_REAL, lo, hi, x); }
+long emb_result_array_count (long r) { return (long) sim_result_array_count ((sim_result *) r); }
+long emb_result_array_int (long r, long pos) { return (long) sim_result_array_int ((sim_result *) r, pos); }
+double emb_result_array_real (long r, long pos) { return sim_result_array_real ((sim_result *) r, pos); }

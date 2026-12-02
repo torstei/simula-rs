@@ -4,8 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "fails.h"
+#include "sim-lookup.h"
 
-enum what { PLAIN, DEEP, COROUTINE, USER, NONE };
+enum what { PLAIN, DEEP, COROUTINE, USER, ARRAY_KIND, ARRAY_TYPE, NONE };
 
 struct job
 {
@@ -25,6 +26,16 @@ worker (void *arg)
     case DEEP: fails_deep (3000); break;
     case COROUTINE: fails_wake (); break;
     case USER: fails_complain (); break;
+    case ARRAY_KIND:
+      sim_runtime_add_module (j->rt, &fails__module);
+      sim_call_proc (j->rt, sim_find_proc (j->rt, "total"),
+		     (sim_value[]) { sim_array_value (SIM_X_REAL, 1, (sim_int[]) { 1, 1 }, (sim_real[]) { 1 }) }, 1);
+      break;
+    case ARRAY_TYPE:
+      sim_runtime_add_module (j->rt, &fails__module);
+      sim_call_proc (j->rt, sim_find_proc (j->rt, "names"),
+		     (sim_value[]) { sim_array_value (SIM_X_INT, 1, (sim_int[]) { 1, 1 }, (sim_int[]) { 1 }) }, 1);
+      break;
     case NONE: j->result = fails_fine (41); break;
     }
   j->result = fails_fine (1);
@@ -59,7 +70,7 @@ main (void)
   /* The host works in a runtime of its own while it frees the others.  */
   sim_runtime *own = sim_start (0, NULL);
 
-  const char *names[] = { "plain", "deep", "in a coroutine", "error procedure", "no error" };
+  const char *names[] = { "plain", "deep", "in a coroutine", "error procedure", "wrong array elements", "array of text", "no error" };
   for (int round = 0; round < 2; round++)
     {
       for (enum what w = PLAIN; w <= NONE; w++)

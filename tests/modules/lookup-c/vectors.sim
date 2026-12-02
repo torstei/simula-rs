@@ -1,0 +1,51 @@
+integer procedure isum(a); integer array a;
+begin
+   integer i, s;
+   for i := lowerbound(a, 1) step 1 until upperbound(a, 1) do s := s + a(i);
+   isum := s;
+end;
+
+procedure scale(a, f); real array a; real f;
+begin
+   integer i;
+   for i := lowerbound(a, 1) step 1 until upperbound(a, 1) do a(i) := a(i) * f;
+end;
+
+real procedure rtotal(a); value a; real array a;
+begin
+   integer i;
+   real s;
+   for i := lowerbound(a, 1) step 1 until upperbound(a, 1) do
+   begin s := s + a(i); a(i) := 0 end;
+   rtotal := s;
+end;
+
+procedure invert(b); boolean array b;
+begin
+   integer i;
+   for i := lowerbound(b, 1) step 1 until upperbound(b, 1) do b(i) := not b(i);
+end;
+
+procedure reverse(c); character array c;
+begin
+   integer i, j;
+   character t;
+   i := lowerbound(c, 1); j := upperbound(c, 1);
+   while i < j do
+   begin t := c(i); c(i) := c(j); c(j) := t; i := i + 1; j := j - 1 end;
+end;
+
+procedure fill(m); integer array m;
+begin
+   integer i, j;
+   for i := lowerbound(m, 1) step 1 until upperbound(m, 1) do
+      for j := lowerbound(m, 2) step 1 until upperbound(m, 2) do m(i, j) := i * 10 + j;
+end;
+
+class bag;
+begin
+   integer array counts(1:4);
+   real array weights(0:2);
+   boolean array seen(0:1);
+   procedure bump(i); integer i; counts(i) := counts(i) + 1;
+end;
