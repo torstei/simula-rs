@@ -1,0 +1,31 @@
+! Used by a C program that finds and calls it by nick;
+class animal(nick, legs); text nick; integer legs;
+protected secret;
+virtual: procedure speak;
+begin
+   integer secret;
+   real weight;
+   boolean tame;
+   character initial;
+   ref(animal) friend;
+   procedure rename(n); text n; nick :- copy(n);
+   integer procedure countlegs; countlegs := legs;
+   text procedure describe; describe :- nick;
+   procedure befriend(a); ref(animal) a; friend :- a;
+   ref(animal) procedure bestfriend; bestfriend :- friend;
+   procedure speak; begin outtext(nick); outtext(" makes a sound"); outimage end;
+   secret := 42;
+end;
+
+animal class dog(tricks); integer tricks;
+begin
+   procedure speak; begin outtext(nick); outtext(" barks"); outimage end;
+   integer procedure trickcount; trickcount := tricks;
+end;
+
+integer procedure twice(n); integer n; twice := 2 * n;
+real procedure area(w, h); real w, h; area := w * h;
+boolean procedure bigger(a, b); integer a, b; bigger := a > b;
+text procedure greet(who); text who; greet :- copy("hello " & who);
+character procedure first(t); text t; first := t.getchar;
+procedure sum(a); integer array a; ;

@@ -217,6 +217,38 @@ the runtime `sim_start` returned, and leaves it again when done.
 external C procedure or a callback on the same thread, is already inside a
 running program: it calls exported functions directly.
 
+#### Finding classes and procedures by name
+
+A host that does not know a module's names when it is compiled can find them
+at run time.  Every module `simc -c` compiles describes its top-level classes
+and procedures, and each class's variables, procedures and virtual procedures,
+in `MODULE__module`, which the header written next to the object file
+declares, whether or not the module exports anything.  The host adds the
+modules it wants to the runtime `sim_start` returned, and finds classes, makes
+instances, calls methods and reads and assigns attributes through it, with
+`sim-lookup.h` (`simc --write-headers DIR` writes it):
+
+```c
+#include "sim-lookup.h"
+#include "bank.h"
+
+sim_runtime *rt = sim_start (argc, argv);
+sim_runtime_add_module (rt, &bank__module);
+const sim_xclass *account = sim_find_class (rt, "account");
+sim_handle a = sim_create_instance (rt, account,
+    (sim_value[]) { sim_text_value ("Ada"), sim_real_value (100.0) }, 2);
+sim_call_method (rt, a, sim_find_method (rt, account, "deposit", 0),
+                 (sim_value[]) { sim_real_value (25.5) }, 1);
+```
+
+Names are found without regard to case.  Arguments are checked against the
+description, and a mismatch is an error naming the procedure and the parameter.
+Integers, reals, booleans, characters, texts and objects can be passed; other
+types are described but cannot be passed yet.  Attributes that a class's heading
+protects or hides are found only if the host allows it.  Programs are linked
+with `--gc-sections`, and modules compiled with a section for each function, so
+the descriptions of a module the host does not add are not in the program.
+
 Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
 the number of command-line words, the program's name included, and the
 address of the C argument vector.
@@ -261,7 +293,7 @@ Compiled programs read a few environment variables:
 | `crates/simc-backend-c` | C generation from SIR |
 | `crates/simc-backend-gccjit` | native code from SIR through libgccjit |
 | `crates/simc` | the driver |
-| `runtime/` | `libsimrt`: `simrt.h` and `simrt.c`, and the stack switching for coroutines in `switch*.S` ([porting](docs/porting.md)) |
+| `runtime/` | `libsimrt`: `simrt.h` and `simrt.c`, the collector (`gc.c`), lookup by name (`lookup.c`, `sim-lookup.h`), and the stack switching for coroutines in `switch*.S` ([porting](docs/porting.md)) |
 | `tests/programs` | Simula programs with the output cim gives for them |
 | `tests/errors` | Simula programs simc must reject, with the error expected |
 | `tests/modules` | programs with the modules they import, and the output cim gives |

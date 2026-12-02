@@ -69,6 +69,7 @@ struct sim_handle_s
 #define STACK_CACHE 256
 
 struct gc_state;
+struct sim_module_s;
 
 /* Everything one Simula runtime keeps: its stacks, heap and handles.  A
    process may have several, sharing nothing; a thread works in the one it
@@ -95,9 +96,15 @@ struct sim_runtime
   void *sysin_obj, *sysout_obj;
   struct cim_callback_s *callbacks;
   struct sim_handle_s *handles;
+  const struct sim_module_s **modules;	/* the modules the host added */
+  size_t nmodules;
   bool entered;			/* a thread is working in it */
   struct gc_state *gc;
 };
+
+/* Errors out unless this thread works in rt: what is `what` belongs to
+   another.  */
+void sim_check_owner (const struct sim_runtime *rt, const char *what);
 
 /* The runtime this thread works in; NULL outside any.  */
 extern __thread struct sim_runtime *sim_rt;

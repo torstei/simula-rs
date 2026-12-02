@@ -33,7 +33,6 @@ static const char *program_name = "simula";
 
 __thread struct sim_pos sim_pos;
 
-static void check_owner (const struct sim_runtime *rt, const char *what);
 
 /* Starts a diagnostic of the given kind, naming the source line being
    executed when there is one.  */
@@ -3223,7 +3222,7 @@ cim_callback_free (cim_callback cb)
 {
   if (!cb)
     return;
-  check_owner (cb->rt, "a callback");
+  sim_check_owner (cb->rt, "a callback");
   if (cb->prev)
     cb->prev->next = cb->next;
   else
@@ -3242,7 +3241,7 @@ call_back (cim_callback cb, const char *fmt, va_list ap)
   sim_callarg args[n ? n : 1];
   sim_callarg result;
   struct sim_pos pos = sim_pos;
-  check_owner (cb->rt, "a callback");
+  sim_check_owner (cb->rt, "a callback");
   memset (&result, 0, sizeof result);
   for (size_t k = 0; k < n; k++)
     switch (fmt[k])
@@ -3361,7 +3360,7 @@ sim_handle_get (sim_handle h)
 {
   if (!h)
     return NULL;
-  check_owner (h->rt, "a handle");
+  sim_check_owner (h->rt, "a handle");
   return h->obj;
 }
 
@@ -3370,7 +3369,7 @@ sim_handle_free (sim_handle h)
 {
   if (!h)
     return;
-  check_owner (h->rt, "a handle");
+  sim_check_owner (h->rt, "a handle");
   if (h->prev)
     h->prev->next = h->next;
   else
@@ -3400,8 +3399,8 @@ sim_check_entered (void)
     sim_error ("no Simula runtime on this thread: call sim_start or sim_runtime_enter first");
 }
 
-static void
-check_owner (const struct sim_runtime *rt, const char *what)
+void
+sim_check_owner (const struct sim_runtime *rt, const char *what)
 {
   sim_check_entered ();
   if (rt != sim_rt)
@@ -3466,6 +3465,7 @@ runtime_free (void)
     sim_handle_free (rt->handles);
   while (rt->callbacks)
     cim_callback_free (rt->callbacks);
+  free (rt->modules);
   sim_rt = NULL;
   free (rt);
 }
