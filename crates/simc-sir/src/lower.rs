@@ -42,6 +42,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
         switch_func: Vec::new(),
         text_pool: HashMap::new(),
         label_index: HashMap::new(),
+        label_getter: HashMap::new(),
         unwind_units: HashSet::new(),
         detaching: HashSet::new(),
         system_field: HashMap::new(),
@@ -79,6 +80,9 @@ struct Lowerer<'h> {
     text_pool: HashMap<(u32, u32, Vec<u8>), usize>,
     /// Index of each label reached by unwinding, among those of its unit.
     label_index: HashMap<hir::LabelId, u32>,
+    /// For a label matching a virtual label, the function giving its label
+    /// value, bound to the virtual's slot.
+    label_getter: HashMap<hir::LabelId, FuncId>,
     /// Units with an unwind point: those with labels in `label_index`.
     unwind_units: HashSet<ScopeId>,
     /// Classes whose objects detach, so that objects of every class with
@@ -119,6 +123,9 @@ struct Fx {
     obj: Option<Value>,
     /// The block each label of this function starts.
     label_blocks: HashMap<hir::LabelId, BlockId>,
+    /// For a class body with an unwind point: where it runs the body of the
+    /// next prefix level, which a jump into a later level unwinds to.
+    inner_block: Option<BlockId>,
     /// The units entered in this function, outermost first, each with its
     /// unwind record if it has one.
     units: Vec<(ScopeId, Option<LocalId>)>,
@@ -274,12 +281,28 @@ impl<'h> Lowerer<'h> {
         // its activation, and keeps all its variables there, where they
         // survive the `longjmp`.
         let mut nonlocal: Vec<hir::LabelId> = nonlocal.into_iter().collect();
+        // A virtual label is reached through its object, by unwinding.
+        nonlocal.extend((0..self.hir.labels.len()).filter(|&l| self.hir.labels[l].virt.is_some()));
         nonlocal.sort();
+        nonlocal.dedup();
         for l in nonlocal {
             let u = self.hir.unit(self.hir.labels[l].scope);
             let n = self.label_index.iter().filter(|(&k, _)| self.hir.unit(self.hir.labels[k].scope) == u).count();
-            self.label_index.insert(l, n as u32);
+            self.label_index.insert(l, n as u32 + 1);
             self.unwind_units.insert(u);
+        }
+        // A jump into a later prefix level unwinds to the innermost level
+        // running, so every level before one with labels is an unwind point.
+        for c in 0..self.hir.classes.len() {
+            let scope = self.hir.classes[c].scope;
+            if self.unwind_units.contains(&scope) {
+                for k in self.hir.chain(c) {
+                    let ks = self.hir.classes[k].scope;
+                    if !self.hir.imported(ks) {
+                        self.unwind_units.insert(ks);
+                    }
+                }
+            }
         }
         for &u in &self.unwind_units {
             self.has_nested.insert(u);
@@ -463,6 +486,18 @@ impl<'h> Lowerer<'h> {
             self.m.classes[i].body = body;
             self.m.classes[i].ctor = ctor;
         }
+        for sw in &self.hir.switches {
+            let line = self.src_line(sw.span);
+            let f = self.placeholder(format!("{}_switch__{}", m, sw.c_name), FuncKind::Proc, line);
+            self.switch_func.push(f);
+        }
+        for (l, lb) in self.hir.labels.iter().enumerate() {
+            if lb.virt.is_some() && !self.hir.imported(lb.scope) {
+                let line = self.src_line(lb.span);
+                let f = self.placeholder(format!("{}_label{}__{}", m, l, lb.name), FuncKind::Proc, line);
+                self.label_getter.insert(l, f);
+            }
+        }
         for (i, c) in self.hir.classes.iter().enumerate() {
             let mut vtable = vec![None; c.n_slots as usize];
             // The innermost declaration matching each virtual binds it.
@@ -473,13 +508,18 @@ impl<'h> Lowerer<'h> {
                         vtable[self.hir.virtuals[v].slot as usize] = Some(self.proc_func[p]);
                     }
                 }
+                for (sw, s) in self.hir.switches.iter().enumerate() {
+                    if let (Some(v), true) = (s.virt, s.scope == scope) {
+                        vtable[self.hir.virtuals[v].slot as usize] = Some(self.switch_func[sw]);
+                    }
+                }
+                for (l, lb) in self.hir.labels.iter().enumerate() {
+                    if let (Some(v), true, Some(&f)) = (lb.virt, lb.scope == scope, self.label_getter.get(&l)) {
+                        vtable[self.hir.virtuals[v].slot as usize] = Some(f);
+                    }
+                }
             }
             self.m.classes[i].vtable = vtable;
-        }
-        for sw in &self.hir.switches {
-            let line = self.src_line(sw.span);
-            let f = self.placeholder(format!("{}_switch__{}", m, sw.c_name), FuncKind::Proc, line);
-            self.switch_func.push(f);
         }
         if !self.hir.is_module {
             self.m.main = Some(self.placeholder(format!("{}_main", m), FuncKind::Main, 1));
@@ -595,6 +635,7 @@ impl<'h> Lowerer<'h> {
             parent: None,
             obj: None,
             label_blocks: HashMap::new(),
+            inner_block: None,
             units: vec![(unit, None)],
         }
     }
@@ -705,6 +746,24 @@ impl<'h> Lowerer<'h> {
                 self.lower_switch(i, sw);
             }
         }
+        let mut getters: Vec<(hir::LabelId, FuncId)> = self.label_getter.iter().map(|(&l, &f)| (l, f)).collect();
+        getters.sort();
+        for (l, f) in getters {
+            self.lower_label_getter(l, f);
+        }
+    }
+
+    /// The label value of a label matching a virtual label, in the object
+    /// the function is called for.
+    fn lower_label_getter(&mut self, l: hir::LabelId, id: FuncId) {
+        let u = self.hir.unit(self.hir.labels[l].scope);
+        let mut fx = self.new_fx(id, u);
+        fx.f.env = Some(Ty::Ptr(self.unit_struct[&u]));
+        fx.f.result = Ty::Label;
+        fx.own = Some(Value::Use(Place::Env));
+        let v = Value::Label { frame: Box::new(Value::Use(Place::Env)), index: self.label_code(l) };
+        fx.terminate(Term::Return(Some(v)));
+        self.m.functions[id] = fx.f;
     }
 
     /// The signatures of an imported class's body and constructor, which
@@ -813,7 +872,8 @@ impl<'h> Lowerer<'h> {
         fx.f.unwind = true;
         fx.units.last_mut().unwrap().1 = Some(buf);
         let frame = fx.own.clone().expect("unwind point in a unit without frame");
-        fx.emit(Stmt::Eval(rt("sim_unwind_push", vec![Value::AddrOf(Place::Local(buf)), frame])));
+        let level = self.unit_level(u) as i64;
+        fx.emit(Stmt::Eval(rt("sim_unwind_push", vec![Value::AddrOf(Place::Local(buf)), frame, Value::Int(level)])));
         let (normal, resume) = (fx.new_block(), fx.new_block());
         fx.terminate(Term::Setjmp { buf, normal, resume });
         fx.switch_to(resume);
@@ -824,9 +884,42 @@ impl<'h> Lowerer<'h> {
             .map(|(&l, &i)| (i, l))
             .collect();
         labels.sort();
-        let targets = labels.iter().map(|&(_, l)| fx.label_block(l)).collect();
+        let targets = self.index_targets(fx, &labels);
         fx.terminate(Term::Switch(rt("sim_label_index", vec![]), targets));
         fx.switch_to(normal);
+    }
+
+    /// The blocks to continue at, by label index: index 0 is the inner point
+    /// of a class body, which other units do not have.
+    fn index_targets(&self, fx: &mut Fx, labels: &[(u32, hir::LabelId)]) -> Vec<BlockId> {
+        let inner = match fx.inner_block {
+            Some(b) => b,
+            None => {
+                let b = fx.new_block();
+                fx.f.blocks[b].term = Some(Term::Unreachable);
+                b
+            }
+        };
+        let mut targets = vec![inner];
+        targets.extend(labels.iter().map(|&(_, l)| fx.label_block(l)));
+        targets
+    }
+
+    /// The prefix level of a unit that is a class body, else 0.
+    fn unit_level(&self, u: ScopeId) -> u32 {
+        match self.hir.scopes[u].kind {
+            ScopeKind::Class(c) => self.hir.classes[c].depth,
+            _ => 0,
+        }
+    }
+
+    /// The code of a label in a label value: its index, and above it the
+    /// prefix level of its unit.
+    fn label_code(&self, l: hir::LabelId) -> u32 {
+        let u = self.hir.unit(self.hir.labels[l].scope);
+        let index = self.label_index[&l];
+        assert!(index < 1 << 16, "too many labels in one block");
+        self.unit_level(u) << 16 | index
     }
 
     /// Pops the current unit's unwind record, on leaving it normally.
@@ -850,13 +943,42 @@ impl<'h> Lowerer<'h> {
         fx.parent = Some(self.outer_of(Value::use_local(s), c.scope));
         fx.obj = Some(obj.clone());
         self.make_arrays(&mut fx, c.scope);
+        if self.unwind_units.contains(&c.scope) {
+            fx.inner_block = Some(fx.new_block());
+        }
         self.unwind_point(&mut fx);
+        if fx.inner_block.is_some() {
+            // A jump into a later level of the chain is on its way: skip to
+            // the next level, or continue at the label in this one.
+            let mut labels: Vec<(u32, hir::LabelId)> = self
+                .label_index
+                .iter()
+                .filter(|(&l, _)| self.hir.unit(self.hir.labels[l].scope) == c.scope)
+                .map(|(&l, &i)| (i, l))
+                .collect();
+            labels.sort();
+            let run = fx.new_block();
+            let mut targets = vec![run];
+            targets.extend(self.index_targets(&mut fx, &labels));
+            fx.terminate(Term::Switch(rt("sim_enter", vec![obj.clone(), Value::Int(c.depth as i64)]), targets));
+            fx.switch_to(run);
+        }
         self.stmts(&mut fx, &c.body);
         if !c.has_inner {
-            fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(c.depth as i64)])));
+            self.inner_point(&mut fx, c.depth);
         }
         self.leave_unit(&mut fx);
         self.finish(id, fx, None);
+    }
+
+    /// Where a class body runs the body of the next prefix level.
+    fn inner_point(&mut self, fx: &mut Fx, level: u32) {
+        if let Some(b) = fx.inner_block {
+            fx.terminate(Term::Jump(b));
+            fx.switch_to(b);
+        }
+        let obj = fx.obj.clone().unwrap();
+        fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(level as i64)])));
     }
 
     fn lower_ctor(&mut self, i: ClassId, c: &hir::Class) {
@@ -889,7 +1011,13 @@ impl<'h> Lowerer<'h> {
             let kst = self.unit_struct[&kc.scope];
             for &p in &kc.params {
                 let var = &self.hir.vars[p];
-                fx.f.params.push((var.c_name.clone(), self.sir_ty(var.ty)));
+                // Levels of the chain may declare parameters of the same name.
+                let name = if fx.f.params.iter().any(|(n, _)| *n == var.c_name) {
+                    format!("{}_{}", var.c_name, pi)
+                } else {
+                    var.c_name.clone()
+                };
+                fx.f.params.push((name, self.sir_ty(var.ty)));
                 fx.emit(Stmt::Assign(
                     Place::Field { base: Box::new(Value::use_local(o)), st: kst, field: self.var_field[&p] },
                     Value::Use(Place::Param(pi)),
@@ -1088,8 +1216,7 @@ impl<'h> Lowerer<'h> {
             S::Block { scope, body } => self.block(fx, *scope, body),
             S::Inner => {
                 let FuncKind::ClassBody { level, .. } = fx.f.kind else { unreachable!() };
-                let obj = fx.obj.clone().unwrap();
-                fx.emit(Stmt::Eval(rt("sim_inner", vec![obj, Value::Int(level as i64)])));
+                self.inner_point(fx, level);
             }
             S::Label(l) => {
                 let b = fx.label_block(*l);
@@ -1610,7 +1737,7 @@ impl<'h> Lowerer<'h> {
                 self.proc_value(fx, *actual, *adapt, obj.as_deref(), sig)
             }
             E::Label { label, via } => {
-                Value::Label { frame: Box::new(self.unit_ptr(fx, *via)), index: self.label_index[label] }
+                Value::Label { frame: Box::new(self.unit_ptr(fx, *via)), index: self.label_code(*label) }
             }
             E::SwitchElem { switch, via, index } => {
                 let su = self.hir.unit(self.hir.switches[*switch].scope);

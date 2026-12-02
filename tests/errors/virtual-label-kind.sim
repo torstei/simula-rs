@@ -1,0 +1,13 @@
+! error on line 9: 'l' is not of the kind of its virtual specification;
+begin
+   class A;
+      virtual: label L;
+   begin
+   end;
+   A class B;
+   begin
+      procedure L;
+      begin
+      end;
+   end;
+end

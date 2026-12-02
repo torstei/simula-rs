@@ -1,0 +1,11 @@
+! error on line 10: 'l' cannot be accessed remotely;
+begin
+   class A;
+      virtual: label L;
+   begin
+      L: ;
+   end;
+   ref(A) r;
+   r :- new A;
+   goto r.L;
+end

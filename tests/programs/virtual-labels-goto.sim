@@ -1,0 +1,31 @@
+begin
+   integer count;
+   class A; virtual: label L, M;
+   begin
+      procedure jump(t); label t; goto t;
+      procedure viaproc; goto M;
+      outtext("A1 ");
+      if count = 1 then jump(M);
+      if count = 2 then viaproc;
+      L: outtext("A.L ");
+      inner;
+      outtext("A-after ");
+      M: outtext("A.M ");
+   end;
+   A class B;
+   begin
+      outtext("B1 ");
+      count := count + 1;
+      if count < 4 then goto L;
+      outtext("B-end ");
+   end;
+   B class C;
+   begin
+      M: outtext("C.M ");
+   end;
+   count := 0; new B; outimage;
+   count := 1; new A; outimage;
+   count := 1; new B; outimage;
+   count := 1; new C; outimage;
+   count := 2; new C; outimage;
+end

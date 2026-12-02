@@ -65,7 +65,7 @@ simtst50   pass    4.8
 simtst51   pass    5.5
 simtst52   pass    5.5
 simtst53   pass    5.5
-simtst54   fail    5.5         virtual labels and switches are not supported (#63)
+simtst54   fail    3.9 5.5     takes a switch subscript outside the list to make the goto a dummy statement, in D and E and for D with subscript 3; the standard makes it a run-time error, as cim does
 simtst55   fail    5.5         untyped virtual procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too
 simtst56   pass    5.4 5.5
 simtst57   fail    5.5         untyped virtual procedure, SIMULA 67 syntax the Standard dropped; cim rejects it too
@@ -103,7 +103,7 @@ simtst88   pass    7.3
 simtst89   pass    10.9 10.10
 simtst90   pass    8.6 8.7
 simtst91   pass    5.5
-simtst92   fail    5.5         virtual labels and switches are not supported (#63); it has an untyped virtual procedure too
+simtst92   pass    5.5
 simtst93   pass    11
 simtst94   pass    11
 simtst95   pass    5.5

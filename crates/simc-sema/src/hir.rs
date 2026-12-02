@@ -215,16 +215,27 @@ pub struct Proc {
     pub span: Span,
 }
 
+/// What a virtual part specifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VirtKind {
+    Proc,
+    Label,
+    Switch,
+}
+
 #[derive(Debug)]
 pub struct Virtual {
     pub name: String,
+    pub kind: VirtKind,
     /// The class whose virtual part specifies it.
     pub class: ClassId,
     /// Index into the class descriptors' tables of virtual procedures.
     pub slot: u32,
     /// Formal parameters: those of the `is` specification, or else those
-    /// of the matching declarations, which must all agree.
+    /// of the matching declarations, which must all agree.  A virtual
+    /// switch takes the subscript, a virtual label nothing.
     pub params: Vec<VarId>,
+    /// `Ty::Label` for a virtual label or switch.
     pub result: Ty,
     pub span: Span,
 }
@@ -261,6 +272,9 @@ pub struct Class {
 pub struct Label {
     pub name: String,
     pub scope: ScopeId,
+    /// The virtual label this declaration matches, if it is an attribute
+    /// of a class with a virtual label of the same name.
+    pub virt: Option<VirtId>,
     pub span: Span,
 }
 
@@ -269,6 +283,8 @@ pub struct Switch {
     pub name: String,
     pub c_name: String,
     pub scope: ScopeId,
+    /// The virtual switch this declaration matches, if any.
+    pub virt: Option<VirtId>,
     /// The designational expressions, selected from 1.
     pub elems: Vec<Expr>,
     pub span: Span,

@@ -155,7 +155,7 @@ void (*sim_virtual (void *x, uint32_t slot)) (void)
   sim_object *o = sim_chk (x);
   void (*f) (void) = o->cls->vtable[slot];
   if (!f)
-    sim_error ("a virtual procedure of class %s has no match", o->cls->name);
+    sim_error ("a virtual quantity of class %s has no match", o->cls->name);
   return f;
 }
 
@@ -1840,14 +1840,18 @@ sim_fortest_r (sim_real v, sim_real until, sim_real step)
 
 static sim_unwind *unwind_top;
 static int goto_index;
+/* The label a jump into the body of a prefix level not yet running is
+   heading for, until that level starts.  */
+static sim_label entry;
 
 static _Noreturn void goto_other_context (sim_label l);
 
 void
-sim_unwind_push (sim_unwind *u, void *frame)
+sim_unwind_push (sim_unwind *u, void *frame, int level)
 {
   u->prev = unwind_top;
   u->frame = frame;
+  u->level = level;
   unwind_top = u;
 }
 
@@ -1861,15 +1865,29 @@ void
 sim_goto (sim_label l)
 {
   sim_unwind *u;
+  int level = l.index >> 16;
   if (!l.frame)
     sim_error ("goto an undefined label");
   for (u = unwind_top; u; u = u->prev)
-    if (u->frame == l.frame)
+    if (u->frame == l.frame && u->level == level)
       {
 	unwind_top = u;
-	goto_index = l.index;
+	goto_index = l.index & 0xffff;
 	longjmp (u->jb, 1);
       }
+  if (level)
+    for (u = unwind_top; u; u = u->prev)
+      if (u->frame == l.frame)
+	{
+	  if (u->level < level)
+	    {
+	      entry = l;
+	      unwind_top = u;
+	      goto_index = 0;
+	      longjmp (u->jb, 1);
+	    }
+	  break;
+	}
   goto_other_context (l);
 }
 
@@ -1877,6 +1895,25 @@ int
 sim_label_index (void)
 {
   return goto_index;
+}
+
+int
+sim_enter (void *obj, int level)
+{
+  int target;
+  if (entry.frame != obj)
+    return 0;
+  target = entry.index >> 16;
+  if (target > level)
+    return 1;
+  if (target == level)
+    {
+      int index = entry.index & 0xffff;
+      entry.frame = NULL;
+      return index + 1;
+    }
+  entry.frame = NULL;
+  return 0;
 }
 
 sim_int
