@@ -3533,7 +3533,6 @@ runtime_free (void)
     sim_handle_free (rt->handles);
   while (rt->callbacks)
     cim_callback_free (rt->callbacks);
-  free (rt->modules);
   sim_rt = NULL;
   free (rt);
 }

@@ -702,20 +702,52 @@ the procedures only they reach; modules are compiled and linked that way.  A
 module that is named keeps all its procedures linked, whether or not a host
 calls them.
 
-**Modules a runtime knows.**  A runtime has the modules its host has added to
-it, and finds classes and procedures among them; it starts with none, so that
-the environment's tables are linked only when a host adds `Simenv__module`.
-The system classes SIMSET and SIMULATION are declared in each program's
-outermost block, not at the top level of a module, and are not described.  The host names the `MODULE__module` that the
-header simc writes for a module declares (written for every module, whether or
-not it exports anything), or one it found with `dlsym` in a library it loaded.  Adding is cheap and per runtime, so two
-runtimes in a process may know different modules.  There is no registry, no
-constructor and no linker section that must be walked: nothing runs before
-`main`, the same code works with libgccjit, and a module nobody adds is not
-linked in.
+**Modules a runtime knows.**  A runtime finds classes and procedures among
+the modules its *provider* gives it, and it has none that its provider does not:
+the environment's tables are linked only when the host's modules include
+`Simenv__module`.  The system classes SIMSET and SIMULATION are declared in each
+program's outermost block, not at the top level of a module, and are not
+described.  The host names the `MODULE__module` that the header simc writes for
+a module declares (written for every module, whether or not it exports
+anything), or one it found with `dlsym` in a library it loaded.  Two runtimes in
+a process may know different modules.
+
+A provider is a function returning the i-th module, or `NULL` past the last,
+and a context pointer; the runtime reads through it, from the threads that use
+the runtime, and takes the modules in the order it gives them.  Where two
+modules declare the same name it is an error to use it unqualified; a
+provider that supplies incompatible modules of one name is the caller's to
+avoid, by not supplying them.  A runtime `sim_start` makes has the *registry*
+as its provider, a process-wide, append-only list that a module joins by calling `sim_register_module`, which also checks the format
+version.  `simc -c --register` makes the module's object do that when it is
+loaded: a constructor in the C backend, and in the libgccjit backend (which has
+no constructor attribute) a pointer to a function in `.init_array`.
+`simc -shared` builds a module as a shared object, registering and
+position-independent, and writes its interface naming the object as that
+shared object, which a program importing the module links in place of an object
+file (found beside the interface if it has been moved).  A shared
+object built from such a module is in the registry once loaded, with `dlopen`
+or at start-up, and every runtime started afterwards, on any thread, or still
+running, finds its names.  Anything else is a provider the host writes: a
+fixed list (`sim_modules_array`), the registry without some of its modules, or
+one that loads a shared object when its names are asked for.
+
+The registry is an option and not what a module does by default, because a
+constructor refers to the description, which refers to every procedure it
+describes, and so keeps them all linked in a program that links the module
+statically.  Modules are never removed from the registry: a shared object that
+registered must stay loaded.
 
 ```c
-void sim_runtime_add_module (sim_runtime *rt, const sim_module *m);
+typedef struct sim_module_provider {
+  const sim_module *(*nth) (void *ctx, unsigned i);   /* NULL past the end */
+  void *ctx;
+} sim_module_provider;
+
+bool sim_register_module (const sim_module *m);        /* the registry */
+sim_module_provider sim_default_modules (void);        /* the registry as a provider */
+sim_module_provider sim_modules_array (const sim_module *const *modules);  /* NULL-terminated */
+sim_runtime *sim_start_with (int argc, char **argv, sim_module_provider provider);
 ```
 
 **The C interface**, in `sim-lookup.h`, which `simc --write-headers` writes as

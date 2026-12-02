@@ -6,15 +6,21 @@
 
    Every module describes its top-level classes and procedures in a
    constant MODULE__module, which the header simc writes for the module
-   declares.  A host adds the modules it wants to a runtime, then finds
-   classes, makes instances and calls methods through that runtime:
+   declares.  A host starts a runtime with the modules it wants, then
+   finds classes, makes instances and calls methods through that runtime:
 
-     sim_runtime_add_module (rt, &bank__module);
+     static const sim_module *const modules[] = { &bank__module, NULL };
+     sim_runtime *rt = sim_start_with (argc, argv, sim_modules_array (modules));
      const sim_xclass *c = sim_find_class (rt, "account");
      sim_handle a = sim_create_instance (rt, c, (sim_value[]) {
          sim_text_value ("Ada"), sim_real_value (100.0) }, 2);
      sim_call_method (rt, a, sim_find_method (rt, c, "deposit", 0),
                       (sim_value[]) { sim_real_value (25.5) }, 1);
+
+   Modules can also be registered in a process-wide registry, which a
+   runtime reads unless it was started with a provider of its own
+   (sim_start_with): a module compiled with simc --register registers
+   itself when its object is loaded, so that every runtime finds it.
 
    Names are found without regard to case, as in Simula.  An argument is
    checked against the description: its number and kind, and a handle
@@ -197,8 +203,37 @@ sim_char sim_result_array_char (const sim_result *r, sim_int pos);
    is NULL.  */
 sim_handle sim_result_ref (const sim_result *r);
 
-/* Makes the runtime know a module; it starts with none.  */
-void sim_runtime_add_module (sim_runtime *rt, const sim_module *m);
+/* Where a runtime finds modules besides those added to it: the i-th, or
+   NULL past the last.  It is called from the threads that use the
+   runtime, and what it returns must stay valid as long as the runtime
+   does.  The order is the order names are found in, and a name that is in
+   more than one module is an error unless it is qualified.  */
+typedef struct sim_module_provider
+{
+  const sim_module *(*nth) (void *ctx, unsigned i);
+  void *ctx;
+} sim_module_provider;
+
+/* A process-wide list of modules, to which a module registers itself when
+   its object is loaded (simc -c --register) or its host calls
+   sim_register_module.  A registered module is never removed, so a shared
+   object that registered must stay loaded.  Registering a description
+   twice is the same as once; false if its format is not this runtime's.  */
+bool sim_register_module (const sim_module *m);
+
+/* The registry as a provider: what sim_start uses, and what a provider of
+   one's own can take its modules from.  */
+sim_module_provider sim_default_modules (void);
+
+/* A provider of the modules in a NULL-terminated array, which must stay
+   as long as the runtime does.  */
+sim_module_provider sim_modules_array (const sim_module *const *modules);
+
+/* sim_start with a provider in place of the registry; the same entry
+   rules as sim_start apply.  */
+sim_runtime *sim_start_with_at (int argc, char **argv, sim_module_provider provider, void *stack_top);
+#define sim_start_with(argc, argv, provider) \
+  sim_start_with_at ((argc), (argv), (provider), __builtin_frame_address (0))
 
 /* Found among the runtime's modules; NULL if there is none.  A name may be
    qualified, "module.name".  */

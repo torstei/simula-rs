@@ -1,0 +1,8 @@
+before loading: twice none, isum none
+thread before loading: twice none, isum none
+after zoo: twice found, isum none, twice(21) = 42
+thread after zoo: twice found, isum none, twice(21) = 42
+after vectors: twice found, isum found, twice(21) = 42
+thread after vectors: twice found, isum found, twice(21) = 42
+thread with only zoo: twice found, isum none, twice(21) = 42
+thread without vectors: twice found, isum none, twice(21) = 42

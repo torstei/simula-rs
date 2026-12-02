@@ -73,6 +73,7 @@ pub const COMPARISON_GE: c_int = 5;
 pub const FN_ATTRIBUTE_RETURNS_TWICE: c_int = 8;
 
 extern "C" {
+    pub fn gcc_jit_lvalue_set_link_section(lvalue: *mut gcc_jit_lvalue, section_name: *const c_char);
     pub fn gcc_jit_context_acquire() -> *mut gcc_jit_context;
     pub fn gcc_jit_context_release(ctxt: *mut gcc_jit_context);
     pub fn gcc_jit_context_set_str_option(ctxt: *mut gcc_jit_context, opt: c_int, value: *const c_char);
