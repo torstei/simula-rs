@@ -6,10 +6,11 @@
 
    Every module describes its top-level classes and procedures in a
    constant MODULE__module, which the header simc writes for the module
-   declares.  A host adds the modules it wants to a runtime, then finds
-   classes, makes instances and calls methods through that runtime:
+   declares.  A host starts a runtime with the modules it wants, then
+   finds classes, makes instances and calls methods through that runtime:
 
-     sim_runtime_add_module (rt, &bank__module);
+     static const sim_module *const modules[] = { &bank__module, NULL };
+     sim_runtime *rt = sim_start_with (argc, argv, sim_modules_array (modules));
      const sim_xclass *c = sim_find_class (rt, "account");
      sim_handle a = sim_create_instance (rt, c, (sim_value[]) {
          sim_text_value ("Ada"), sim_real_value (100.0) }, 2);
@@ -201,10 +202,6 @@ sim_char sim_result_array_char (const sim_result *r, sim_int pos);
    sim_handle_free in the runtime, once; the result does not free it.  None
    is NULL.  */
 sim_handle sim_result_ref (const sim_result *r);
-
-/* Makes the runtime know a module, in addition to those its provider
-   offers; a module added is found before the provider's.  */
-void sim_runtime_add_module (sim_runtime *rt, const sim_module *m);
 
 /* Where a runtime finds modules besides those added to it: the i-th, or
    NULL past the last.  It is called from the threads that use the

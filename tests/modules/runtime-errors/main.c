@@ -19,7 +19,8 @@ static void *
 worker (void *arg)
 {
   struct job *j = arg;
-  j->rt = sim_start (0, NULL);
+  static const sim_module *const modules[] = { &fails__module, NULL };
+  j->rt = sim_start_with (0, NULL, sim_modules_array (modules));
   switch (j->what)
     {
     case PLAIN: fails_touch (); break;
@@ -27,12 +28,10 @@ worker (void *arg)
     case COROUTINE: fails_wake (); break;
     case USER: fails_complain (); break;
     case ARRAY_KIND:
-      sim_runtime_add_module (j->rt, &fails__module);
       sim_call_proc (j->rt, sim_find_proc (j->rt, "total"),
 		     (sim_value[]) { sim_array_value (SIM_X_REAL, 1, (sim_int[]) { 1, 1 }, (sim_real[]) { 1 }) }, 1);
       break;
     case ARRAY_TYPE:
-      sim_runtime_add_module (j->rt, &fails__module);
       sim_call_proc (j->rt, sim_find_proc (j->rt, "names"),
 		     (sim_value[]) { sim_array_value (SIM_X_INT, 1, (sim_int[]) { 1, 1 }, (sim_int[]) { 1 }) }, 1);
       break;

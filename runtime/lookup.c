@@ -268,23 +268,6 @@ sim_char sim_result_array_char (const sim_result *r, sim_int pos) { return *(con
 
 sim_handle sim_result_ref (const sim_result *r) { return result_is (r, SIM_X_REF, "an object")->v.h; }
 
-void
-sim_runtime_add_module (sim_runtime *rt, const sim_module *m)
-{
-  sim_check_owner (rt, "the runtime");
-  if (m->version != SIM_X_VERSION)
-    sim_error ("module %s is described in format %u, not the %u this runtime reads",
-	       m->name, (unsigned) m->version, (unsigned) SIM_X_VERSION);
-  for (size_t i = 0; i < rt->nmodules; i++)
-    if (rt->modules[i] == m)
-      return;
-  const struct sim_module_s **a = realloc (rt->modules, (rt->nmodules + 1) * sizeof *a);
-  if (!a)
-    sim_error ("out of memory");
-  rt->modules = a;
-  rt->modules[rt->nmodules++] = m;
-}
-
 /* ---- Where a runtime's modules come from ------------------------------- */
 
 /* The registry: every module registered in the process, in order, never
@@ -368,14 +351,12 @@ sim_start_with_at (int argc, char **argv, sim_module_provider provider, void *st
   return rt;
 }
 
-/* The i-th module the runtime finds names in: those added to it, then the
-   provider's.  One may be met twice; its descriptions are then the same.  */
+/* The i-th module the runtime finds names in.  A provider may give one
+   twice; its descriptions are then the same.  */
 static const sim_module *
 module_at (const sim_runtime *rt, size_t i)
 {
-  if (i < rt->nmodules)
-    return rt->modules[i];
-  return (rt->provider_nth ? rt->provider_nth : registry_nth) (rt->provider_ctx, (unsigned) (i - rt->nmodules));
+  return (rt->provider_nth ? rt->provider_nth : registry_nth) (rt->provider_ctx, (unsigned) i);
 }
 
 /* ---- Names ------------------------------------------------------------ */

@@ -703,24 +703,22 @@ module that is named keeps all its procedures linked, whether or not a host
 calls them.
 
 **Modules a runtime knows.**  A runtime finds classes and procedures among
-the modules its host has added to it and then among those of its *provider*.
-Both are empty unless the host fills them, so the environment's tables are
-linked only when a host adds `Simenv__module`.  The system classes SIMSET and
-SIMULATION are declared in each program's outermost block, not at the top level
-of a module, and are not described.  The host names the `MODULE__module` that
-the header simc writes for a module declares (written for every module, whether
-or not it exports anything), or one it found with `dlsym` in a library it
-loaded.  Adding is cheap and per runtime, so two runtimes in a process may know
-different modules.
+the modules its *provider* gives it, and it has none that its provider does not:
+the environment's tables are linked only when the host's modules include
+`Simenv__module`.  The system classes SIMSET and SIMULATION are declared in each
+program's outermost block, not at the top level of a module, and are not
+described.  The host names the `MODULE__module` that the header simc writes for
+a module declares (written for every module, whether or not it exports
+anything), or one it found with `dlsym` in a library it loaded.  Two runtimes in
+a process may know different modules.
 
 A provider is a function returning the i-th module, or `NULL` past the last,
 and a context pointer; the runtime reads through it, from the threads that use
 the runtime, and takes the modules in the order it gives them.  Where two
-modules declare the same name it is an error to use it unqualified, as for
-modules added to the runtime; a provider that supplies incompatible modules of
-one name is the caller's to avoid, by not supplying them.  The runtime starts
-with the *registry* as its provider, a process-wide, append-only list that a
-module joins by calling `sim_register_module`, which also checks the format
+modules declare the same name it is an error to use it unqualified; a
+provider that supplies incompatible modules of one name is the caller's to
+avoid, by not supplying them.  A runtime `sim_start` makes has the *registry*
+as its provider, a process-wide, append-only list that a module joins by calling `sim_register_module`, which also checks the format
 version.  `simc -c --register` makes the module's object do that when it is
 loaded: a constructor in the C backend, and in the libgccjit backend (which has
 no constructor attribute) a pointer to a function in `.init_array`.  A shared
@@ -746,7 +744,6 @@ bool sim_register_module (const sim_module *m);        /* the registry */
 sim_module_provider sim_default_modules (void);        /* the registry as a provider */
 sim_module_provider sim_modules_array (const sim_module *const *modules);  /* NULL-terminated */
 sim_runtime *sim_start_with (int argc, char **argv, sim_module_provider provider);
-void sim_runtime_add_module (sim_runtime *rt, const sim_module *m);
 ```
 
 **The C interface**, in `sim-lookup.h`, which `simc --write-headers` writes as

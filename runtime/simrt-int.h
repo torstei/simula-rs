@@ -98,9 +98,7 @@ struct sim_runtime
   void *sysin_obj, *sysout_obj;
   struct cim_callback_s *callbacks;
   struct sim_handle_s *handles;
-  const struct sim_module_s **modules;	/* the modules the host added */
-  size_t nmodules;
-  /* Where the names are found after those: NULL for the registry.  */
+  /* Where the modules' names are found: NULL for the registry.  */
   const struct sim_module_s *(*provider_nth) (void *ctx, unsigned i);
   void *provider_ctx;
   bool entered;			/* a thread is working in it */

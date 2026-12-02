@@ -235,17 +235,17 @@ A host that does not know a module's names when it is compiled can find them
 at run time.  Every module `simc -c` compiles describes its top-level classes
 and procedures, and each class's variables, procedures and virtual procedures,
 in `MODULE__module`, which the header written next to the object file
-declares, whether or not the module exports anything.  The host adds the
-modules it wants to the runtime `sim_start` returned, and finds classes, makes
-instances, calls methods and reads and assigns attributes through it, with
-`sim-lookup.h` (`simc --write-headers DIR` writes it):
+declares, whether or not the module exports anything.  The host starts a
+runtime with the modules it wants, and finds classes, makes instances, calls
+methods and reads and assigns attributes through it, with `sim-lookup.h`
+(`simc --write-headers DIR` writes it):
 
 ```c
 #include "sim-lookup.h"
 #include "bank.h"
 
-sim_runtime *rt = sim_start (argc, argv);
-sim_runtime_add_module (rt, &bank__module);
+static const sim_module *const modules[] = { &bank__module, NULL };
+sim_runtime *rt = sim_start_with (argc, argv, sim_modules_array (modules));
 const sim_xclass *account = sim_find_class (rt, "account");
 sim_handle a = sim_create_instance (rt, account,
     (sim_value[]) { sim_text_value ("Ada"), sim_real_value (100.0) }, 2);
@@ -254,13 +254,13 @@ sim_call_method (rt, a, sim_find_method (rt, account, "deposit", 0),
 ```
 
 A host with many runtimes, or one that loads modules as shared objects, need
-not add them one by one.  A module compiled with `simc -c --register -fPIC` and
+not list them for each runtime.  A module compiled with `simc -c --register -fPIC` and
 linked with `cc -shared` registers itself in a process-wide registry when the
 object is loaded, and every runtime `sim_start` makes finds its names, on any
-thread, also when it was started before the load.  A runtime can be started
-with a different *provider* of modules instead, `sim_start_with (argc, argv,
-provider)`: a fixed list from `sim_modules_array`, the registry less some of
-its modules, or anything the host writes.  The program that loads the shared
+thread, also when it was started before the load.  A runtime started with
+`sim_start_with (argc, argv, provider)` finds its modules through that
+*provider* instead: a fixed list from `sim_modules_array`, the registry less
+some of its modules, or anything the host writes.  The program that loads the shared
 objects is linked with `-rdynamic`, for them to find the runtime.  Modules are
 never removed from the registry, so a shared object that registered stays
 loaded.

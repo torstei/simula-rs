@@ -35,6 +35,8 @@ struct embedded
   pthread_cond_t wake, finished;
   bool ready, has_job, done, failed;
   sim_runtime *rt;
+  /* The modules the runtime knows, which it reads through a provider.  */
+  const sim_module *modules[sizeof known / sizeof known[0] + 1];
   /* The job.  */
   enum op op;
   long a, b;
@@ -58,7 +60,10 @@ execute (struct embedded *e)
       for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++)
 	if (!strcasecmp (known[i].name, e->name))
 	  {
-	    sim_runtime_add_module (rt, known[i].module);
+	    unsigned n = 0;
+	    while (e->modules[n] && e->modules[n] != known[i].module)
+	      n++;
+	    e->modules[n] = known[i].module;
 	    e->ret = 1;
 	  }
       break;
@@ -95,7 +100,7 @@ worker (void *arg)
 {
   struct embedded *e = arg;
   pthread_cleanup_push (died, e);
-  e->rt = sim_start (0, NULL);
+  e->rt = sim_start_with (0, NULL, sim_modules_array (e->modules));
   pthread_mutex_lock (&e->mu);
   e->ready = true;
   pthread_cond_broadcast (&e->finished);

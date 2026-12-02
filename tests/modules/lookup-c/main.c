@@ -8,9 +8,8 @@
 int
 main (int argc, char **argv)
 {
-  sim_runtime *rt = sim_start (argc, argv);
-  sim_runtime_add_module (rt, &zoo__module);
-  sim_runtime_add_module (rt, &vectors__module);
+  static const sim_module *const modules[] = { &zoo__module, &vectors__module, NULL };
+  sim_runtime *rt = sim_start_with (argc, argv, sim_modules_array (modules));
 
   const sim_xproc *twice = sim_find_proc (rt, "twice");
   printf ("twice(21) = %ld\n", (long) sim_call_proc (rt, twice, (sim_value[]) { sim_int_value (21) }, 1).i);

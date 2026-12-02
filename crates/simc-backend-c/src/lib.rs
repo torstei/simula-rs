@@ -73,7 +73,7 @@ pub fn header(m: &Module, source: &str) -> String {
     }
     if !m.describe.procs.is_empty() || !m.describe.classes.is_empty() {
         let _ = writeln!(out);
-        let _ = writeln!(out, "/* What the module declares, for sim-lookup.h's sim_runtime_add_module.  */");
+        let _ = writeln!(out, "/* What the module declares, for sim-lookup.h's module providers.  */");
         let _ = writeln!(out, "extern const struct sim_module_s {}__module;", m.name);
     }
     let _ = writeln!(out);

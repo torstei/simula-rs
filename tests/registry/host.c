@@ -107,10 +107,6 @@ main (void)
   need ((void *) fixed[0], "zoo__module");
   on_thread (fixed_thread, "thread with only zoo");
   on_thread (filtered_thread, "thread without vectors");
-
-  /* A runtime's own modules are found before the provider's.  */
-  sim_runtime_add_module (rt, dlsym (vectors, "vectors__module"));
-  show (rt, "added again");
   sim_stop ();
   return 0;
 }
