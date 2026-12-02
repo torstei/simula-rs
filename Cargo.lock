@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "simc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "simc-backend-c",
  "simc-backend-gccjit",
@@ -15,28 +15,28 @@ dependencies = [
 
 [[package]]
 name = "simc-backend-c"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "simc-sir",
 ]
 
 [[package]]
 name = "simc-backend-gccjit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "simc-sir",
 ]
 
 [[package]]
 name = "simc-sema"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "simc-syntax",
 ]
 
 [[package]]
 name = "simc-sir"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "simc-sema",
  "simc-syntax",
@@ -44,4 +44,4 @@ dependencies = [
 
 [[package]]
 name = "simc-syntax"
-version = "0.1.0"
+version = "0.2.0"
