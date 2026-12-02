@@ -670,55 +670,85 @@ which the module that made the object laid out and described in the same
 compilation, so the two cannot disagree.  A virtual is called through the
 object's class, as the static functions do.  Each module's tables are placed
 in sections of their own, so that a linker run with `--gc-sections` drops
-those of a module nothing names `MODULE__module` in, with their thunks and
+those of a module no host adds, with their thunks and
 the procedures only they reach; modules are compiled and linked that way.  A
 module that is named keeps all its procedures linked, whether or not a host
 calls them.
 
-**Finding the tables.**  The header simc writes for a module declares
-`bank__module`, and is written for every module, whether or not it exports
-anything; a host linked with the module names it, and one that loaded the
-module with `dlopen` finds it with `dlsym`.  There is no registry, no
+**Modules a runtime knows.**  A runtime has the modules its host has added to
+it, and finds classes and procedures among them; it starts with none, so that
+the environment's and the library's tables are linked only when a host adds
+`Simenv__module` or the library's.  The host names the `MODULE__module` that the
+header simc writes for a module declares (written for every module, whether or
+not it exports anything), or one it found with `dlsym` in a library it loaded.  Adding is cheap and per runtime, so two
+runtimes in a process may know different modules.  There is no registry, no
 constructor and no linker section that must be walked: nothing runs before
-`main`, and the same code works with libgccjit.  The environment's tables are
-those of `Simenv` (its prefix in generated names), the library's of its own
-name.
-
-**The C interface**, in `sim-lookup.h`, which `simc --write-headers` writes as
-it does `cim-callback.h`:
+`main`, the same code works with libgccjit, and a module nobody adds is not
+linked in.
 
 ```c
-const sim_xclass *sim_find_class (const sim_module *m, const char *name);
-const sim_xproc  *sim_find_proc  (const sim_module *m, const char *name);
-const sim_xproc  *sim_find_method (const sim_xclass *c, const char *name, unsigned allow);
-const sim_xattr  *sim_find_attr  (const sim_xclass *c, const char *name, unsigned allow);
-/* allow: SIM_X_HIDDEN, SIM_X_PROTECTED, or both, to find those too; 0 finds
-   only what Simula's own rules would let a program outside the class use.  */
-/* The description of the class of an object, from the module it was made by.  */
-const sim_xclass *sim_class_info (const sim_module *m, sim_handle h);
-
-sim_handle sim_x_new  (const sim_xclass *c, const char *fmt, ...);
-void       sim_x_call (const sim_xproc *p, sim_handle self, const char *fmt, ...);
-long       sim_x_call_int (...);   /* _real, _bool, _char, _text, _handle likewise */
-void       sim_x_get_int (sim_handle h, const sim_xattr *a, long *v);   /* ... */
-void       sim_x_set_int (sim_handle h, const sim_xattr *a, long v);
+void sim_runtime_add_module (sim_runtime *rt, const sim_module *m);
 ```
 
-Arguments are described by a format string as in `cim_call`, with `h` for a
-handle added; the format is checked against the descriptor, so a count or kind
-that does not match is an error naming the procedure and the parameter, not
-undefined behaviour.  A text result is a new C string and a reference result a
-new handle, both the caller's to free, as in the static interface.  A text
-attribute is read as a new C string and assigned by reference to a new text
-made from the C string (`:-`); C has no text of its own to copy into.
+**The C interface**, in `sim-lookup.h`, which `simc --write-headers` writes as
+it does `cim-callback.h`.  It is reflection bound to a runtime: every call takes
+the runtime, which must be the one the thread has entered (so that a handle or
+class of another is an error), and what it returns belongs to it.
+
+```c
+/* A value passed or returned, tagged so that it can be checked against the
+   description: the kinds of sim_xtype.  */
+typedef struct {
+  uint8_t kind;
+  union { sim_int i; sim_real r; bool b; sim_char c;
+          const char *t;       /* in: copied into a new text; out: a new C
+                                  string, the caller's to free, NULL for notext */
+          sim_handle h; };     /* in: none if NULL; out: a new handle, the
+                                  caller's to free */
+} sim_value;
+sim_value sim_int_value (sim_int), sim_real_value (sim_real), sim_bool_value (bool),
+          sim_char_value (sim_char), sim_text_value (const char *), sim_ref_value (sim_handle);
+
+const sim_xclass *sim_find_class (sim_runtime *rt, const char *name);
+const sim_xproc  *sim_find_proc  (sim_runtime *rt, const char *name);
+const sim_xproc  *sim_find_method (sim_runtime *rt, const sim_xclass *c, const char *name, unsigned allow);
+const sim_xattr  *sim_find_attr   (sim_runtime *rt, const sim_xclass *c, const char *name, unsigned allow);
+/* allow: SIM_X_HIDDEN, SIM_X_PROTECTED, or both, to find those too; 0 finds
+   only what Simula's own rules would let a program outside the class use.  */
+
+sim_handle sim_create_instance (sim_runtime *rt, const sim_xclass *c, const sim_value *args, unsigned n);
+sim_value  sim_call_method (sim_runtime *rt, sim_handle obj, const sim_xproc *m, const sim_value *args, unsigned n);
+sim_value  sim_call_proc   (sim_runtime *rt, const sim_xproc *p, const sim_value *args, unsigned n);
+sim_value  sim_get_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a);
+void       sim_set_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a, sim_value v);
+/* The description of an object's class, among the runtime's modules.  */
+const sim_xclass *sim_class_of (sim_runtime *rt, sim_handle obj);
+```
+
+A host then finds a class, makes the objects it needs, and calls:
+
+```c
+const sim_xclass *c  = sim_find_class (rt, "AClassName");
+const sim_xclass *pc = sim_find_class (rt, "ClassUsedAsParameter");
+sim_handle param = sim_create_instance (rt, pc, NULL, 0);
+sim_handle obj   = sim_create_instance (rt, c, (sim_value[]) { sim_int_value (7) }, 1);
+sim_value r = sim_call_method (rt, obj, sim_find_method (rt, c, "doIt", 0),
+                               (sim_value[]) { sim_ref_value (param) }, 1);
+```
+
+The arguments are checked against the description: their number, and each one's
+kind (a handle must hold an object of the parameter's class, `sim_in`).  A
+mismatch is an error naming the procedure and the parameter, not undefined
+behaviour.  Primitives (integer, real, boolean, character, text) and objects are
+passed; arrays are not.  A class's constructor takes the parameters of its
+prefixes first, as `new` does.  A text attribute is assigned by reference to a
+new text made from the C string (`:-`); C has no text of its own to copy into.
 
 Attributes and methods are found in the class's own table and then through the
-prefix, which `cls` gives; a method found in a prefix is bound at the level
-that declares it, as a Simula expression qualified by that class would, and a
-virtual is bound by the object's class.  A handle given where a class is
-expected must hold an object of it (`sim_in`).  All calls need an entered
-runtime and handles of that runtime, as the static functions do; the
-descriptors themselves belong to no runtime.
+prefix, which `cls` gives; a method found in a prefix is bound at the level that
+declares it, as a Simula expression qualified by that class would, and a virtual
+is bound by the object's class.  The descriptors themselves belong to no
+runtime; the handles, and the objects behind them, do.
 
 **Not included**: classes and procedures declared inside others (they have no
 name outside), module-level variables, and declaring new classes at run time.
