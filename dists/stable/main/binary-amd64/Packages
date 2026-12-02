@@ -20,3 +20,25 @@ Description: compiler for Simula 67, through C
  in C, with a garbage collector.  The runtime is built into simc and
  compiled with each program by the C compiler.
 
+Package: simc
+Architecture: amd64
+Version: 0.2.0
+Priority: optional
+Section: devel
+Maintainer: Torstein Tauno Svendsen <torstei@gmail.com>
+Installed-Size: 1840
+Depends: libc6 (>= 2.39), gcc | c-compiler, libc6-dev | libc-dev
+Filename: pool/main/s/simc/simc_0.2.0_amd64.deb
+Size: 639124
+MD5sum: 3f30a6760dec6388349c1ced1cef248a
+SHA1: 6f06a267b964cc268c66eb1e4685f56965398dec
+SHA256: 1daac0b30f1b608b5737a83ad52b47441b781ec4c96e6b57685f6afa236be981
+SHA512: 5d6e84006bb23f1d469bec9799f14fdb004f489e4503db81d17da94192714de9468ff5d4dd87cbbd0772d874e0cf1c74b93a12229b9da3e1b738c95ac551cc1a
+Homepage: https://github.com/torstei/simula-rs
+Description: compiler for Simula 67, through C
+ simc compiles Simula 67 programs (the 1986 standard) to native code,
+ through C: classes, virtual procedures, coroutines on stacks of their own,
+ SIMSET and SIMULATION, separately compiled modules, and procedures written
+ in C, with a garbage collector.  The runtime is built into simc and
+ compiled with each program by the C compiler.
+
