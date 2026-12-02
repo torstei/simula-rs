@@ -214,7 +214,7 @@ fn modules_match_cim() {
     assert!(failures.is_empty(), "{} of {} cases failed:\n\n{}", failures.len(), cases.len(), failures.join("\n"));
 }
 
-/// Modules built as shared objects with `--register` join the registry when
+/// Modules built as shared objects (`-shared` registers them) join the registry when
 /// they are loaded: runtimes already running and started later, on any
 /// thread, find their names, unless they are given a provider of their own.
 /// tests/registry/host.c loads them and must print `host.expected`.
@@ -229,15 +229,41 @@ fn module_registry() {
     let ok = |out: std::process::Output, what: &str| {
         assert!(out.status.success(), "{} failed:\n{}", what, String::from_utf8_lossy(&out.stderr));
     };
-    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
     for m in ["zoo", "vectors"] {
-        ok(simc(&dir, &["-c", "--register", "-fPIC", &format!("{}.sim", m)]), m);
-        let so = Command::new(&cc).current_dir(&dir).args(["-shared", "-o", &format!("{}.so", m), &format!("{}.o", m)]).output().unwrap();
-        ok(so, "linking a shared object");
+        ok(simc(&dir, &["-shared", &format!("{}.sim", m), "-o", &format!("{}.so", m)]), m);
     }
     ok(simc(&dir, &["-o", "host", "host.c", "-rdynamic", "-ldl"]), "linking the host");
     let run = runner(&dir.join("host")).current_dir(&dir).output().unwrap();
     let expected = std::fs::read_to_string(tests.join("registry/host.expected")).unwrap();
+    let actual = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success() && actual == expected, "output differs\n--- expected\n{}--- actual\n{}{}", expected, actual, String::from_utf8_lossy(&run.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A module built with `-shared` is a shared object that a program importing
+/// the module links in place of an object file, also when it imports another
+/// shared module and when the libraries have been moved from where they were
+/// built; the program prints what it does when the modules are linked as
+/// object files.
+#[test]
+fn shared_modules() {
+    let case = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/modules/shapes");
+    let dir = std::env::temp_dir().join(format!("simc-shared-{}", std::process::id()));
+    copy_case(&case, &dir);
+    std::fs::create_dir_all(dir.join("build")).unwrap();
+    std::fs::create_dir_all(dir.join("installed")).unwrap();
+    let ok = |out: std::process::Output, what: &str| {
+        assert!(out.status.success(), "{} failed:\n{}", what, String::from_utf8_lossy(&out.stderr));
+    };
+    ok(simc(&dir, &["-shared", "shapes.sim", "-J", "build", "-o", "build/libshapes.so"]), "shapes");
+    ok(simc(&dir, &["-shared", "more.sim", "-I", "build", "-J", "build", "-o", "build/libmore.so"]), "more");
+    for f in ["libshapes.so", "libmore.so", "shapes.simi", "more.simi"] {
+        std::fs::rename(dir.join("build").join(f), dir.join("installed").join(f)).unwrap();
+    }
+    std::fs::remove_dir_all(dir.join("build")).unwrap();
+    ok(simc(&dir, &["main.sim", "-I", "installed", "-o", "main", "-Wl,-rpath,$ORIGIN/installed"]), "linking the program");
+    let run = runner(&dir.join("main")).current_dir(&dir).output().unwrap();
+    let expected = std::fs::read_to_string(case.join("main.expected")).unwrap();
     let actual = String::from_utf8_lossy(&run.stdout);
     assert!(run.status.success() && actual == expected, "output differs\n--- expected\n{}--- actual\n{}{}", expected, actual, String::from_utf8_lossy(&run.stderr));
     let _ = std::fs::remove_dir_all(&dir);

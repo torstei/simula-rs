@@ -97,6 +97,35 @@ Leave out
 .B #line
 directives from the generated C.
 .TP
+.B \-shared
+Compile a module to a shared object,
+.BI lib module .so
+unless
+.B \-o
+names it, that registers itself when loaded, as
+.B \-\-register
+and
+.BR \-fPIC .
+A program importing the module links the shared object in place of an
+object file.
+.TP
+.B \-\-register
+Make a module's object register its description in the runtime's registry
+when it is loaded.
+.TP
+.B \-fPIC
+Compile position-independent code.
+.TP
+.B \-rdynamic
+Export the runtime's symbols from the program, for shared objects it loads
+with
+.BR dlopen .
+.TP
+.BI \-Wl, option
+Passed on to the linker, such as
+.B \-Wl,\-rpath,\fIdir\fB
+for the directory of a shared object.
+.TP
 .BI \-\-backend " backend"
 Generate code through C
 .RB ( c ,

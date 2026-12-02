@@ -721,7 +721,11 @@ avoid, by not supplying them.  A runtime `sim_start` makes has the *registry*
 as its provider, a process-wide, append-only list that a module joins by calling `sim_register_module`, which also checks the format
 version.  `simc -c --register` makes the module's object do that when it is
 loaded: a constructor in the C backend, and in the libgccjit backend (which has
-no constructor attribute) a pointer to a function in `.init_array`.  A shared
+no constructor attribute) a pointer to a function in `.init_array`.
+`simc -shared` builds a module as a shared object, registering and
+position-independent, and writes its interface naming the object as that
+shared object, which a program importing the module links in place of an object
+file (found beside the interface if it has been moved).  A shared
 object built from such a module is in the registry once loaded, with `dlopen`
 or at start-up, and every runtime started afterwards, on any thread, or still
 running, finds its names.  Anything else is a provider the host writes: a

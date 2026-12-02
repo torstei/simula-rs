@@ -70,6 +70,12 @@ options:
                  afterwards find its names (see sim-lookup.h)
   -fPIC          compile position-independent code, for objects that go
                  into a shared object
+  -shared        compile a module to a shared object (lib<module>.so unless
+                 -o names it) that registers itself when loaded, as --register
+                 and -fPIC; a program importing the module links the shared
+                 object in place of an object file
+  -Wl,OPTION     passed on to the linker, as -Wl,-rpath,DIR to find a shared
+                 object when the program runs
   -rdynamic      export the runtime's symbols from the program, for shared
                  objects it loads
   --backend B    generate code through C (c, the default) or libgccjit
@@ -101,6 +107,7 @@ struct Opts {
     gccjit: bool,
     register: bool,
     pic: bool,
+    shared: bool,
 }
 
 fn parse_args() -> Result<Opts, String> {
@@ -123,6 +130,7 @@ fn parse_args() -> Result<Opts, String> {
         gccjit: false,
         register: false,
         pic: false,
+        shared: false,
     };
     let mut backend = std::env::var("SIMC_BACKEND").unwrap_or_default();
     while let Some(a) = args.next() {
@@ -156,7 +164,13 @@ fn parse_args() -> Result<Opts, String> {
             "--no-line" => o.line_directives = false,
             "--register" => o.register = true,
             "-fPIC" => o.pic = true,
+            "-shared" => {
+                o.shared = true;
+                o.register = true;
+                o.pic = true;
+            }
             "-rdynamic" => o.link.push(a),
+            s if s.starts_with("-Wl,") => o.link.push(a),
             "--cc" => o.cc = args.next().ok_or("--cc needs a compiler")?,
             "-g" => o.debug = true,
             "-O" => o.opt = args.next().ok_or("-O needs a level")?,
@@ -332,6 +346,9 @@ fn run() -> Result<(), String> {
     let file = simc_syntax::SourceFile::read(&input).map_err(|e| format!("cannot read {}: {}", input.display(), e))?;
     let unit = simc_syntax::parse_unit(&file).map_err(|d| d.render(&file))?;
     let is_module = matches!(unit, simc_syntax::ast::Unit::Module(_));
+    if o.shared && !is_module {
+        return Err("-shared compiles a module".into());
+    }
     if o.interface_only && !is_module {
         return Err(format!("{} is a program, which has no interface", input.display()));
     }
@@ -365,7 +382,9 @@ fn run() -> Result<(), String> {
     let compile_only = o.compile_only || is_module;
     let output = o.output.clone().unwrap_or_else(|| {
         let stem = PathBuf::from(input.file_name().unwrap_or_default());
-        if compile_only {
+        if o.shared {
+            PathBuf::from(format!("lib{}.so", module))
+        } else if compile_only {
             stem.with_extension("o")
         } else {
             stem.with_extension("")
@@ -391,6 +410,9 @@ fn run() -> Result<(), String> {
     }
 
     let scratch = Scratch::new()?;
+    if o.shared {
+        return shared_object(&o, &scratch, &sir, &c, &module, &loader, &output);
+    }
     if o.gccjit {
         if compile_only {
             return gccjit_object(&o, &sir, &output);
@@ -414,6 +436,41 @@ fn run() -> Result<(), String> {
     let mut inputs = vec![c_path];
     inputs.extend(loader.objects.iter().cloned());
     link(&o, &scratch, &inputs, &output)
+}
+
+/// Builds the module as a shared object, which the interface names as the
+/// module's object.  The objects of the modules it imports are left to the
+/// program that links it, as for any object; the shared objects among them
+/// are linked in so that this one records them as needed.
+fn shared_object(
+    o: &Opts,
+    scratch: &Scratch,
+    sir: &simc_sir::Module,
+    c: &str,
+    module: &str,
+    loader: &FileLoader,
+    output: &Path,
+) -> Result<(), String> {
+    let obj = scratch.dir.join(format!("{}.o", module));
+    if o.gccjit {
+        gccjit_object(o, sir, &obj)?;
+    } else {
+        let c_path = scratch.dir.join(format!("{}.c", module));
+        std::fs::write(&c_path, c).map_err(|e| e.to_string())?;
+        if o.keep_c {
+            std::fs::write(output.with_extension("c"), c).map_err(|e| e.to_string())?;
+        }
+        let mut cmd = cc_command(o, scratch);
+        cmd.arg("-c").arg("-o").arg(&obj).arg(&c_path);
+        run_cc(o, cmd)?;
+    }
+    let mut cmd = Command::new(&o.cc);
+    cmd.arg("-shared").arg("-o").arg(output).arg(&obj);
+    cmd.args(loader.objects.iter().filter(|p| p.extension().is_some_and(|e| e == "so")));
+    // The name a program records, so that it need not be where it was built.
+    cmd.arg(format!("-Wl,-soname,{}", output.file_name().unwrap_or_default().to_string_lossy()));
+    cmd.args(&o.link);
+    run_cc(o, cmd)
 }
 
 fn main() -> ExitCode {

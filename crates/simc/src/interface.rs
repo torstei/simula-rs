@@ -194,7 +194,15 @@ impl Loader for FileLoader {
         if iface.hash() != hash {
             return Err(format!("{} was written by another version of simc; compile {} again", path.display(), iface.name));
         }
-        let object = iface.object.clone().filter(|o| o.is_file()).unwrap_or_else(|| path.with_extension("o"));
+        // Where it was built, or else beside the interface: an object file,
+        // or the shared object of the module's name.
+        let beside = [path.with_extension("o"), path.with_file_name(format!("lib{}.so", iface.name))];
+        let object = iface
+            .object
+            .clone()
+            .filter(|o| o.is_file())
+            .or_else(|| beside.iter().find(|p| p.is_file()).cloned())
+            .unwrap_or_else(|| path.with_extension("o"));
         let base = FIRST_BASE + (self.files.len() as u32) * (1 << 26);
         let file = SourceFile::with_base(path.display().to_string(), iface.source.clone(), base);
         let unit = simc_syntax::parse_unit(&file).map_err(|d| d.render(&file))?;

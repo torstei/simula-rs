@@ -64,7 +64,9 @@ Useful options:
 | `-S`, `--emit-c` | write the generated C instead of compiling it (`-o -` for stdout) |
 | `--emit-sir` | write the intermediate form |
 | `--no-line` | leave out `#line` directives in the C |
-| `--register` | make a module register itself in the runtime's registry when its object is loaded |
+| `-shared` | compile a module to a shared object, `lib<module>.so`, that registers itself when loaded; programs importing the module link it |
+| `--register` | make a module's object register itself in the runtime's registry when it is loaded (`-shared` does) |
+| `-Wl,OPTION` | passed to the linker, such as `-Wl,-rpath,DIR` to find a shared object |
 | `-fPIC` | position-independent code, for objects that go into a shared object |
 | `-rdynamic` | export the runtime's symbols from the program, for shared objects it loads |
 | `--backend c\|gccjit` | generate code through C (the default) or libgccjit |
@@ -102,6 +104,23 @@ into simc.  As in cim, importing a module also makes visible what it imports.
 A program is linked with the object files of the modules it imports,
 directly or not.  Importing a module compiled against an older version of
 another is an error, naming the module to compile again.
+
+A module can be a shared library instead:
+
+```sh
+simc -shared shapes.sim                     # libshapes.so and shapes.simi
+simc -shared more.sim                       # libmore.so, needing libshapes.so
+simc main.sim -Wl,-rpath,'$ORIGIN'          # linked with libmore.so and libshapes.so
+```
+
+The interface then names the shared object as the module's object, and a
+program importing the module links that in place of an object file; it finds
+the library beside the interface if it has been moved since it was built.
+The program records the library by its file name, so `-Wl,-rpath,DIR`, or
+`LD_LIBRARY_PATH`, tells it where to look when it runs.  One runtime, the
+program's, serves the program and its libraries.  A library built with
+`-shared` also registers its module, which `sim_start` runtimes then find
+(see below).
 
 ### Files
 
@@ -254,15 +273,15 @@ sim_call_method (rt, a, sim_find_method (rt, account, "deposit", 0),
 ```
 
 A host with many runtimes, or one that loads modules as shared objects, need
-not list them for each runtime.  A module compiled with `simc -c --register -fPIC` and
-linked with `cc -shared` registers itself in a process-wide registry when the
-object is loaded, and every runtime `sim_start` makes finds its names, on any
+not list them for each runtime.  A module compiled with `simc -shared` is a
+shared object that registers itself in a process-wide registry when it is
+loaded, and every runtime `sim_start` makes finds its names, on any
 thread, also when it was started before the load.  A runtime started with
 `sim_start_with (argc, argv, provider)` finds its modules through that
 *provider* instead: a fixed list from `sim_modules_array`, the registry less
-some of its modules, or anything the host writes.  The program that loads the shared
-objects is linked with `-rdynamic`, for them to find the runtime.  Modules are
-never removed from the registry, so a shared object that registered stays
+some of its modules, or anything the host writes.  A program that loads the
+shared objects with `dlopen`, instead of linking them, is linked with
+`-rdynamic`, for them to find the runtime.  Modules are never removed from the registry, so a shared object that registered stays
 loaded.
 
 Names are found without regard to case.  Arguments are checked against the
