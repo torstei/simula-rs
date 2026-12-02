@@ -43,7 +43,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+      - run: echo "IMAGE_VERSION=$ImageVersion" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/debs
+          key: debs-${{ runner.arch }}-${{ env.IMAGE_VERSION }}-aarch64-${{ hashFiles('.github/scripts/apt-install.sh') }}
+      - run: .github/scripts/apt-install.sh "$RUNNER_TEMP/debs" gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
       - run: cargo test
         env:
           CC: aarch64-linux-gnu-gcc
@@ -75,7 +80,12 @@ jobs:
           echo "SIMC_TESTBATCH=$dir" >> "$GITHUB_ENV"
         env:
           SIMC_TESTBATCH: ${{ runner.temp }}/testbatch
-      - run: sudo apt-get update && sudo apt-get install -y gcc-14 libgccjit-14-dev
+      - run: echo "IMAGE_VERSION=$ImageVersion" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/debs
+          key: debs-${{ runner.arch }}-${{ env.IMAGE_VERSION }}-gccjit-${{ hashFiles('.github/scripts/apt-install.sh') }}
+      - run: .github/scripts/apt-install.sh "$RUNNER_TEMP/debs" gcc-14 libgccjit-14-dev
       - run: cargo clippy --workspace --all-targets --features simc/gccjit -- -D warnings
       - run: cargo test -p simc-backend-gccjit -p simc --features simc/gccjit
       - name: cargo test, collecting before every allocation
