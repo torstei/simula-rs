@@ -97,8 +97,10 @@ matching attribute of the object's class.  A switch match is its switch
 function, which takes the subscript.  A label match is a small function that
 returns the label's value in the object.  A name that denotes a match, or
 the virtual itself, is a `VirtualCall` returning a label, so a `goto` to it
-always unwinds.  A virtual label or switch cannot be accessed remotely, and
-cannot be passed as a procedure or switch parameter.
+always unwinds.  A virtual label or switch cannot be accessed remotely.  A
+virtual switch, or a switch matching one, can be passed as a switch
+parameter: the closure binds the slot of the object, as for a virtual
+procedure, so the callee reaches the match of the object's class.
 
 The bodies of the prefix levels of an object are one block.  The Common Base
 Language defines the concatenated body as the prefix's initial part, then the
@@ -135,11 +137,18 @@ Three sources agree on the shape of a label value.  The Portable Simula
 runtime's label has the block, a prefix level and the label's index within its
 block (`RTS_LABEL`: `_SL`, `_PRFX`, `index`).  The original UNIVAC 1100
 Simula is reported to have handled virtual procedures, labels and switches
-uniformly through a virtual vector, as here; its implementation was not found.
+uniformly through a virtual vector, as here; its implementation was not found.  The S-PORT sources
+(github.com/portablesimula/S-PORT) have the same shape: a virtual vector
+whose entries hold a procedure, a label address or a switch descriptor
+(`virdes`), bound by `mkVlab`, `mkVpro` and `mkVswt`, and a label value
+that is a block and a program address, so that a jump to a label of a later
+prefix level continues there.  Its front end also passes a virtual switch as
+a parameter.  Its own test of virtual switches, simtst54, did not compile
+there ("switch element requiring thunk is not implemented").
 
 **Switch subscripts outside the list.**  The Standard says "A value outside
 this range causes a run time error" (designational expressions, chapter 3 of
-the 1986 text), and so do cim and simc.  The Common Base Language does not say
+the 1986 text), and so do cim, simc and the S-PORT runtime (`ENO_SWT_1`).  The Common Base Language does not say
 and leaves switches to ALGOL 60, which, to the best of our knowledge, makes
 such a `goto` a dummy statement.  TestBatch's simtst54, dated before the
 Standard, relies on the dummy statement in three places, so it cannot pass

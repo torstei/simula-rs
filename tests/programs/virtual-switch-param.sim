@@ -1,0 +1,29 @@
+begin
+   procedure Jump(sw, i); switch sw; integer i;
+   begin
+      goto sw(i);
+   end;
+   class A(k); integer k;
+      virtual: label L, M; switch S;
+   begin
+      switch S := L, M;
+      Jump(S, k);
+      L: outtext("A.L ");
+      goto done;
+      M: outtext("A.M ");
+      done:
+   end;
+   A class B(j); integer j;
+   begin
+      switch S := X, Y;
+      X: outtext("B.X ");
+      goto fin;
+      Y: outtext("B.Y ");
+      fin:
+   end;
+   ref(A) ra; integer n;
+   for n := 1, 2 do begin
+      ra :- new A(n); outimage;
+      ra :- new B(n, 0); outimage;
+   end;
+end

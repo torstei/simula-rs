@@ -1286,6 +1286,7 @@ impl Checker<'_> {
         let want_switch = sig.is_some_and(|s| self.hir.sigs[s].switch);
         let is_switch = match b {
             Binding::Switch(_) => true,
+            Binding::Virtual(v) => self.hir.virtuals[v].kind == VirtKind::Switch,
             Binding::Var(var) => matches!(self.hir.vars[var].ty, Ty::Proc(s) if self.hir.sigs[s].switch),
             _ => false,
         };
@@ -1293,13 +1294,17 @@ impl Checker<'_> {
             let what = if want_switch { "switch" } else { "procedure" };
             return err(id.span, format!("'{}' is not a {}", id.name, what));
         }
-        let virtual_label_or_switch = match b {
-            Binding::Virtual(v) => self.hir.virtuals[v].kind != VirtKind::Proc,
-            Binding::Switch(sw) => self.hir.switches[sw].virt.is_some(),
-            _ => false,
-        };
-        if virtual_label_or_switch {
-            return err(id.span, format!("'{}' is virtual, and cannot be passed as a procedure or switch", id.name));
+        if let Binding::Virtual(virt) = b {
+            if self.hir.virtuals[virt].kind == VirtKind::Switch {
+                let actual = ProcActual::Virtual { virt, via };
+                return Ok(Self::mk(ExprKind::ProcValue { actual, adapt: false, obj }, Ty::Proc(sig.unwrap()), e.span));
+            }
+        }
+        if let Binding::Switch(switch) = b {
+            if let Some(virt) = self.hir.switches[switch].virt {
+                let actual = ProcActual::Virtual { virt, via };
+                return Ok(Self::mk(ExprKind::ProcValue { actual, adapt: false, obj: None }, Ty::Proc(sig.unwrap()), e.span));
+            }
         }
         if let Binding::Switch(switch) = b {
             if self.hir.switches[switch].scope != found {
