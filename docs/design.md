@@ -579,6 +579,206 @@ Type mapping: `integer` as `sim_int`, `real` and `long real` as `sim_real`,
 conversion helpers to and from C strings), `ref(C)` as `sim_handle` across the
 boundary and `sim_object *` inside it.
 
+### Looking up classes and procedures by name at run time
+
+The generated header is static: C must know at its own compile time what a
+module offers.  A host that learns the names later -- a Perl or Python
+module, a server loading Simula code it was not built with -- needs to find
+classes, procedures and attributes by name, and to call and assign through
+them with values whose types it only learns from the description.  This makes
+what the runtime already has usable from C, and adds what it does not have:
+`sim_class` stays the identity of a class, `sim_callarg` the way values are
+passed, and handles and the entered runtime work as they do for the static
+functions.  The aim is that C can control, use and embed Simula through the
+runtime's interface; it does not mean that a Simula procedure becomes a C
+function, which only the static header does, for what a module exports.
+
+**What is new.**  The runtime knows a class's name, prefix chain, size and
+where its references are.  It does not know the names of attributes,
+procedures, virtuals or parameters, their types, where a value attribute
+lives in the object, or how to call a compiled procedure whose parameter list
+is known only at run time.  C cannot make such a call itself: a compiled
+procedure is a C function with a typed signature, and `sim_text` is passed by
+value.  So the compiler emits, per module, the names, types and offsets, and a
+few small *thunks*, each of which unpacks an array of `sim_callarg` and makes
+the typed call, as the adapters for procedure parameters of external C
+procedures do in the other direction.  A thunk takes the function to call as a
+parameter, so all procedures with the same parameter and result kinds share
+one.
+
+**What is described.**  Every module describes everything at its top level:
+each class and procedure, and each class's variables, procedures and virtual
+procedures.  `export` is not a condition; it only decides which items also get
+typed C functions in the static header.  An author does not have to mark code
+as callable from C for a dynamic host to find it, as the compiler does not need
+a mark to link Simula modules to each other.  A private thing is `hidden` or
+`protected`, which the descriptors record and lookup honours unless asked not
+to.  Types and parameter modes are described as they are in Simula, arrays,
+labels, procedure parameters and parameters by name included.  Which of them the
+calls below can pass is a property of those calls, not of the type: a procedure
+whose parameters they cannot pass yet has no thunk (`thunk` is `NULL`), and
+calling it is an error naming the parameter and its type, as reading such an
+attribute is.  What the calls learn to pass later, such as arrays made from C,
+needs no change to the descriptors.
+
+**Descriptors.**  A module defines a constant `MODULE__module`
+(`bank__module`), a `sim_module`: its name, a format version and tables of its
+top-level classes and procedures.  The tables are plain data, shared by every
+runtime in the process.  The format is the runtime's own, as `sim_class` is:
+the compiler writes it for the runtime it is linked with, and `version` only
+makes a mismatch an error instead of a misreading.  `sim_class` itself does
+not change and does not point to the tables, which point to it: a pointer from
+every class descriptor would make every class in use keep all its methods
+linked.
+
+```c
+/* The Simula type of a value, whether or not the calls below can pass it yet.  */
+enum { SIM_X_VOID, SIM_X_INT, SIM_X_REAL, SIM_X_BOOL, SIM_X_CHAR, SIM_X_TEXT,
+       SIM_X_REF,        /* cls: the class */
+       SIM_X_ARRAY,      /* elem: the element type; dims */
+       SIM_X_LABEL,
+       SIM_X_PROCEDURE   /* sig: its parameters and result */
+};
+typedef struct sim_xtype {
+  uint8_t kind;
+  uint8_t dims;                         /* of an array */
+  const sim_class *cls;                 /* of a reference */
+  const struct sim_xtype *elem;         /* of an array */
+  const struct sim_xproc *sig;          /* of a procedure parameter: no fn */
+} sim_xtype;
+
+/* How a parameter is passed, apart from its type.  */
+enum { SIM_X_VALUE, SIM_X_REFERENCE, SIM_X_NAME };
+typedef struct { const char *name; sim_xtype type; uint8_t mode; } sim_xparam;
+
+enum { SIM_X_HIDDEN = 1, SIM_X_PROTECTED = 2 };
+
+typedef struct sim_xproc {              /* a procedure, constructor or method */
+  const char *name;                     /* "square"; "new" for a constructor */
+  uint32_t flags;
+  uint32_t nparams;                     /* a method's object first */
+  const sim_xparam *params;
+  sim_xtype result;
+  void (*fn) (void);                    /* the compiled procedure */
+  void (*thunk) (void (*fn) (void), sim_callarg *args, sim_callarg *result);
+                                        /* NULL if not callable */
+} sim_xproc;
+
+typedef struct { const char *name; uint32_t flags; sim_xtype type; uint32_t offset; } sim_xattr;
+
+typedef struct sim_xclass {
+  const sim_class *cls;                 /* its name and prefix are there */
+  const sim_xproc *ctor;                /* NULL if a parameter is not passable */
+  uint32_t nmethods; const sim_xproc *methods;   /* declared here, and virtuals */
+  uint32_t nattrs;   const sim_xattr *attrs;     /* declared here */
+} sim_xclass;
+
+typedef struct {
+  uint32_t version;
+  const char *name;
+  uint32_t nprocs;   const sim_xproc *procs;
+  uint32_t nclasses; const sim_xclass *classes;
+} sim_module;
+```
+
+An attribute is read and assigned at its `offset` in the object's struct,
+which the module that made the object laid out and described in the same
+compilation, so the two cannot disagree.  A virtual is called through the
+object's class, as the static functions do.  Each module's tables are placed
+in sections of their own, so that a linker run with `--gc-sections` drops
+those of a module no host adds, with their thunks and
+the procedures only they reach; modules are compiled and linked that way.  A
+module that is named keeps all its procedures linked, whether or not a host
+calls them.
+
+**Modules a runtime knows.**  A runtime has the modules its host has added to
+it, and finds classes and procedures among them; it starts with none, so that
+the environment's and the library's tables are linked only when a host adds
+`Simenv__module` or the library's.  The host names the `MODULE__module` that the
+header simc writes for a module declares (written for every module, whether or
+not it exports anything), or one it found with `dlsym` in a library it loaded.  Adding is cheap and per runtime, so two
+runtimes in a process may know different modules.  There is no registry, no
+constructor and no linker section that must be walked: nothing runs before
+`main`, the same code works with libgccjit, and a module nobody adds is not
+linked in.
+
+```c
+void sim_runtime_add_module (sim_runtime *rt, const sim_module *m);
+```
+
+**The C interface**, in `sim-lookup.h`, which `simc --write-headers` writes as
+it does `cim-callback.h`.  It is reflection bound to a runtime: every call takes
+the runtime, which must be the one the thread has entered (so that a handle or
+class of another is an error), and what it returns belongs to it.
+
+```c
+/* A value passed or returned, tagged so that it can be checked against the
+   description: the kinds of sim_xtype.  */
+typedef struct {
+  uint8_t kind;
+  union { sim_int i; sim_real r; bool b; sim_char c;
+          const char *t;       /* in: copied into a new text; out: a new C
+                                  string, the caller's to free, NULL for notext */
+          sim_handle h; };     /* in: none if NULL; out: a new handle, the
+                                  caller's to free */
+} sim_value;
+sim_value sim_int_value (sim_int), sim_real_value (sim_real), sim_bool_value (bool),
+          sim_char_value (sim_char), sim_text_value (const char *), sim_ref_value (sim_handle);
+
+const sim_xclass *sim_find_class (sim_runtime *rt, const char *name);
+const sim_xproc  *sim_find_proc  (sim_runtime *rt, const char *name);
+const sim_xproc  *sim_find_method (sim_runtime *rt, const sim_xclass *c, const char *name, unsigned allow);
+const sim_xattr  *sim_find_attr   (sim_runtime *rt, const sim_xclass *c, const char *name, unsigned allow);
+/* allow: SIM_X_HIDDEN, SIM_X_PROTECTED, or both, to find those too; 0 finds
+   only what Simula's own rules would let a program outside the class use.  */
+
+sim_handle sim_create_instance (sim_runtime *rt, const sim_xclass *c, const sim_value *args, unsigned n);
+sim_value  sim_call_method (sim_runtime *rt, sim_handle obj, const sim_xproc *m, const sim_value *args, unsigned n);
+sim_value  sim_call_proc   (sim_runtime *rt, const sim_xproc *p, const sim_value *args, unsigned n);
+sim_value  sim_get_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a);
+void       sim_set_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a, sim_value v);
+/* The description of an object's class, among the runtime's modules.  */
+const sim_xclass *sim_class_of (sim_runtime *rt, sim_handle obj);
+```
+
+A host then finds a class, makes the objects it needs, and calls:
+
+```c
+const sim_xclass *c  = sim_find_class (rt, "AClassName");
+const sim_xclass *pc = sim_find_class (rt, "ClassUsedAsParameter");
+sim_handle param = sim_create_instance (rt, pc, NULL, 0);
+sim_handle obj   = sim_create_instance (rt, c, (sim_value[]) { sim_int_value (7) }, 1);
+sim_value r = sim_call_method (rt, obj, sim_find_method (rt, c, "doIt", 0),
+                               (sim_value[]) { sim_ref_value (param) }, 1);
+```
+
+The arguments are checked against the description: their number, and each one's
+kind (a handle must hold an object of the parameter's class, `sim_in`).  A
+mismatch is an error naming the procedure and the parameter, not undefined
+behaviour.  Primitives (integer, real, boolean, character, text) and objects are
+passed; for now, no other types and no parameters by name.  A class's constructor takes the parameters of its
+prefixes first, as `new` does.  A text attribute is assigned by reference to a
+new text made from the C string (`:-`); C has no text of its own to copy into.
+
+Attributes and methods are found in the class's own table and then through the
+prefix, which `cls` gives; a method found in a prefix is bound at the level that
+declares it, as a Simula expression qualified by that class would, and a virtual
+is bound by the object's class.  The descriptors themselves belong to no
+runtime; the handles, and the objects behind them, do.
+
+**Not included**: classes and procedures declared inside others (they have no
+name outside), module-level variables, and declaring new classes at run time.
+Arrays are found but not passed; making and filling them from C, with a function
+that creates a Simula array of a given type and bounds, is for later.
+
+**Size** was measured with a prototype that wrote the tables and a thunk per
+procedure for every module, the environment's included.  Linked without
+sections the tables cost a hello-world program 45% (100.6 to 145.7 KB
+stripped), and a module's object file 14 to 51%; linked as above, programs that
+name no module's tables are byte for byte the same size as without them, and
+the same flags shrink hello world to 31 KB.  Naming a module's tables keeps
+it whole: 28.7 KB more for the settools module.
+
 ## Backends
 
 Both backends translate SIR one-to-one:
