@@ -295,7 +295,7 @@ fn link(o: &Opts, scratch: &Scratch, inputs: &[PathBuf], output: &Path) -> Resul
         built_in.push(path);
     }
     let mut cmd = cc_command(o, scratch);
-    cmd.arg("-o").arg(output).args(inputs).args(&built_in).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
+    cmd.arg("-pthread").arg("-o").arg(output).args(inputs).args(&built_in).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
     cmd.args(&o.link).arg("-lm");
     run_cc(o, cmd)
 }

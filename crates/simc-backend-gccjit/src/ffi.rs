@@ -51,6 +51,7 @@ pub const FUNCTION_IMPORTED: c_int = 2;
 pub const GLOBAL_EXPORTED: c_int = 0;
 pub const GLOBAL_INTERNAL: c_int = 1;
 pub const GLOBAL_IMPORTED: c_int = 2;
+pub const TLS_MODEL_GLOBAL_DYNAMIC: c_int = 1;
 
 pub const UNARY_OP_MINUS: c_int = 0;
 pub const UNARY_OP_LOGICAL_NEGATE: c_int = 2;
@@ -176,6 +177,7 @@ extern "C" {
     ) -> *mut gcc_jit_lvalue;
     pub fn gcc_jit_global_set_initializer(global: *mut gcc_jit_lvalue, blob: *const c_void, num_bytes: usize) -> *mut gcc_jit_lvalue;
     pub fn gcc_jit_global_set_initializer_rvalue(global: *mut gcc_jit_lvalue, init: *mut gcc_jit_rvalue) -> *mut gcc_jit_lvalue;
+    pub fn gcc_jit_lvalue_set_tls_model(l: *mut gcc_jit_lvalue, model: c_int);
     pub fn gcc_jit_lvalue_as_rvalue(l: *mut gcc_jit_lvalue) -> *mut gcc_jit_rvalue;
     pub fn gcc_jit_lvalue_get_address(l: *mut gcc_jit_lvalue, loc: *mut gcc_jit_location) -> *mut gcc_jit_rvalue;
     pub fn gcc_jit_lvalue_access_field(

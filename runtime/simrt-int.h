@@ -49,28 +49,72 @@ struct sim_system
 				   reactivated */
 };
 
-extern sim_ctx sim_main_ctx;
-extern sim_ctx *sim_cur;	/* the context running */
-extern struct sim_system sim_program_system;
-extern sim_label sim_goto_target;
-/* The top of the program's own stack, above every Simula frame on it.  */
-extern void *sim_main_stack_top;
-
 /* The callbacks C holds, whose environments the collector keeps.  */
 struct cim_callback_s
 {
   sim_closure proc;
+  struct sim_runtime *rt;	/* the runtime that made it */
   struct cim_callback_s *prev, *next;
 };
-extern struct cim_callback_s *sim_callbacks;
 
 /* The objects C holds handles to.  */
 struct sim_handle_s
 {
   sim_object *obj;
+  struct sim_runtime *rt;	/* the runtime that made it */
   struct sim_handle_s *prev, *next;
 };
-extern struct sim_handle_s *sim_handles;
+
+/* Released stacks kept for reuse.  */
+#define STACK_CACHE 256
+
+struct gc_state;
+
+/* Everything one Simula runtime keeps: its stacks, heap and handles.  A
+   process may have several, sharing nothing; a thread works in the one it
+   has entered, sim_rt.  */
+struct sim_runtime
+{
+  sim_ctx main_ctx;		/* the stack of the thread that entered it */
+  sim_ctx *cur;			/* the context running */
+  /* The top of that stack, above every Simula frame on it.  */
+  void *main_stack_top;
+  struct sim_system program_system;
+  sim_label goto_target;	/* a jump to a label in another context,
+				   made once that context runs */
+  bool goto_pending;
+  /* The label a jump into the body of a prefix level not yet running is
+     heading for, until that level starts.  */
+  sim_label entry;
+  sim_unwind *unwind_top;
+  int goto_index;
+  sim_ctx *to_free;		/* stacks of terminated objects, released
+				   once no longer in use */
+  void *stack_cache[STACK_CACHE];
+  int stack_cache_n;
+  void *sysin_obj, *sysout_obj;
+  struct cim_callback_s *callbacks;
+  struct sim_handle_s *handles;
+  bool entered;			/* a thread is working in it */
+  struct gc_state *gc;
+};
+
+/* The runtime this thread works in; NULL outside any.  */
+extern __thread struct sim_runtime *sim_rt;
+
+#define sim_main_ctx (sim_rt->main_ctx)
+#define sim_cur (sim_rt->cur)
+#define sim_program_system (sim_rt->program_system)
+#define sim_goto_target (sim_rt->goto_target)
+#define sim_main_stack_top (sim_rt->main_stack_top)
+#define sim_callbacks (sim_rt->callbacks)
+#define sim_handles (sim_rt->handles)
+
+/* A runtime's collector state: made and freed with it.  */
+struct gc_state *sim_gc_new (void);
+void sim_gc_free (struct gc_state *g);
+/* Writes the collector's statistics, if SIMULA_GC_STATS asks.  */
+void sim_gc_report (void);
 
 /* Releases the stack of a component that will never run again.  */
 void sim_release_stack (sim_ctx *c);

@@ -560,9 +560,19 @@ generated adapter that takes its parameters from the array `cim_call` fills
 from its format string, so C needs no knowledge of Simula's calling
 convention.  A `cim_callback` keeps its procedure's environment alive for the
 collector, and the frames enclosing a procedure passed to C are put on the
-heap, since C may call it after the call has returned.  Simula is
-single-threaded: callbacks arriving on other threads must be handed over to
-the Simula thread.
+heap, since C may call it after the call has returned.
+
+A runtime -- the stacks, heap, handles and callbacks of one Simula program --
+is a `struct sim_runtime`, and the thread-local `sim_rt` points to the one a
+thread works in.  A process may have several, on different threads at the same
+time, sharing nothing: each has its own collector, and no reference crosses
+from one to another, so a handle or callback is checked to belong to the
+runtime in use.  `sim_start` makes a runtime and enters it on the calling
+thread, recording that thread's stack top for the collector; `sim_runtime_leave`
+and `sim_runtime_enter` hand it to another thread, one at a time.  Inside a
+runtime Simula is single-threaded: a callback arriving on a thread that works
+in no runtime must be handed over to one that does, as a copy of its
+arguments.
 
 Type mapping: `integer` as `sim_int`, `real` and `long real` as `sim_real`,
 `boolean` as `bool`, `character` as `sim_char`, `text` as `sim_text` (with

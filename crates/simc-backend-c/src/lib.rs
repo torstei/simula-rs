@@ -82,13 +82,31 @@ const EXPORT_API: &str = "\
 #ifndef SIMC_API
 #define SIMC_API
 typedef struct sim_handle_s *sim_handle;
-/* Only in a C program's own main, once, before any call into Simula: the
-   runtime, sysin and sysout.  C code called from a Simula program, and
-   callbacks, need neither this nor sim_stop.  */
-void sim_start_at (int argc, char **argv, void *stack_top);
+typedef struct sim_runtime sim_runtime;
+/* A runtime holds a Simula program's stacks, heap and handles; a process
+   may have several, sharing nothing.  A thread works in one at a time,
+   and calls into Simula only while it does.  sim_start makes a runtime
+   with sysin and sysout, and enters it on this thread, in the C
+   program's own main or in a thread of its own.  The runtime is used
+   by one thread at a time: another thread may take it over after this
+   one has left it, with sim_runtime_enter and sim_runtime_leave around
+   its calls.  Exports, handles and callbacks work only in the runtime
+   that made them.  C code called from a Simula program, and callbacks,
+   need none of this.  */
+sim_runtime *sim_start_at (int argc, char **argv, void *stack_top);
 #define sim_start(argc, argv) \\
   sim_start_at ((argc), (argv), __builtin_frame_address (0))
-/* At the end: writes what is left in sysout.  */
+void sim_runtime_enter_at (sim_runtime *rt, void *stack_top);
+#define sim_runtime_enter(rt) \\
+  sim_runtime_enter_at ((rt), __builtin_frame_address (0))
+void sim_runtime_leave (void);
+/* Errors out unless this thread works in a runtime; every export begins
+   with it.  */
+void sim_check_entered (void);
+/* The runtime this thread works in; NULL if none.  */
+sim_runtime *sim_runtime_current (void);
+/* At the end: writes what is left in sysout, frees the runtime and
+   leaves it.  */
 void sim_stop (void);
 void sim_handle_free (sim_handle h);
 #endif
@@ -298,6 +316,7 @@ impl<'a> Emitter<'a> {
             };
             self.w(&export_signature(f, false));
             self.w("{");
+            self.w("  sim_check_entered ();");
             if matches!(f.call, ExportCall::Virtual { .. }) {
                 self.w("  sim_object *_o = sim_chk (sim_handle_get (a0));");
             }

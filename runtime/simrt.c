@@ -31,7 +31,9 @@
 
 static const char *program_name = "simula";
 
-struct sim_pos sim_pos;
+__thread struct sim_pos sim_pos;
+
+static void check_owner (const struct sim_runtime *rt, const char *what);
 
 /* Starts a diagnostic of the given kind, naming the source line being
    executed when there is one.  */
@@ -1659,17 +1661,15 @@ sim_file_intext (sim_text *img, sim_int h, sim_int n)
 }
 
 /* The system files, and what is to happen at the end of the program.  */
-static void *sysin_obj, *sysout_obj;
-
 void
 sim_set_sysfiles (void *in, void *out)
 {
-  sysin_obj = in;
-  sysout_obj = out;
+  sim_rt->sysin_obj = in;
+  sim_rt->sysout_obj = out;
 }
 
-void *sim_sysin (void) { return sysin_obj; }
-void *sim_sysout (void) { return sysout_obj; }
+void *sim_sysin (void) { return sim_rt->sysin_obj; }
+void *sim_sysout (void) { return sim_rt->sysout_obj; }
 
 /* ---- Arithmetic ------------------------------------------------------ */
 
@@ -1838,27 +1838,21 @@ sim_fortest_r (sim_real v, sim_real until, sim_real step)
 
 /* ---- Labels and non-local jumps ------------------------------------- */
 
-static sim_unwind *unwind_top;
-static int goto_index;
-/* The label a jump into the body of a prefix level not yet running is
-   heading for, until that level starts.  */
-static sim_label entry;
-
 static _Noreturn void goto_other_context (sim_label l);
 
 void
 sim_unwind_push (sim_unwind *u, void *frame, int level)
 {
-  u->prev = unwind_top;
+  u->prev = sim_rt->unwind_top;
   u->frame = frame;
   u->level = level;
-  unwind_top = u;
+  sim_rt->unwind_top = u;
 }
 
 void
 sim_unwind_pop (sim_unwind *u)
 {
-  unwind_top = u->prev;
+  sim_rt->unwind_top = u->prev;
 }
 
 void
@@ -1868,22 +1862,22 @@ sim_goto (sim_label l)
   int level = l.index >> 16;
   if (!l.frame)
     sim_error ("goto an undefined label");
-  for (u = unwind_top; u; u = u->prev)
+  for (u = sim_rt->unwind_top; u; u = u->prev)
     if (u->frame == l.frame && u->level == level)
       {
-	unwind_top = u;
-	goto_index = l.index & 0xffff;
+	sim_rt->unwind_top = u;
+	sim_rt->goto_index = l.index & 0xffff;
 	longjmp (u->jb, 1);
       }
   if (level)
-    for (u = unwind_top; u; u = u->prev)
+    for (u = sim_rt->unwind_top; u; u = u->prev)
       if (u->frame == l.frame)
 	{
 	  if (u->level < level)
 	    {
-	      entry = l;
-	      unwind_top = u;
-	      goto_index = 0;
+	      sim_rt->entry = l;
+	      sim_rt->unwind_top = u;
+	      sim_rt->goto_index = 0;
 	      longjmp (u->jb, 1);
 	    }
 	  break;
@@ -1894,25 +1888,25 @@ sim_goto (sim_label l)
 int
 sim_label_index (void)
 {
-  return goto_index;
+  return sim_rt->goto_index;
 }
 
 int
 sim_enter (void *obj, int level)
 {
   int target;
-  if (entry.frame != obj)
+  if (sim_rt->entry.frame != obj)
     return 0;
-  target = entry.index >> 16;
+  target = sim_rt->entry.index >> 16;
   if (target > level)
     return 1;
   if (target == level)
     {
-      int index = entry.index & 0xffff;
-      entry.frame = NULL;
+      int index = sim_rt->entry.index & 0xffff;
+      sim_rt->entry.frame = NULL;
       return index + 1;
     }
-  entry.frame = NULL;
+  sim_rt->entry.frame = NULL;
   return 0;
 }
 
@@ -2116,22 +2110,6 @@ sim_histo (sim_array *a, const sim_array *b, sim_real c, sim_real d)
 void sim_ctx_switch (void **save, void *to);
 void *sim_ctx_init (void *top, void (*entry) (void *), void *arg);
 
-sim_ctx sim_main_ctx;
-sim_ctx *sim_cur = &sim_main_ctx;
-void *sim_main_stack_top;
-
-struct sim_system sim_program_system;
-
-/* Stacks of terminated objects, released once no longer in use, and
-   released stacks kept for reuse.  */
-static sim_ctx *to_free;
-#define STACK_CACHE 256
-static void *stack_cache[STACK_CACHE];
-static int stack_cache_n;
-
-/* A jump to a label in another context, made once that context runs.  */
-static bool goto_pending;
-sim_label sim_goto_target;
 
 static size_t
 stack_size (void)
@@ -2151,8 +2129,8 @@ sim_release_stack (sim_ctx *c)
 {
   if (!c->stack)
     return;
-  if (stack_cache_n < STACK_CACHE)
-    stack_cache[stack_cache_n++] = c->stack;
+  if (sim_rt->stack_cache_n < STACK_CACHE)
+    sim_rt->stack_cache[sim_rt->stack_cache_n++] = c->stack;
   else
     munmap (c->stack, c->size);
   c->stack = NULL;
@@ -2161,15 +2139,15 @@ sim_release_stack (sim_ctx *c)
 static void
 after_switch (void)
 {
-  while (to_free)
+  while (sim_rt->to_free)
     {
-      sim_ctx *c = to_free;
-      to_free = c->next_free;
+      sim_ctx *c = sim_rt->to_free;
+      sim_rt->to_free = c->next_free;
       sim_release_stack (c);
     }
-  if (goto_pending)
+  if (sim_rt->goto_pending)
     {
-      goto_pending = false;
+      sim_rt->goto_pending = false;
       sim_goto (sim_goto_target);
     }
 }
@@ -2179,10 +2157,10 @@ static void
 transfer (sim_ctx *to)
 {
   sim_ctx *from = sim_cur;
-  from->unwind = unwind_top;
+  from->unwind = sim_rt->unwind_top;
   from->pos = sim_pos;
   sim_cur = to;
-  unwind_top = to->unwind;
+  sim_rt->unwind_top = to->unwind;
   sim_pos = to->pos;
   sim_ctx_switch (&from->sp, to->sp);
   after_switch ();
@@ -2204,8 +2182,8 @@ terminate (sim_object *x)
   if (x->state == SIM_RESUMED)
     x->comp->sys->operating = NULL;
   x->state = SIM_TERMINATED;
-  x->comp->ctx.next_free = to_free;
-  to_free = &x->comp->ctx;
+  x->comp->ctx.next_free = sim_rt->to_free;
+  sim_rt->to_free = &x->comp->ctx;
 }
 
 static void
@@ -2231,8 +2209,8 @@ component_start (sim_object *x, struct sim_system *sys)
   flags |= MAP_NORESERVE;
 #endif
   c->ctx.size = stack_size () + page;
-  if (stack_cache_n)
-    c->ctx.stack = stack_cache[--stack_cache_n];
+  if (sim_rt->stack_cache_n)
+    c->ctx.stack = sim_rt->stack_cache[--sim_rt->stack_cache_n];
   else
     {
       c->ctx.stack = mmap (NULL, c->ctx.size, PROT_READ | PROT_WRITE, flags, -1, 0);
@@ -2382,7 +2360,7 @@ goto_other_context (sim_label l)
       terminate (x);
       if (has_frame (next->unwind, l.frame))
 	{
-	  goto_pending = true;
+	  sim_rt->goto_pending = true;
 	  sim_goto_target = l;
 	  transfer (next);
 	}
@@ -3211,8 +3189,6 @@ sim_clocktime (void)
    parameters from args and storing its result in result.  */
 typedef void (*callback_fn) (void *env, sim_callarg *args, sim_callarg *result);
 
-struct cim_callback_s *sim_callbacks;
-
 sim_int sim_callarg_int (void *a, sim_int k) { return ((sim_callarg *) a)[k].i; }
 sim_real sim_callarg_real (void *a, sim_int k) { return ((sim_callarg *) a)[k].r; }
 bool sim_callarg_bool (void *a, sim_int k) { return ((sim_callarg *) a)[k].b; }
@@ -3227,9 +3203,12 @@ void sim_callresult_text (void *r, sim_text v) { ((sim_callarg *) r)->t = v; }
 cim_callback
 cim_callback_new (cim_proc proc)
 {
-  struct cim_callback_s *cb = malloc (sizeof *cb);
+  struct cim_callback_s *cb;
+  sim_check_entered ();
+  cb = malloc (sizeof *cb);
   if (!cb)
     sim_error ("out of memory");
+  cb->rt = sim_rt;
   memcpy (&cb->proc, &proc, sizeof cb->proc);
   cb->prev = NULL;
   cb->next = sim_callbacks;
@@ -3244,6 +3223,7 @@ cim_callback_free (cim_callback cb)
 {
   if (!cb)
     return;
+  check_owner (cb->rt, "a callback");
   if (cb->prev)
     cb->prev->next = cb->next;
   else
@@ -3262,6 +3242,7 @@ call_back (cim_callback cb, const char *fmt, va_list ap)
   sim_callarg args[n ? n : 1];
   sim_callarg result;
   struct sim_pos pos = sim_pos;
+  check_owner (cb->rt, "a callback");
   memset (&result, 0, sizeof result);
   for (size_t k = 0; k < n; k++)
     switch (fmt[k])
@@ -3355,18 +3336,18 @@ cim_call_text (cim_callback cb, const char *fmt, ...)
 
 /* ---- C calling Simula --------------------------------------------------- */
 
-struct sim_handle_s *sim_handles;
-
 sim_handle
 sim_handle_new (sim_object *x)
 {
   struct sim_handle_s *h;
+  sim_check_entered ();
   if (!x)
     return NULL;
   h = malloc (sizeof *h);
   if (!h)
     sim_error ("out of memory");
   h->obj = x;
+  h->rt = sim_rt;
   h->prev = NULL;
   h->next = sim_handles;
   if (sim_handles)
@@ -3378,7 +3359,10 @@ sim_handle_new (sim_object *x)
 sim_object *
 sim_handle_get (sim_handle h)
 {
-  return h ? h->obj : NULL;
+  if (!h)
+    return NULL;
+  check_owner (h->rt, "a handle");
+  return h->obj;
 }
 
 void
@@ -3386,6 +3370,7 @@ sim_handle_free (sim_handle h)
 {
   if (!h)
     return;
+  check_owner (h->rt, "a handle");
   if (h->prev)
     h->prev->next = h->next;
   else
@@ -3406,26 +3391,106 @@ sim_text_cstr_or_null (sim_text t)
 void Simenv__simenv__start (void *env);
 void Simenv__simenv__stop (void *env);
 
-/* Whether the runtime has started, by sim_main or sim_start.  Starting it
-   again would make the collector scan only part of the main stack.  */
-static int running;
+__thread struct sim_runtime *sim_rt;
 
 void
+sim_check_entered (void)
+{
+  if (!sim_rt)
+    sim_error ("no Simula runtime on this thread: call sim_start or sim_runtime_enter first");
+}
+
+static void
+check_owner (const struct sim_runtime *rt, const char *what)
+{
+  sim_check_entered ();
+  if (rt != sim_rt)
+    sim_error ("%s belongs to another Simula runtime than this thread works in", what);
+}
+
+static struct sim_runtime *
+runtime_new (void)
+{
+  struct sim_runtime *rt = calloc (1, sizeof *rt);
+  if (!rt)
+    sim_error ("out of memory");
+  rt->cur = &rt->main_ctx;
+  rt->gc = sim_gc_new ();
+  return rt;
+}
+
+/* Makes this thread work in rt, whose main stack ends at stack_top.  */
+static void
+runtime_bind (struct sim_runtime *rt, void *stack_top)
+{
+  if (sim_rt)
+    sim_error ("this thread already works in a Simula runtime");
+  if (__atomic_exchange_n (&rt->entered, true, __ATOMIC_ACQUIRE))
+    sim_error ("the Simula runtime is already in use by another thread");
+  rt->main_stack_top = stack_top;
+  sim_rt = rt;
+}
+
+void
+sim_runtime_enter_at (struct sim_runtime *rt, void *stack_top)
+{
+  runtime_bind (rt, stack_top);
+}
+
+void
+sim_runtime_leave (void)
+{
+  struct sim_runtime *rt = sim_rt;
+  sim_check_entered ();
+  if (rt->cur != &rt->main_ctx)
+    sim_error ("sim_runtime_leave called from inside a coroutine");
+  sim_rt = NULL;
+  __atomic_store_n (&rt->entered, false, __ATOMIC_RELEASE);
+}
+
+struct sim_runtime *
+sim_runtime_current (void)
+{
+  return sim_rt;
+}
+
+/* Frees the runtime this thread works in, and leaves it.  */
+static void
+runtime_free (void)
+{
+  struct sim_runtime *rt = sim_rt;
+  sim_gc_free (rt->gc);
+  for (int i = 0; i < rt->stack_cache_n; i++)
+    munmap (rt->stack_cache[i], stack_size () + (size_t) sysconf (_SC_PAGESIZE));
+  while (rt->handles)
+    sim_handle_free (rt->handles);
+  while (rt->callbacks)
+    cim_callback_free (rt->callbacks);
+  sim_rt = NULL;
+  free (rt);
+}
+
+struct sim_runtime *
 sim_start_at (int argc, char **argv, void *stack_top)
 {
-  if (running)
-    sim_error ("sim_start called with the runtime already running; only a C main calls it, once");
-  running = 1;
-  sim_main_stack_top = stack_top;
+  struct sim_runtime *rt;
+  if (sim_rt)
+    sim_error ("sim_start called on a thread that already works in a Simula runtime");
   sim_init (argc, argv);
+  rt = runtime_new ();
+  runtime_bind (rt, stack_top);
   Simenv__simenv__start (NULL);
+  return rt;
 }
 
 void
 sim_stop (void)
 {
+  sim_check_entered ();
   Simenv__simenv__stop (NULL);
   fflush (stdout);
+  sim_gc_report ();
+  runtime_free ();
 }
 
 /* ---- Starting up ------------------------------------------------------- */
@@ -3446,9 +3511,9 @@ sim_init (int argc, char **argv)
 int
 sim_main (void (*main_block) (void))
 {
-  running = 1;
-  sim_main_stack_top = __builtin_frame_address (0);
+  runtime_bind (runtime_new (), __builtin_frame_address (0));
   main_block ();
   fflush (stdout);
+  sim_gc_report ();
   return 0;
 }

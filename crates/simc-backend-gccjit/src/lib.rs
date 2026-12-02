@@ -304,6 +304,8 @@ impl<'a> Gen<'a> {
         };
         let pos = mk("sim_pos", &[("source", t(TYPE_CONST_CHAR_PTR)), ("line", u32_)]);
         let sim_pos = gcc_jit_context_new_global(ctx, null_mut(), GLOBAL_IMPORTED, pos.t, cs("sim_pos").as_ptr());
+        // The runtime's sim_pos is thread-local.
+        gcc_jit_lvalue_set_tls_model(sim_pos, TLS_MODEL_GLOBAL_DYNAMIC);
         let mut jp = [gcc_jit_context_new_param(ctx, null_mut(), void_ptr, cs("env").as_ptr())];
         let setjmp =
             gcc_jit_context_new_function(ctx, null_mut(), FUNCTION_IMPORTED, cint, cs("_setjmp").as_ptr(), 1, jp.as_mut_ptr(), 0);
