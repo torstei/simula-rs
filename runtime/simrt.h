@@ -366,15 +366,36 @@ sim_text sim_cstr_text (const char *s);
 
 /* ---- C calling Simula --------------------------------------------------- */
 
-/* What a module's generated header of exports also declares: starting and
-   stopping the runtime from a C program's own main, once, and handles,
-   which keep objects alive for the collector until freed.  */
+/* What a module's generated header of exports also declares: runtimes,
+   and handles, which keep objects alive for the collector until freed.  */
 #ifndef SIMC_API
 #define SIMC_API
 typedef struct sim_handle_s *sim_handle;
-void sim_start_at (int argc, char **argv, void *stack_top);
+typedef struct sim_runtime sim_runtime;
+/* A runtime holds a Simula program's stacks, heap and handles; a process
+   may have several, sharing nothing.  A thread works in one at a time,
+   and calls into Simula only while it does.  sim_start makes a runtime
+   with sysin and sysout, and enters it on this thread, in the C
+   program's own main or in a thread of its own.  The runtime is used
+   by one thread at a time: another thread may take it over after this
+   one has left it, with sim_runtime_enter and sim_runtime_leave around
+   its calls.  Exports, handles and callbacks work only in the runtime
+   that made them.  C code called from a Simula program, and callbacks,
+   need none of this.  */
+sim_runtime *sim_start_at (int argc, char **argv, void *stack_top);
 #define sim_start(argc, argv) \
   sim_start_at ((argc), (argv), __builtin_frame_address (0))
+void sim_runtime_enter_at (sim_runtime *rt, void *stack_top);
+#define sim_runtime_enter(rt) \
+  sim_runtime_enter_at ((rt), __builtin_frame_address (0))
+void sim_runtime_leave (void);
+/* Errors out unless this thread works in a runtime; every export begins
+   with it.  */
+void sim_check_entered (void);
+/* The runtime this thread works in; NULL if none.  */
+sim_runtime *sim_runtime_current (void);
+/* At the end: writes what is left in sysout, frees the runtime and
+   leaves it.  */
 void sim_stop (void);
 void sim_handle_free (sim_handle h);
 #endif
@@ -484,7 +505,7 @@ struct sim_pos
   const char *source;
   uint32_t line;
 };
-extern struct sim_pos sim_pos;
+extern __thread struct sim_pos sim_pos;
 
 _Noreturn void sim_error (const char *fmt, ...);
 void sim_warning (const char *fmt, ...);

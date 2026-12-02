@@ -1,0 +1,5 @@
+thread 0: counter 20, same as thread 0: yes
+thread 1: counter 20, same as thread 0: yes
+thread 2: counter 20, same as thread 0: yes
+thread 3: counter 20, same as thread 0: yes
+shared counter 4

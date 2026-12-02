@@ -201,13 +201,21 @@ Integers, reals, booleans and characters are `long`, `double`, `bool` and
 the caller frees, `NULL` for notext; an object is a `sim_handle`, `NULL` for
 none, which keeps it alive until `sim_handle_free`.  Parameters by name, and
 of other types, cannot be exported.  The program is linked with
-`simc -o prog main.c bank.o`.  Calls must come from the thread that called
-`sim_start`; the Simula code they reach may use coroutines.
+`simc -o prog main.c bank.o`.  The Simula code they reach may use coroutines.
 
-`sim_start` and `sim_stop` are only for a C program with its own `main`, and
-`sim_start` is called once.  C code called from a Simula program, through an
-external C procedure or a callback, is already inside a running program: it
-calls exported functions directly.
+`sim_start` makes a runtime, with its own heap, stacks, sysin and sysout, and
+returns it, entered on the calling thread; `sim_stop` frees it.  A process may
+have several runtimes, on different threads at the same time, which share
+nothing: an object, handle or callback works only in the runtime that made it.
+A thread calls exported functions only while it works in a runtime, and a
+runtime is used by one thread at a time.  Another thread takes it over after
+the first has called `sim_runtime_leave`, by calling `sim_runtime_enter` with
+the runtime `sim_start` returned, and leaves it again when done.
+
+`sim_start` and `sim_stop` are for C code that runs Simula of its own, in
+`main` or in a thread of its own.  C code called from a Simula program, through an
+external C procedure or a callback on the same thread, is already inside a
+running program: it calls exported functions directly.
 
 Besides Simula's standard environment, programs have cim's `Argc` and `Argv`:
 the number of command-line words, the program's name included, and the

@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <pthread.h>
 #include <time.h>
 
 #define CHUNK_BITS 16
@@ -62,17 +63,9 @@ static const uint32_t block_sizes[] = {
 };
 #define NCLASSES (sizeof block_sizes / sizeof block_sizes[0])
 
-static void *free_list[NCLASSES];	/* free blocks, linked through them */
-static chunk *chunks;
-static uintptr_t heap_lo = UINTPTR_MAX, heap_hi;
-
-static size_t allocated;	/* bytes since the last collection */
-static size_t threshold = MIN_THRESHOLD;
-static size_t heap_live;	/* bytes in use after the last collection */
+/* Settings from the environment, read once for the process.  */
 static int stress = -1;		/* collect before every allocation */
 static bool stats;
-static unsigned collections;
-static double gc_seconds;
 
 /* ---- Chunk table ------------------------------------------------------- */
 
@@ -82,8 +75,62 @@ typedef struct
   chunk *c;
 } entry;
 
-static entry *table;
-static size_t table_cap, table_n;
+/* One runtime's heap.  */
+struct gc_state
+{
+  void *free_list[NCLASSES];	/* free blocks, linked through them */
+  chunk *chunks;
+  uintptr_t heap_lo, heap_hi;
+  size_t allocated;		/* bytes since the last collection */
+  size_t threshold;
+  size_t heap_live;		/* bytes in use after the last collection */
+  unsigned collections;
+  double gc_seconds;
+  entry *table;
+  size_t table_cap, table_n;
+  header **mark_stack;
+  size_t mark_n, mark_cap;
+};
+
+static void
+sim_gc_configure (void)
+{
+  const char *s = getenv ("SIMULA_GC_STRESS");
+  stress = s && *s && *s != '0';
+  s = getenv ("SIMULA_GC_STATS");
+  stats = s && *s && *s != '0';
+}
+
+struct gc_state *
+sim_gc_new (void)
+{
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  struct gc_state *g = calloc (1, sizeof *g);
+  if (!g)
+    sim_error ("out of memory");
+  g->heap_lo = UINTPTR_MAX;
+  g->threshold = MIN_THRESHOLD;
+  pthread_once (&once, sim_gc_configure);
+  return g;
+}
+
+#define G (sim_rt->gc)
+#define free_list (G->free_list)
+#define chunks (G->chunks)
+#define heap_lo (G->heap_lo)
+#define heap_hi (G->heap_hi)
+#define allocated (G->allocated)
+#define threshold (G->threshold)
+#define heap_live (G->heap_live)
+#define collections (G->collections)
+#define gc_seconds (G->gc_seconds)
+#define table (G->table)
+#define table_cap (G->table_cap)
+#define table_n (G->table_n)
+#define mark_stack (G->mark_stack)
+#define mark_n (G->mark_n)
+#define mark_cap (G->mark_cap)
+
 
 static size_t
 slot (uintptr_t key)
@@ -244,8 +291,6 @@ find (uintptr_t p, chunk **cp, size_t *ip)
 
 /* ---- Marking ----------------------------------------------------------- */
 
-static header **mark_stack;
-static size_t mark_n, mark_cap;
 
 static void
 mark (const void *p)
@@ -442,23 +487,30 @@ collect (void)
     fprintf (stderr, "[gc %u: %zu KiB in use]\n", collections, heap_live / 1024);
 }
 
-static void
-report_stats (void)
+void
+sim_gc_report (void)
 {
-  fprintf (stderr, "[gc: %u collections in %.3f s]\n", collections, gc_seconds);
+  if (stats && sim_rt && sim_rt->gc)
+    fprintf (stderr, "[gc: %u collections in %.3f s]\n", collections, gc_seconds);
 }
 
-/* ---- Allocation -------------------------------------------------------- */
-
-static void
-configure (void)
+/* Frees the heap of the runtime this thread works in, and the state.  */
+void
+sim_gc_free (struct gc_state *g)
 {
-  const char *s = getenv ("SIMULA_GC_STRESS");
-  stress = s && *s && *s != '0';
-  s = getenv ("SIMULA_GC_STATS");
-  stats = s && *s && *s != '0';
-  if (stats)
-    atexit (report_stats);
+  (void) g;
+  /* Nothing is marked, so the sweep finalizes and releases every block.  */
+  sweep ();
+  while (chunks)
+    {
+      chunk *c = chunks;
+      chunks = c->next;
+      munmap (c, CHUNK);
+    }
+  free (table);
+  free (mark_stack);
+  free (G);
+  G = NULL;
 }
 
 void *
@@ -466,8 +518,6 @@ sim_gc_alloc (size_t size, enum sim_gc_kind kind, const uint32_t *refs)
 {
   size_t need = sizeof (header) + size;
   header *h;
-  if (stress < 0)
-    configure ();
   if (stress || allocated >= threshold)
     collect ();
   if (need < LARGE)
