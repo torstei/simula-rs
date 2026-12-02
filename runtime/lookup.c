@@ -222,8 +222,10 @@ invoke (sim_runtime *rt, const sim_xproc *p, sim_object *self, const sim_value *
 {
   sim_callarg a[n ? n : 1], r;
   struct sim_pos pos = sim_pos;
-  void (*fn) (void) = p->fn;
+  void (*fn) (void) = p ? p->fn : NULL;
   sim_check_owner (rt, "the runtime");
+  if (!p)
+    sim_error ("no such procedure to call");
   if (n != p->nparams)
     sim_error ("%s takes %u parameters, not %u", p->name, (unsigned) p->nparams, n);
   for (uint32_t k = 0; k < p->nparams; k++)
@@ -248,7 +250,10 @@ invoke (sim_runtime *rt, const sim_xproc *p, sim_object *self, const sim_value *
 sim_handle
 sim_create_instance (sim_runtime *rt, const sim_xclass *c, const sim_value *args, unsigned n)
 {
-  sim_value r = invoke (rt, c->ctor, NULL, args, n);
+  sim_value r;
+  if (!c)
+    sim_error ("no such class to make an instance of");
+  r = invoke (rt, c->ctor, NULL, args, n);
   return r.h;
 }
 
@@ -257,6 +262,8 @@ sim_call_method (sim_runtime *rt, sim_handle obj, const sim_xproc *m, const sim_
 {
   sim_object *o;
   sim_check_owner (rt, "the runtime");
+  if (!m)
+    sim_error ("no such method to call");
   o = sim_chk (object_of (obj, m->cls, m->name));
   return invoke (rt, m, o, args, n);
 }
@@ -275,6 +282,8 @@ sim_get_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a)
   sim_object *o;
   char *at;
   sim_check_owner (rt, "the runtime");
+  if (!a)
+    sim_error ("no such attribute to read");
   o = sim_chk (sim_handle_get (obj));
   at = (char *) o + a->offset;
   switch (a->type.kind)
@@ -297,6 +306,8 @@ sim_set_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a, sim_value v)
   char *at;
   char what[256];
   sim_check_owner (rt, "the runtime");
+  if (!a)
+    sim_error ("no such attribute to assign");
   o = sim_chk (sim_handle_get (obj));
   at = (char *) o + a->offset;
   if (a->type.kind > SIM_X_REF)
