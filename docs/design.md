@@ -585,7 +585,25 @@ The generated header is static: C must know at its own compile time what a
 module offers.  A host that learns the names later -- a Perl or Python
 module, a server loading Simula code it was not built with -- needs to find
 classes, procedures and attributes by name, and to call and assign through
-them with values whose types it only learns from the description.
+them with values whose types it only learns from the description.  This makes
+what the runtime already has usable from C, and adds what it does not have:
+`sim_class` stays the identity of a class, `sim_callarg` the way values are
+passed, and handles and the entered runtime work as they do for the static
+functions.  The interface is a C one; nothing in the design depends on the
+runtime's or the compiler's language.
+
+**What is new.**  The runtime knows a class's name, prefix chain, size and
+where its references are.  It does not know the names of attributes,
+procedures, virtuals or parameters, their types, where a value attribute
+lives in the object, or how to call a compiled procedure whose parameter list
+is known only at run time.  C cannot make such a call itself: a compiled
+procedure is a C function with a typed signature, and `sim_text` is passed by
+value.  So the compiler emits, per module, the names, types and offsets, and a
+few small *thunks*, each of which unpacks an array of `sim_callarg` and makes
+the typed call, as the adapters for procedure parameters of external C
+procedures do in the other direction.  A thunk takes the function to call as a
+parameter, so all procedures with the same parameter and result kinds share
+one.
 
 **What is described.**  Every module describes everything at its top level:
 each class and procedure, and each class's variables, procedures and virtual
@@ -604,7 +622,10 @@ read.
 top-level classes and procedures.  The tables are plain data, shared by every
 runtime in the process.  The format is the runtime's own, as `sim_class` is:
 the compiler writes it for the runtime it is linked with, and `version` only
-makes a mismatch an error instead of a misreading.
+makes a mismatch an error instead of a misreading.  `sim_class` itself does
+not change and does not point to the tables, which point to it: a pointer from
+every class descriptor would make every class in use keep all its methods
+linked.
 
 ```c
 enum { SIM_X_VOID, SIM_X_INT, SIM_X_REAL, SIM_X_BOOL, SIM_X_CHAR, SIM_X_TEXT,
@@ -621,15 +642,15 @@ typedef struct sim_xproc {              /* a procedure, constructor or method */
   uint32_t nparams;                     /* a method's object first */
   const sim_xparam *params;
   sim_xtype result;
-  void (*call) (sim_callarg *args, sim_callarg *result);  /* NULL if not callable */
+  void (*fn) (void);                    /* the compiled procedure */
+  void (*thunk) (void (*fn) (void), sim_callarg *args, sim_callarg *result);
+                                        /* NULL if not callable */
 } sim_xproc;
 
 typedef struct { const char *name; uint32_t flags; sim_xtype type; uint32_t offset; } sim_xattr;
 
 typedef struct sim_xclass {
-  const char *name;
-  const sim_class *cls;
-  const struct sim_xclass *prefix;      /* the prefix class's, in any module */
+  const sim_class *cls;                 /* its name and prefix are there */
   const sim_xproc *ctor;                /* NULL if a parameter is not passable */
   uint32_t nmethods; const sim_xproc *methods;   /* declared here, and virtuals */
   uint32_t nattrs;   const sim_xattr *attrs;     /* declared here */
@@ -643,25 +664,24 @@ typedef struct {
 } sim_module;
 ```
 
-The `call` adapters are generated beside the C functions of the static
-interface and share its conversions.  An adapter takes its parameters from an
-array of the `sim_callarg` that `cim_call` fills, extended with a handle,
-and stores its result in the second; it calls the compiled code exactly as
-the static function does, and a virtual still goes through the object's
-class.  An attribute is read and assigned at its `offset` in the object's
-struct, which the module that made the object laid out and described in the
-same compilation, so the two cannot disagree.  Each module's tables are
-placed in sections of their own, so that a linker run with `--gc-sections` can
-drop those of a module nothing names `MODULE__module` in; whether that is
-enough to keep programs that never look anything up from growing is part of
-the size question below.
+An attribute is read and assigned at its `offset` in the object's struct,
+which the module that made the object laid out and described in the same
+compilation, so the two cannot disagree.  A virtual is called through the
+object's class, as the static functions do.  Each module's tables are placed
+in sections of their own, so that a linker run with `--gc-sections` drops
+those of a module nothing names `MODULE__module` in, with their thunks and
+the procedures only they reach; modules are compiled and linked that way.  A
+module that is named keeps all its procedures linked, whether or not a host
+calls them.
 
-**Finding the tables.**  The header simc writes for a
-module declares `bank__module`, and is written for every module, whether or not
-it exports anything; a host linked with the module names it, and one that loaded
-the module with `dlopen` finds it with `dlsym`.  There is no registry, no
+**Finding the tables.**  The header simc writes for a module declares
+`bank__module`, and is written for every module, whether or not it exports
+anything; a host linked with the module names it, and one that loaded the
+module with `dlopen` finds it with `dlsym`.  There is no registry, no
 constructor and no linker section that must be walked: nothing runs before
-`main`, and the same code works with libgccjit.
+`main`, and the same code works with libgccjit.  The environment's tables are
+those of `Simenv` (its prefix in generated names), the library's of its own
+name.
 
 **The C interface**, in `sim-lookup.h`, which `simc --write-headers` writes as
 it does `cim-callback.h`:
@@ -673,6 +693,8 @@ const sim_xproc  *sim_find_method (const sim_xclass *c, const char *name, unsign
 const sim_xattr  *sim_find_attr  (const sim_xclass *c, const char *name, unsigned allow);
 /* allow: SIM_X_HIDDEN, SIM_X_PROTECTED, or both, to find those too; 0 finds
    only what Simula's own rules would let a program outside the class use.  */
+/* The description of the class of an object, from the module it was made by.  */
+const sim_xclass *sim_class_info (const sim_module *m, sim_handle h);
 
 sim_handle sim_x_new  (const sim_xclass *c, const char *fmt, ...);
 void       sim_x_call (const sim_xproc *p, sim_handle self, const char *fmt, ...);
@@ -689,25 +711,26 @@ new handle, both the caller's to free, as in the static interface.  A text
 attribute is read as a new C string and assigned by reference to a new text
 made from the C string (`:-`); C has no text of its own to copy into.
 
-Attributes and methods are found in the class's own table and then through
-`prefix`; a method found in a prefix is bound at the level that declares it, as
-a Simula expression qualified by that class would, and a virtual is bound by
-the object's class.  A handle given where a class is expected must hold an
-object of it (`sim_in`).  All calls need an entered runtime and handles of that
-runtime, as the static functions do; the descriptors themselves belong to no
-runtime.
+Attributes and methods are found in the class's own table and then through the
+prefix, which `cls` gives; a method found in a prefix is bound at the level
+that declares it, as a Simula expression qualified by that class would, and a
+virtual is bound by the object's class.  A handle given where a class is
+expected must hold an object of it (`sim_in`).  All calls need an entered
+runtime and handles of that runtime, as the static functions do; the
+descriptors themselves belong to no runtime.
 
 **Not included**: classes and procedures declared inside others (they have no
 name outside), module-level variables, and declaring new classes at run time.
 Arrays are found but not passed; making and filling them from C, with a function
 that creates a Simula array of a given type and bounds, is for later.
 
-**Open**:
-- *Size*: names and adapters for everything make every module larger, the
-  environment's included.  To be measured; an option to leave the descriptors
-  out is the way out if it matters.
-- *Compiler options*: whether describing is the default is decided by that
-  measurement.
+**Size** was measured with a prototype that wrote the tables and a thunk per
+procedure for every module, the environment's included.  Linked without
+sections the tables cost a hello-world program 45% (100.6 to 145.7 KB
+stripped), and a module's object file 14 to 51%; linked as above, programs that
+name no module's tables are byte for byte the same size as without them, and
+the same flags shrink hello world to 31 KB.  Naming a module's tables keeps
+it whole: 28.7 KB more for the settools module.
 
 ## Backends
 
