@@ -88,6 +88,81 @@ procedure or from inside an object becomes an *unwind point* (`setjmp` on
 block entry, `longjmp` on the jump), as exceptions are usually implemented.  A
 jump out of a detached object terminates it, as the language defines.
 
+### Virtual labels and switches
+
+A virtual part may specify labels and switches as well as procedures
+(Standard 5.5.3; Common Base Language 2.2.3).  They use the same machinery
+as virtual procedures: a slot in the class's vtable, bound to the innermost
+matching attribute of the object's class.  A switch match is its switch
+function, which takes the subscript.  A label match is a small function that
+returns the label's value in the object.  A name that denotes a match, or
+the virtual itself, is a `VirtualCall` returning a label, so a `goto` to it
+always unwinds.  A virtual label or switch cannot be accessed remotely.  A
+virtual switch, or a switch matching one, can be passed as a switch
+parameter: the closure binds the slot of the object, as for a virtual
+procedure, so the callee reaches the match of the object's class.
+
+The bodies of the prefix levels of an object are one block.  The Common Base
+Language defines the concatenated body as the prefix's initial part, then the
+main part, then the prefix's final part, and a `goto` leads to "the label in
+the operating block instance" (9.2.4).  So a `goto` from the body of a level
+may reach a label of a later level, whose body has not started, and then
+continues from that label to the end of that level's body, and after that
+with what follows `inner` in the earlier levels.  The levels are separate
+functions here, nested through `inner`, so the jump takes more than a
+`longjmp`:
+
+- A label value is the object, as for any class body, and a code made of the
+  label's index and the prefix level of its body.  Index 0 is the *inner
+  point* of the body, where it runs the next level's body; labels start at
+  1.  Each unwind record carries the level as well as the frame, because
+  all levels of an object share the frame.
+- `sim_goto` looks for the record of that frame and level.  Without one, it
+  looks for the innermost record of the frame: if its level is lower than the
+  label's, it records the label as the *entry* of the object and unwinds to
+  that record at index 0, the inner point.
+- Each body of a class that has an unwind point calls `sim_enter` at its
+  start.  While an entry is pending for the object, a body at a lower
+  level skips to its inner point, and the body at the entry's level
+  continues at the label.  Every level before one with labels has an unwind
+  point, so there is a record at the innermost running level to unwind to.
+- A `goto` to a label of an earlier level, which is running, unwinds to it
+  as usual; reaching its end again runs the later levels' bodies again from
+  their start, as the one block would.
+
+A prefixed block is an anonymous subclass, and its labels and switches
+match the virtuals of its prefix in the same way.
+
+Three sources agree on the shape of a label value.  The Portable Simula
+runtime's label has the block, a prefix level and the label's index within its
+block (`RTS_LABEL`: `_SL`, `_PRFX`, `index`).  The original UNIVAC 1100
+Simula is reported to have handled virtual procedures, labels and switches
+uniformly through a virtual vector, as here; its implementation was not found.  The S-PORT sources
+(github.com/portablesimula/S-PORT) have the same shape: a virtual vector
+whose entries hold a procedure, a label address or a switch descriptor
+(`virdes`), bound by `mkVlab`, `mkVpro` and `mkVswt`, and a label value
+that is a block and a program address, so that a jump to a label of a later
+prefix level continues there.  Its front end also passes a virtual switch as
+a parameter.  Its own test of virtual switches, simtst54, did not compile
+there ("switch element requiring thunk is not implemented").
+
+**Switch subscripts outside the list.**  The Standard says "A value outside
+this range causes a run time error" (designational expressions, chapter 3 of
+the 1986 text), and so do cim, simc and the S-PORT runtime (`ENO_SWT_1`).  The Common Base Language does not say
+and leaves switches to ALGOL 60, which, to the best of our knowledge, makes
+such a `goto` a dummy statement.  TestBatch's simtst54, dated before the
+Standard, relies on the dummy statement in three places, so it cannot pass
+under the Standard's rule and is marked `fail` in `tests/testbatch/status`.
+Its other parts, jumps into later levels and virtual switches and labels
+at every level, are covered by `tests/programs/virtual-labels*.sim`, whose
+expected output is cim's.
+
+**Protection.**  A label or switch in a class body is a label or switch
+attribute (5.6), and the protection part is within its scope, so `hidden` and
+`protected` can name it.  Nothing in the Standard says that a match of a
+virtual is protected as the virtual is; simc does so for procedures, labels
+and switches alike.
+
 ### Classes as structs
 
 Prefix fields come first.  A class descriptor holds the virtual procedure
@@ -276,7 +351,7 @@ What lowering decides, so neither backend has to:
   such a closure gets an adapter the other way.
 - **`inner` and prefixed blocks**: `New` calls the first level's body; each
   level calls `Inner` where the source has `inner`, or at its end.
-- **Virtual procedures**: `CallVirtual` with a slot number.
+- **Virtual procedures, labels and switches**: `CallVirtual` with a slot number.
 - **Non-local jumps**: a jump to a label of the same function stays `Jump`,
   popping the unwind records of blocks it leaves.  A block activation whose
   labels are reached from other functions -- inner procedures, class bodies,
@@ -412,12 +487,13 @@ typedef struct { void (*fn) (void); void *env; } sim_name;  /* T fn (env, op, T)
 
 /* ---- Non-local jumps -------------------------------------------------- */
 
-typedef struct { void *frame; int index; } sim_label;
-typedef struct sim_unwind sim_unwind;     /* frame, jmp_buf, previous */
-void sim_unwind_push (sim_unwind *u, void *frame);
+typedef struct { void *frame; int index; } sim_label;  /* index: level << 16 | label */
+typedef struct sim_unwind sim_unwind;     /* frame, level, jmp_buf, previous */
+void sim_unwind_push (sim_unwind *u, void *frame, int level);
 void sim_unwind_pop (sim_unwind *u);
-_Noreturn void sim_goto (sim_label l);    /* longjmp to l.frame's record */
+_Noreturn void sim_goto (sim_label l);    /* longjmp to the record of l's frame and level */
 int sim_label_index (void);               /* after the longjmp: which label */
+int sim_enter (void *obj, int level);     /* at a class body's start: 0, or 1 + label to enter */
 
 /* ---- Memory ---------------------------------------------------------- */
 

@@ -1,0 +1,45 @@
+begin
+   class A(k); integer k;
+      virtual: label L, M; switch S;
+   begin
+      switch S := L, M;
+      outtext("A1 ");
+      if k = 1 then goto L;
+      if k = 2 then goto S(2);
+      if k = 3 then goto M;
+      outtext("A-mid ");
+      L: outtext("A.L ");
+      inner;
+      outtext("A-after ");
+      M: outtext("A.M ");
+   end;
+   A class B(j); integer j;
+   begin
+      switch S := X, Y;
+      outtext("B1 ");
+      X: outtext("B.X ");
+      Y: outtext("B.Y ");
+      inner;
+      outtext("B-after ");
+   end;
+   B class C(i); integer i;
+   begin
+      outtext("C1 ");
+      L: outtext("C.L ");
+      M: outtext("C.M ");
+      if i = 9 then goto L;
+   end;
+   ref(A) ra; integer n;
+   for n := 0, 1, 2, 3 do begin
+      outtext("[A"); outint(n,0); outtext("] ");
+      ra :- new A(n); outimage;
+   end;
+   for n := 0, 1, 2, 3 do begin
+      outtext("[B"); outint(n,0); outtext("] ");
+      ra :- new B(n, 0); outimage;
+   end;
+   for n := 0, 1, 2, 3 do begin
+      outtext("[C"); outint(n,0); outtext("] ");
+      ra :- new C(n, 0, 0); outimage;
+   end;
+end

@@ -1,0 +1,12 @@
+[A0] A1 A-mid A.L A-after A.M
+[A1] A1 A.L A-after A.M
+[A2] A1 A.M
+[A3] A1 A.M
+[B0] A1 A-mid A.L B1 B.X B.Y B-after A-after A.M
+[B1] A1 A.L B1 B.X B.Y B-after A-after A.M
+[B2] A1 B.Y B-after A-after A.M
+[B3] A1 A.M
+[C0] A1 A-mid A.L B1 B.X B.Y C1 C.L C.M B-after A-after A.M
+[C1] A1 C.L C.M B-after A-after A.M
+[C2] A1 B.Y C1 C.L C.M B-after A-after A.M
+[C3] A1 C.M B-after A-after A.M

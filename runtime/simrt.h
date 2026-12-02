@@ -300,7 +300,11 @@ void *sim_block_system (void *x);
 /* ---- Labels and non-local jumps ------------------------------------- */
 
 /* A label value: the frame (or object) of the activation of the label's
-   block, and the label's index among those reached by unwinding.  */
+   block, and the label's code.  The low 16 bits of the code are the label's
+   index among those reached by unwinding, from 1: index 0 is the point at
+   which a class body runs the body of the next prefix level.  The bits above
+   are the prefix level of the class body whose label it is, 0 for a label
+   of any other block.  */
 typedef struct
 {
   void *frame;
@@ -313,15 +317,22 @@ typedef struct sim_unwind
 {
   struct sim_unwind *prev;
   void *frame;
+  int level;			/* the prefix level of a class body, else 0 */
   jmp_buf jb;
 } sim_unwind;
 
-void sim_unwind_push (sim_unwind *u, void *frame);
+void sim_unwind_push (sim_unwind *u, void *frame, int level);
 void sim_unwind_pop (sim_unwind *u);
 /* Unwinds to the activation of the label and longjmps to its unwind
-   point, which then reads the label with sim_label_index.  */
+   point, which then reads the label with sim_label_index.  The bodies of
+   the prefix levels of an object are one block: a label of a level not yet
+   running is reached by unwinding to the innermost running level and
+   running the bodies of the levels in between from their inner points.  */
 _Noreturn void sim_goto (sim_label l);
 int sim_label_index (void);
+/* At the start of a class body of the given level: 0 to run it, else 1 plus
+   the index of the label to continue at, 1 for the inner point.  */
+int sim_enter (void *obj, int level);
 /* The zero-based element of a switch of n elements, checked.  */
 sim_int sim_switch_index (sim_int i, sim_int n);
 

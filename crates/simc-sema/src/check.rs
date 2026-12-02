@@ -341,7 +341,7 @@ impl Checker<'_> {
                 ast::DeclKind::Switch { name, targets } => {
                     let id = self.hir.switches.len();
                     let c_name = self.global_name(scope, &name.name);
-                    self.hir.switches.push(Switch { name: name.name.clone(), c_name, scope, elems: Vec::new(), span: d.span });
+                    self.hir.switches.push(Switch { name: name.name.clone(), c_name, scope, virt: None, elems: Vec::new(), span: d.span });
                     self.bind(scope, name, Binding::Switch(id));
                     work.switches.push((id, targets));
                 }
@@ -404,21 +404,37 @@ impl Checker<'_> {
                     });
                     self.bind(scope, &cd.name, Binding::Class(id));
                     for vs in &cd.virtuals {
-                        if !matches!(vs.spec, ParamSpec::Proc(..)) {
-                            self.error(vs.name.span, "virtual labels and switches are not supported yet");
-                            continue;
-                        }
+                        let kind = match vs.spec {
+                            ParamSpec::Proc(..) => VirtKind::Proc,
+                            ParamSpec::Label => VirtKind::Label,
+                            ParamSpec::Switch => VirtKind::Switch,
+                            _ => {
+                                self.error(vs.name.span, "only procedures, labels and switches can be virtual");
+                                continue;
+                            }
+                        };
                         if self.hir.classes[id].virtuals.iter().any(|&v| self.hir.virtuals[v].name == vs.name.name) {
                             self.error(vs.name.span, format!("'{}' is specified virtual twice", vs.name.name));
                             continue;
                         }
                         let v = self.hir.virtuals.len();
+                        let (params, result) = match kind {
+                            VirtKind::Proc => (Vec::new(), Ty::Void),
+                            VirtKind::Label => (Vec::new(), Ty::Label),
+                            VirtKind::Switch => {
+                                // The subscript belongs to no unit's storage, as a specification's parameters.
+                                let iv = self.new_var(0, &vs.name, VarKind::Param(ParamMode::Value), false);
+                                self.hir.vars[iv].ty = Ty::Int;
+                                (vec![iv], Ty::Label)
+                            }
+                        };
                         self.hir.virtuals.push(Virtual {
                             name: vs.name.name.clone(),
+                            kind,
                             class: id,
                             slot: 0,
-                            params: Vec::new(),
-                            result: Ty::Void,
+                            params,
+                            result,
                             span: vs.name.span,
                         });
                         self.hir.classes[id].virtuals.push(v);
@@ -674,7 +690,7 @@ impl Checker<'_> {
         }
         for id in labels {
             let l = self.hir.labels.len();
-            self.hir.labels.push(Label { name: id.name.clone(), scope, span: id.span });
+            self.hir.labels.push(Label { name: id.name.clone(), scope, virt: None, span: id.span });
             self.bind(scope, id, Binding::Label(l));
         }
     }
@@ -765,9 +781,15 @@ impl Checker<'_> {
             }
         }
         for &(v, vs) in &work.virtuals {
+            if self.hir.virtuals[v].kind != VirtKind::Proc {
+                continue;
+            }
             if let Err(d) = self.virtual_spec(v, vs) {
                 self.diags.push(d);
             }
+        }
+        for (id, _, _) in &work.classes {
+            self.match_virtual_attrs(*id);
         }
         for &(id, p) in &work.procs {
             let r = if self.hir.procs[id].external.is_some() { self.external_c(id, p) } else { self.match_virtual(id, p) };
@@ -819,7 +841,10 @@ impl Checker<'_> {
                 || c.hir.classes[k].virtuals.iter().any(|&v| c.hir.virtuals[v].name == n)
         };
         let matches_virtual = |c: &Self, k: ClassId, n: &str| {
-            matches!(c.hir.scopes[c.hir.classes[k].scope].names.get(n), Some(Binding::Proc(_)))
+            matches!(
+                c.hir.scopes[c.hir.classes[k].scope].names.get(n),
+                Some(Binding::Proc(_) | Binding::Label(_) | Binding::Switch(_))
+            )
                 && c.hir.chain(k).iter().any(|&p| c.hir.classes[p].virtuals.iter().any(|&v| c.hir.virtuals[v].name == n))
         };
         // Own attributes first, so that hiding a prefix's finds them.
@@ -883,6 +908,8 @@ impl Checker<'_> {
     fn protection_level(&self, k: ClassId, b: Binding) -> ClassId {
         match b {
             Binding::Proc(p) => self.hir.procs[p].virt.map_or(k, |v| self.hir.virtuals[v].class),
+            Binding::Label(l) => self.hir.labels[l].virt.map_or(k, |v| self.hir.virtuals[v].class),
+            Binding::Switch(s) => self.hir.switches[s].virt.map_or(k, |v| self.hir.virtuals[v].class),
             _ => k,
         }
     }
@@ -1012,6 +1039,9 @@ impl Checker<'_> {
         }) else {
             return Ok(());
         };
+        if self.hir.virtuals[v].kind != VirtKind::Proc {
+            return err(p.name.span, format!("'{}' is not of the kind of its virtual specification", p.name.name));
+        }
         self.hir.procs[id].virt = Some(v);
         let (virt, proc_) = (&self.hir.virtuals[v], &self.hir.procs[id]);
         if proc_.result != virt.result {
@@ -1027,6 +1057,48 @@ impl Checker<'_> {
             return err(p.name.span, format!("the parameters of '{}' do not match its virtual specification", proc_.name));
         }
         Ok(())
+    }
+
+    /// The virtual of the prefix chain of `c` that attribute `name` of `c`
+    /// matches: the outermost not hidden from `c`.
+    fn matched_virtual(&self, c: ClassId, name: &str) -> Option<VirtId> {
+        self.hir.chain(c).iter().rev().find_map(|&k| {
+            let v = self.hir.classes[k].virtuals.iter().copied().find(|&v| self.hir.virtuals[v].name == name)?;
+            self.hider(name, k, c).is_none().then_some(v)
+        })
+    }
+
+    /// Binds the labels and switches declared in class `c` to the virtual
+    /// labels and switches they match.
+    fn match_virtual_attrs(&mut self, c: ClassId) {
+        let scope = self.hir.classes[c].scope;
+        let mut attrs: Vec<(String, Binding)> = self.hir.scopes[scope]
+            .names
+            .iter()
+            .filter(|(_, b)| matches!(b, Binding::Label(_) | Binding::Switch(_)))
+            .map(|(n, b)| (n.clone(), *b))
+            .collect();
+        attrs.sort_by_key(|(n, _)| n.clone());
+        for (name, b) in attrs {
+            let Some(v) = self.matched_virtual(c, &name) else {
+                continue;
+            };
+            let want = if matches!(b, Binding::Label(_)) { VirtKind::Label } else { VirtKind::Switch };
+            let span = match b {
+                Binding::Label(l) => self.hir.labels[l].span,
+                Binding::Switch(s) => self.hir.switches[s].span,
+                _ => unreachable!(),
+            };
+            if self.hir.virtuals[v].kind != want {
+                self.error(span, format!("'{}' is not of the kind of its virtual specification", name));
+                continue;
+            }
+            match b {
+                Binding::Label(l) => self.hir.labels[l].virt = Some(v),
+                Binding::Switch(s) => self.hir.switches[s].virt = Some(v),
+                _ => unreachable!(),
+            }
+        }
     }
 
     fn type_spec(&self, scope: ScopeId, ts: &TypeSpec) -> CResult<Ty> {
@@ -1214,12 +1286,25 @@ impl Checker<'_> {
         let want_switch = sig.is_some_and(|s| self.hir.sigs[s].switch);
         let is_switch = match b {
             Binding::Switch(_) => true,
+            Binding::Virtual(v) => self.hir.virtuals[v].kind == VirtKind::Switch,
             Binding::Var(var) => matches!(self.hir.vars[var].ty, Ty::Proc(s) if self.hir.sigs[s].switch),
             _ => false,
         };
         if is_switch != want_switch {
             let what = if want_switch { "switch" } else { "procedure" };
             return err(id.span, format!("'{}' is not a {}", id.name, what));
+        }
+        if let Binding::Virtual(virt) = b {
+            if self.hir.virtuals[virt].kind == VirtKind::Switch {
+                let actual = ProcActual::Virtual { virt, via };
+                return Ok(Self::mk(ExprKind::ProcValue { actual, adapt: false, obj }, Ty::Proc(sig.unwrap()), e.span));
+            }
+        }
+        if let Binding::Switch(switch) = b {
+            if let Some(virt) = self.hir.switches[switch].virt {
+                let actual = ProcActual::Virtual { virt, via };
+                return Ok(Self::mk(ExprKind::ProcValue { actual, adapt: false, obj: None }, Ty::Proc(sig.unwrap()), e.span));
+            }
         }
         if let Binding::Switch(switch) = b {
             if self.hir.switches[switch].scope != found {
@@ -1399,6 +1484,9 @@ impl Checker<'_> {
             Binding::Virtual(virt) => {
                 let params = self.hir.virtuals[virt].params.clone();
                 let name = self.hir.virtuals[virt].name.clone();
+                if obj.is_some() && self.hir.virtuals[virt].kind != VirtKind::Proc {
+                    return err(span, format!("'{}' cannot be accessed remotely", name));
+                }
                 let args = self.args(scope, &params, args, span, &name)?;
                 (ExprKind::VirtualCall { virt, obj, via, args }, self.hir.virtuals[virt].result)
             }
@@ -1584,6 +1672,7 @@ impl Checker<'_> {
         self.declare(cscope, &b.decls, &mut work);
         self.hir.classes[id].attrs = (n_before..self.hir.vars.len()).filter(|&v| self.hir.vars[v].scope == cscope).collect();
         self.resolve(work.var_types.as_slice(), &work);
+        self.match_virtual_attrs(id);
         self.check_bodies(&work);
         let mut body = self.take_const_inits(cscope);
         for st in &b.stmts {
@@ -2157,7 +2246,7 @@ impl Checker<'_> {
         };
         match b {
             Some(Binding::Proc(p)) => self.hir.procs[p].external.is_none(),
-            Some(Binding::Virtual(_)) => true,
+            Some(Binding::Virtual(v)) => self.hir.virtuals[v].kind == VirtKind::Proc,
             Some(Binding::Var(v)) => matches!(self.hir.vars[v].ty, Ty::Proc(s) if !self.hir.sigs[s].switch),
             _ => false,
         }
@@ -2207,6 +2296,14 @@ impl Checker<'_> {
             Binding::Proc(_) | Binding::Virtual(_) => self.call(scope, b, None, via, args, span),
             Binding::Builtin(f) => self.builtin(scope, f, None, args, span, &id.name),
             Binding::Class(_) => err(id.span, format!("'{}' is a class; use 'new {}'", id.name, id.name)),
+            Binding::Label(l) if self.hir.labels[l].virt.is_some() => {
+                let virt = self.hir.labels[l].virt.unwrap();
+                self.call(scope, Binding::Virtual(virt), None, via, args, span)
+            }
+            Binding::Switch(sw) if self.hir.switches[sw].virt.is_some() => {
+                let virt = self.hir.switches[sw].virt.unwrap();
+                self.call(scope, Binding::Virtual(virt), None, via, args, span)
+            }
             Binding::Label(l) => {
                 if self.hir.labels[l].scope != found {
                     return err(id.span, "labels of a prefix's body are not supported yet");
