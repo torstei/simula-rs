@@ -780,6 +780,19 @@ runtime; the handles, and the objects behind them, do.
 
 Names are found without regard to case, as in Simula.
 
+**Argument lists and results.**  A `sim_value` is a C struct, which a caller such
+as Simula through an external C procedure cannot build, and a text in a result is
+a string the caller must free.  `sim_arglist` and `sim_result` are opaque,
+owned by the caller and independent of any runtime: values are added to a list
+with `sim_arglist_int`, `_real`, `_bool`, `_char`, `_text` (copied) and `_ref`,
+and read from a result with the accessors of the kind the call returns, reading
+another kind being an error.  `sim_create_instance_with`, `sim_call_method_with`,
+`sim_call_proc_with`, `sim_get_attr_with` and `sim_set_attr_with` take and fill
+them, so nothing needs to be staged between calls, and a host that keeps its
+runtime on a thread of its own builds and reads them on its own thread and
+hands only pointers over.  A text in a result belongs to it until it is filled
+in again; a handle in it is the caller's to free in the runtime, once.
+
 **Not included**: classes and procedures declared inside others (they have no
 name outside), module-level variables, and declaring new classes at run time.
 Arrays are found but not passed; making and filling them from C, with a function

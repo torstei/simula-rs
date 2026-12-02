@@ -69,6 +69,47 @@ main (int argc, char **argv)
   printf ("sum: %u parameter, kind %d, thunk %s\n", (unsigned) sum->nparams, sum->params[0].type.kind,
 	  sum->thunk ? "yes" : "no");
 
+  /* The same through an argument list and a result, which are reused.  */
+  sim_arglist *al = sim_arglist_new ();
+  sim_result *res = sim_result_new ();
+  printf ("empty result kind %u\n", sim_result_kind (res));
+  sim_arglist_int (al, 8);
+  sim_call_proc_with (rt, twice, al, res);
+  printf ("twice(8) = %ld, kind %u\n", (long) sim_result_int (res), sim_result_kind (res));
+  sim_arglist_clear (al);
+  sim_arglist_text (al, "list");
+  sim_call_proc_with (rt, sim_find_proc (rt, "greet"), al, res);
+  printf ("%s\n", sim_result_text (res));
+  sim_arglist_clear (al);
+  sim_arglist_text (al, "Pip");
+  sim_arglist_int (al, 2);
+  sim_arglist_int (al, 1);
+  sim_handle pip = sim_create_instance_with (rt, dog, al);
+  sim_arglist_clear (al);
+  sim_call_method_with (rt, pip, sim_find_method (rt, dog, "describe", 0), al, res);
+  printf ("%s\n", sim_result_text (res));
+  sim_arglist_text (al, "Bit");
+  sim_call_method_with (rt, pip, sim_find_method (rt, dog, "rename", 0), al, res);
+  printf ("rename result kind %u\n", sim_result_kind (res));
+  sim_arglist_clear (al);
+  sim_arglist_ref (al, tom);
+  sim_call_method_with (rt, pip, sim_find_method (rt, dog, "befriend", 0), al, res);
+  sim_arglist_clear (al);
+  sim_call_method_with (rt, pip, sim_find_method (rt, dog, "bestfriend", 0), al, res);
+  sim_handle pal = sim_result_ref (res);
+  sim_call_method_with (rt, pal, sim_find_method (rt, animal, "describe", 0), al, res);
+  printf ("best friend: %s\n", sim_result_text (res));
+  sim_handle_free (pal);
+  sim_arglist_real (al, 12.25);
+  sim_set_attr_with (rt, pip, w, al);
+  sim_get_attr_with (rt, pip, w, res);
+  printf ("weight %.2f\n", sim_result_real (res));
+  sim_arglist_clear (al);
+  printf ("arguments held: %u\n", sim_arglist_count (al));
+  sim_arglist_free (al);
+  sim_result_free (res);
+  sim_handle_free (pip);
+
   sim_handle_free (rex);
   sim_handle_free (tom);
   sim_stop ();

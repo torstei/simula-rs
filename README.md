@@ -254,7 +254,19 @@ Names are found without regard to case.  Arguments are checked against the
 description, and a mismatch is an error naming the procedure and the parameter.
 Integers, reals, booleans, characters, texts and objects can be passed; other
 types are described but cannot be passed yet.  Attributes that a class's heading
-protects or hides are found only if the host allows it.  Programs are linked
+protects or hides are found only if the host allows it.
+
+Code that cannot build a `sim_value`, such as Simula calling through an external
+C procedure, passes its arguments in a `sim_arglist` and reads the answer from a
+`sim_result`, each made, filled, read and freed with plain functions
+(`sim_arglist_int`, `sim_arglist_text`, `sim_result_int`, `sim_result_text`, ...).
+They belong to the caller and need no runtime, so they can be handled on any
+thread; `sim_call_method_with` and its relatives take and fill them.  A text put
+in a list is copied, and a text in a result belongs to it until the result is
+used again.  `tests/modules/embedded-simula` is a Simula class that owns another
+Simula runtime on a thread of its own through these.
+
+Programs are linked
 with `--gc-sections`, and modules compiled with a section for each function, so
 the descriptions of a module the host does not add are not in the program.
 
