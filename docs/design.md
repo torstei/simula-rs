@@ -656,11 +656,13 @@ enum { SIM_X_HIDDEN = 1, SIM_X_PROTECTED = 2 };
 typedef struct sim_xproc {              /* a procedure, constructor or method */
   const char *name;                     /* "square"; "new" for a constructor */
   uint32_t flags;
-  uint32_t nparams;                     /* a method's object first */
+  uint32_t nparams;                     /* a method's object is not among them */
   const sim_xparam *params;
   sim_xtype result;
-  void (*fn) (void);                    /* the compiled procedure */
-  void (*thunk) (void (*fn) (void), sim_callarg *args, sim_callarg *result);
+  const sim_class *cls;                 /* of a method: where it is declared */
+  void (*fn) (void);                    /* the compiled procedure; NULL for a virtual */
+  int32_t slot;                         /* of a virtual procedure; -1 otherwise */
+  void (*thunk) (void (*fn) (void), void *self, sim_callarg *args, sim_callarg *result);
                                         /* NULL if not callable */
 } sim_xproc;
 
@@ -693,8 +695,9 @@ calls them.
 
 **Modules a runtime knows.**  A runtime has the modules its host has added to
 it, and finds classes and procedures among them; it starts with none, so that
-the environment's and the library's tables are linked only when a host adds
-`Simenv__module` or the library's.  The host names the `MODULE__module` that the
+the environment's tables are linked only when a host adds `Simenv__module`.
+The system classes SIMSET and SIMULATION are declared in each program's
+outermost block, not at the top level of a module, and are not described.  The host names the `MODULE__module` that the
 header simc writes for a module declares (written for every module, whether or
 not it exports anything), or one it found with `dlsym` in a library it loaded.  Adding is cheap and per runtime, so two
 runtimes in a process may know different modules.  There is no registry, no
@@ -765,6 +768,8 @@ prefix, which `cls` gives; a method found in a prefix is bound at the level that
 declares it, as a Simula expression qualified by that class would, and a virtual
 is bound by the object's class.  The descriptors themselves belong to no
 runtime; the handles, and the objects behind them, do.
+
+Names are found without regard to case, as in Simula.
 
 **Not included**: classes and procedures declared inside others (they have no
 name outside), module-level variables, and declaring new classes at run time.

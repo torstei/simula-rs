@@ -141,6 +141,7 @@ fn probe(cc: &str, runtime: &Path, out: &Path) -> String {
         ("OBJECT_SIZE", "sizeof (sim_object)"),
         ("OBJECT_ALIGN", "_Alignof (sim_object)"),
         ("OBJECT_OUTER", "offsetof (sim_object, outer)"),
+        ("CALLARG_SIZE", "sizeof (sim_callarg)"),
         ("TEXT_SIZE", "sizeof (sim_text)"),
         ("TEXT_ALIGN", "_Alignof (sim_text)"),
         ("TEXT_OBJ", "offsetof (sim_text, obj)"),

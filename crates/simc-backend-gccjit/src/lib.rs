@@ -79,6 +79,10 @@ pub fn compile(m: &Module, opts: &Options, object: &Path) -> Result<(), String> 
         gcc_jit_context_set_bool_allow_unreachable_blocks(ctx, 1);
         // Objects link into position-independent executables.
         gcc_jit_context_add_command_line_option(ctx, cs("-fPIC").as_ptr());
+        // A section for each function and datum, so that the linker drops
+        // what nothing reaches: the descriptions of modules no host adds.
+        gcc_jit_context_add_command_line_option(ctx, cs("-ffunction-sections").as_ptr());
+        gcc_jit_context_add_command_line_option(ctx, cs("-fdata-sections").as_ptr());
         let mut g = Gen::new(ctx, m);
         g.module();
         let path = cs(&object.to_string_lossy());
@@ -165,6 +169,17 @@ fn layout(fields: &[(u64, u64)]) -> Layout {
 struct RtStruct {
     t: *mut gcc_jit_type,
     fields: Vec<*mut gcc_jit_field>,
+}
+
+/// The struct types of the description tables, as simrt's sim-lookup.h
+/// declares them.
+struct Xs {
+    ty: RtStruct,
+    param: RtStruct,
+    proc: RtStruct,
+    attr: RtStruct,
+    class: RtStruct,
+    module: RtStruct,
 }
 
 struct Types {
@@ -538,6 +553,7 @@ impl<'a> Gen<'a> {
             }
         }
         self.define_descriptors();
+        self.describe();
         self.exports();
         if let Some(main) = m.main {
             self.main(main);
@@ -774,6 +790,273 @@ impl<'a> Gen<'a> {
             );
             gcc_jit_global_set_initializer_rvalue(self.class_descs[i], init);
         }
+    }
+
+
+    // ---- Descriptions for lookup by name ---------------------------------
+
+    unsafe fn mk_struct(&self, name: &str, fields: &[(&str, *mut gcc_jit_type)]) -> RtStruct {
+        let mut fs: Vec<*mut gcc_jit_field> =
+            fields.iter().map(|(n, ft)| gcc_jit_context_new_field(self.ctx, null_mut(), *ft, cs(n).as_ptr())).collect();
+        let s = gcc_jit_context_new_struct_type(self.ctx, null_mut(), cs(name).as_ptr(), fs.len() as c_int, fs.as_mut_ptr());
+        RtStruct { t: gcc_jit_struct_as_type(s), fields: fs }
+    }
+
+    /// A constant array of `items`, as a pointer to its first element; null
+    /// if there are none.
+    unsafe fn const_array(&self, name: &str, elem: *mut gcc_jit_type, mut items: Vec<*mut gcc_jit_rvalue>) -> *mut gcc_jit_rvalue {
+        if items.is_empty() {
+            return self.null();
+        }
+        let t = gcc_jit_context_new_array_type(self.ctx, null_mut(), elem, items.len() as c_int);
+        let g = self.global(GLOBAL_INTERNAL, t, name);
+        let init = gcc_jit_context_new_array_constructor(self.ctx, null_mut(), t, items.len(), items.as_mut_ptr());
+        gcc_jit_global_set_initializer_rvalue(g, init);
+        self.cast(self.addr(g), self.ty.void_ptr)
+    }
+
+    unsafe fn str_lit(&self, s: &str) -> *mut gcc_jit_rvalue {
+        gcc_jit_context_new_string_literal(self.ctx, cs(s).as_ptr())
+    }
+
+    /// A `sim_xtype`, with what it points to defined first.
+    unsafe fn xtype(&mut self, x: &Xs, t: &DescTy, hint: &str) -> *mut gcc_jit_rvalue {
+        let m = self.m;
+        let (kind, dims, cls, elem, sig) = match t {
+            DescTy::Void => (0, 0, self.null(), self.null(), self.null()),
+            DescTy::Int => (1, 0, self.null(), self.null(), self.null()),
+            DescTy::Real => (2, 0, self.null(), self.null(), self.null()),
+            DescTy::Bool => (3, 0, self.null(), self.null(), self.null()),
+            DescTy::Char => (4, 0, self.null(), self.null(), self.null()),
+            DescTy::Text => (5, 0, self.null(), self.null(), self.null()),
+            DescTy::Ref(None) => (6, 0, self.null(), self.null(), self.null()),
+            DescTy::Ref(Some(c)) => (6, 0, self.cast(self.addr(self.class_descs[*c]), self.ty.void_ptr), self.null(), self.null()),
+            DescTy::Array { elem, dims } => {
+                let e = self.xtype(x, elem, &format!("{}e", hint));
+                let g = self.global(GLOBAL_INTERNAL, x.ty.t, &format!("{}__{}e", m.name, hint));
+                gcc_jit_global_set_initializer_rvalue(g, e);
+                (7, *dims as i64, self.null(), self.cast(self.addr(g), self.ty.void_ptr), self.null())
+            }
+            DescTy::Label => (8, 0, self.null(), self.null(), self.null()),
+            DescTy::Procedure(sig) => {
+                let (params, n, result) = self.xsig(x, sig, &format!("{}s", hint));
+                let g = self.global(GLOBAL_INTERNAL, x.proc.t, &format!("{}__{}s", m.name, hint));
+                let init = self.construct(
+                    &x.proc,
+                    &[
+                        self.str_lit(""),
+                        self.int(self.ty.u32_, 0),
+                        self.int(self.ty.u32_, n as i64),
+                        params,
+                        result,
+                        self.null(),
+                        gcc_jit_context_null(self.ctx, self.ty.fn_ptr),
+                        self.int(self.ty.cint, -1),
+                        gcc_jit_context_null(self.ctx, self.ty.fn_ptr),
+                    ],
+                );
+                gcc_jit_global_set_initializer_rvalue(g, init);
+                (9, 0, self.null(), self.null(), self.cast(self.addr(g), self.ty.void_ptr))
+            }
+        };
+        self.construct(&x.ty, &[self.int(self.ty.u8_, kind), self.int(self.ty.u8_, dims), cls, elem, sig])
+    }
+
+    /// The parameter table, its length and the result type of a signature.
+    unsafe fn xsig(&mut self, x: &Xs, sig: &DescSig, hint: &str) -> (*mut gcc_jit_rvalue, usize, *mut gcc_jit_rvalue) {
+        let mut items = Vec::new();
+        for (i, p) in sig.params.iter().enumerate() {
+            let ty = self.xtype(x, &p.ty, &format!("{}p{}", hint, i));
+            let mode = match p.mode {
+                DescMode::Value => 0,
+                DescMode::Reference => 1,
+                DescMode::Name => 2,
+            };
+            items.push(self.construct(&x.param, &[self.str_lit(&p.name), ty, self.int(self.ty.u8_, mode)]));
+        }
+        let result = self.xtype(x, &sig.result, &format!("{}r", hint));
+        let table = self.const_array(&format!("{}__{}ps", self.m.name, hint), x.param.t, items);
+        (table, sig.params.len(), result)
+    }
+
+    /// The thunk for procedures taking `params` and giving `result`,
+    /// defined once for all of that shape; none if the thunks do not pass a
+    /// parameter or the result.
+    unsafe fn thunk(&mut self, params: &[Ty], result: Ty, done: &mut HashMap<String, *mut gcc_jit_function>) -> Option<*mut gcc_jit_function> {
+        let code = |t: Ty| match t {
+            Ty::Int => Some('i'),
+            Ty::Real => Some('r'),
+            Ty::Bool => Some('b'),
+            Ty::Char => Some('c'),
+            Ty::Text => Some('t'),
+            Ty::Ptr(_) | Ty::Object => Some('p'),
+            _ => None,
+        };
+        let mut key = String::new();
+        for t in params {
+            key.push(code(*t)?);
+        }
+        let rc = if result == Ty::Void { 'v' } else { code(result)? };
+        let name = format!("{}__thunk_{}_{}", self.m.name, key, rc);
+        if let Some(f) = done.get(&name) {
+            return Some(*f);
+        }
+        let ty = &self.ty;
+        let mut ps = [
+            gcc_jit_context_new_param(self.ctx, null_mut(), ty.fn_ptr, cs("fn").as_ptr()),
+            gcc_jit_context_new_param(self.ctx, null_mut(), ty.void_ptr, cs("self").as_ptr()),
+            gcc_jit_context_new_param(self.ctx, null_mut(), ty.void_ptr, cs("a").as_ptr()),
+            gcc_jit_context_new_param(self.ctx, null_mut(), ty.void_ptr, cs("r").as_ptr()),
+        ];
+        let func = gcc_jit_context_new_function(self.ctx, null_mut(), FUNCTION_INTERNAL, ty.void, cs(&name).as_ptr(), 4, ps.as_mut_ptr(), 0);
+        done.insert(name, func);
+        let (void_ptr, cint, u8_ptr) = (ty.void_ptr, ty.cint, ty.u8_ptr);
+        let mut fx = FnGen::bare(self, func);
+        let slot = |fx: &FnGen, base: *mut gcc_jit_param, k: usize, t: *mut gcc_jit_type| -> *mut gcc_jit_lvalue {
+            // The k'th sim_callarg of the array, as a place of type t.
+            let bytes = fx.g.cast(gcc_jit_param_as_rvalue(base), u8_ptr);
+            let at = gcc_jit_context_new_array_access(fx.g.ctx, null_mut(), bytes, fx.g.int(cint, (k as u64 * probe::CALLARG_SIZE) as i64));
+            let p = fx.g.cast(fx.g.addr(at), gcc_jit_type_get_pointer(t));
+            gcc_jit_rvalue_dereference(p, null_mut())
+        };
+        let mut sig = vec![(void_ptr, K::Ptr)];
+        let mut args = vec![V { rv: gcc_jit_param_as_rvalue(ps[1]), t: void_ptr, k: K::Ptr }];
+        for (k, t) in params.iter().enumerate() {
+            let (pt, pk) = if matches!(t, Ty::Ptr(_) | Ty::Object) { (void_ptr, K::Ptr) } else { fx.g.ty(*t) };
+            let lv = slot(&fx, ps[2], k, pt);
+            sig.push((pt, pk));
+            args.push(V { rv: gcc_jit_lvalue_as_rvalue(lv), t: pt, k: pk });
+        }
+        let callee = gcc_jit_param_as_rvalue(ps[0]);
+        let call = fx.call_ptr(callee, &sig, if result == Ty::Void { Ty::Void } else if matches!(result, Ty::Ptr(_)) { Ty::Object } else { result }, args);
+        if result == Ty::Void {
+            gcc_jit_block_add_eval(fx.cur, null_mut(), call.rv);
+        } else {
+            let out = slot(&fx, ps[3], 0, call.t);
+            fx.assign(out, call.rv);
+        }
+        gcc_jit_block_end_with_void_return(fx.cur, null_mut());
+        Some(func)
+    }
+
+    /// A `sim_xproc`.
+    unsafe fn xproc(
+        &mut self,
+        x: &Xs,
+        p: &DescProc,
+        owner: Option<ClassIdx>,
+        hint: &str,
+        done: &mut HashMap<String, *mut gcc_jit_function>,
+    ) -> *mut gcc_jit_rvalue {
+        let m = self.m;
+        let (params, n, result) = self.xsig(x, &p.sig, hint);
+        let null_fn = gcc_jit_context_null(self.ctx, self.ty.fn_ptr);
+        let (fn_v, slot, tys, res) = match &p.call {
+            DescCall::Proc(f) | DescCall::Ctor(f) | DescCall::Method(f) => {
+                let func = &m.functions[*f];
+                (self.fn_addr(self.funcs[*f]), -1i64, func.params.iter().map(|(_, t)| *t).collect::<Vec<_>>(), func.result)
+            }
+            DescCall::Virtual { slot, params, result } => (null_fn, *slot as i64, params.clone(), *result),
+        };
+        let thunk = match self.thunk(&tys, res, done) {
+            Some(f) => self.fn_addr(f),
+            None => null_fn,
+        };
+        let cls = match owner {
+            Some(c) => self.cast(self.addr(self.class_descs[c]), self.ty.void_ptr),
+            None => self.null(),
+        };
+        self.construct(
+            &x.proc,
+            &[
+                self.str_lit(&p.name),
+                self.int(self.ty.u32_, p.flags as i64),
+                self.int(self.ty.u32_, n as i64),
+                params,
+                result,
+                cls,
+                fn_v,
+                self.int(self.ty.cint, slot),
+                thunk,
+            ],
+        )
+    }
+
+    /// The tables describing what the module declares at its top level, as
+    /// the C backend writes them.
+    unsafe fn describe(&mut self) {
+        let m = self.m;
+        let d = &m.describe;
+        if d.procs.is_empty() && d.classes.is_empty() {
+            return;
+        }
+        let ty = &self.ty;
+        let (u8_, u32_, cint, vp, cp, fp) = (ty.u8_, ty.u32_, ty.cint, ty.void_ptr, ty.const_char_ptr, ty.fn_ptr);
+        let xt = self.mk_struct("sim_xtype", &[("kind", u8_), ("dims", u8_), ("cls", vp), ("elem", vp), ("sig", vp)]);
+        let param = self.mk_struct("sim_xparam", &[("name", cp), ("type", xt.t), ("mode", u8_)]);
+        let proc = self.mk_struct(
+            "sim_xproc",
+            &[("name", cp), ("flags", u32_), ("nparams", u32_), ("params", vp), ("result", xt.t), ("cls", vp), ("fn", fp), ("slot", cint), ("thunk", fp)],
+        );
+        let attr = self.mk_struct("sim_xattr", &[("name", cp), ("flags", u32_), ("type", xt.t), ("offset", u32_)]);
+        let class = self.mk_struct(
+            "sim_xclass",
+            &[("cls", vp), ("ctor", vp), ("nmethods", u32_), ("methods", vp), ("nattrs", u32_), ("attrs", vp)],
+        );
+        let module = self.mk_struct(
+            "sim_module",
+            &[("version", u32_), ("name", cp), ("nprocs", u32_), ("procs", vp), ("nclasses", u32_), ("classes", vp)],
+        );
+        let x = Xs { ty: xt, param, proc, attr, class, module };
+        let mut done: HashMap<String, *mut gcc_jit_function> = HashMap::new();
+        let mut procs = Vec::new();
+        for (i, p) in d.procs.iter().enumerate() {
+            procs.push(self.xproc(&x, p, None, &format!("p{}", i), &mut done));
+        }
+        let mut classes = Vec::new();
+        for (ci, c) in d.classes.iter().enumerate() {
+            let ctor = self.xproc(&x, &c.ctor, None, &format!("c{}k", ci), &mut done);
+            let ctor_g = self.global(GLOBAL_INTERNAL, x.proc.t, &format!("{}__c{}ctor", m.name, ci));
+            gcc_jit_global_set_initializer_rvalue(ctor_g, ctor);
+            let mut methods = Vec::new();
+            for (k, p) in c.methods.iter().enumerate() {
+                methods.push(self.xproc(&x, p, Some(c.class), &format!("c{}m{}", ci, k), &mut done));
+            }
+            let methods_v = self.const_array(&format!("{}__c{}methods", m.name, ci), x.proc.t, methods);
+            let mut attrs = Vec::new();
+            for (k, a) in c.attrs.iter().enumerate() {
+                let t = self.xtype(&x, &a.ty, &format!("c{}a{}", ci, k));
+                let offset = self.struct_layout(a.st).offsets[a.field];
+                attrs.push(self.construct(&x.attr, &[self.str_lit(&a.name), self.int(self.ty.u32_, a.flags as i64), t, self.int(self.ty.u32_, offset as i64)]));
+            }
+            let attrs_v = self.const_array(&format!("{}__c{}attrs", m.name, ci), x.attr.t, attrs);
+            classes.push(self.construct(
+                &x.class,
+                &[
+                    self.cast(self.addr(self.class_descs[c.class]), self.ty.void_ptr),
+                    self.cast(self.addr(ctor_g), self.ty.void_ptr),
+                    self.int(self.ty.u32_, c.methods.len() as i64),
+                    methods_v,
+                    self.int(self.ty.u32_, c.attrs.len() as i64),
+                    attrs_v,
+                ],
+            ));
+        }
+        let procs_v = self.const_array(&format!("{}__procs", m.name), x.proc.t, procs);
+        let classes_v = self.const_array(&format!("{}__classes", m.name), x.class.t, classes);
+        let g = self.global(GLOBAL_EXPORTED, x.module.t, &format!("{}__module", m.name));
+        let init = self.construct(
+            &x.module,
+            &[
+                self.int(self.ty.u32_, 1),
+                self.str_lit(&m.name),
+                self.int(self.ty.u32_, d.procs.len() as i64),
+                procs_v,
+                self.int(self.ty.u32_, d.classes.len() as i64),
+                classes_v,
+            ],
+        );
+        gcc_jit_global_set_initializer_rvalue(g, init);
     }
 
     /// The functions C programs call for the module's exports, converting
