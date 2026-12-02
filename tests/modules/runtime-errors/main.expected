@@ -2,6 +2,8 @@ plain: run-time error: remote access through none
 deep: run-time error: remote access through none
 in a coroutine: run-time error: remote access through none
 error procedure: error: this is my error
+wrong array elements: run-time error: total: parameter a is integer array, not an array of real
+array of text: run-time error: names: parameter t, of type text array, cannot be passed from C yet
 no error: finished
 500 failed runtimes freed
 idle runtime: no error, result 7

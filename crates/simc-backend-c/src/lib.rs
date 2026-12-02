@@ -410,6 +410,7 @@ impl<'a> Emitter<'a> {
             Ty::Char => Some(('c', "sim_char", "c")),
             Ty::Text => Some(('t', "sim_text", "t")),
             Ty::Ptr(_) | Ty::Object => Some(('p', "void *", "p")),
+            Ty::Array => Some(('a', "sim_array *", "p")),
             _ => None,
         }
     }

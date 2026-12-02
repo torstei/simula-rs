@@ -9,6 +9,10 @@ Rex barks
 a result of kind 6
 best friend Tom
 weight 31.5
+isum 15
+scaled  3.0  4.0  6.0
+rtotal 13.0, xs(0) is still 3.0
+counts 0 2 0 1
 first   20
 second  20
 first   40

@@ -767,8 +767,9 @@ sim_value r = sim_call_method (rt, obj, sim_find_method (rt, c, "doIt", 0),
 The arguments are checked against the description: their number, and each one's
 kind (a handle must hold an object of the parameter's class, `sim_in`).  A
 mismatch is an error naming the procedure and the parameter, not undefined
-behaviour.  Primitives (integer, real, boolean, character, text) and objects are
-passed; for now, no other types and no parameters by name.  A class's constructor takes the parameters of its
+behaviour.  Primitives (integer, real, boolean, character, text), objects and
+arrays of the primitives that are not text are passed; for now, no other types and
+no parameters by name.  A class's constructor takes the parameters of its
 prefixes first, as `new` does.  A text attribute is assigned by reference to a
 new text made from the C string (`:-`); C has no text of its own to copy into.
 
@@ -793,10 +794,25 @@ runtime on a thread of its own builds and reads them on its own thread and
 hands only pointers over.  A text in a result belongs to it until it is filled
 in again; a handle in it is the caller's to free in the runtime, once.
 
+**Arrays** are passed as plain data, in the same way as the other values: the
+element type (integer, real, boolean or character), the dimensions and bounds,
+and a pointer to the caller's elements row by row, which `make_array` copies into
+a Simula array of the runtime.  A parameter by reference, the default for an
+array, is copied back after the call, so the caller sees what the procedure did,
+while a `value` parameter leaves it alone.  The data and the bounds must stay
+valid until the call returns, which a host that waits for the call on another
+thread guarantees by waiting.  An array attribute is read into a `sim_result`,
+which keeps its own copy of the elements and bounds, and assigned a new Simula
+array made from the caller's elements.  Arrays of texts and of objects are
+described but not passed, and an array cannot be a procedure's result.  What a
+host cannot do with this is share an array with the runtime and change it from
+both sides between calls; that needs runtime-owned arrays, with creators and
+accessors on handles, for later.
+
 **Not included**: classes and procedures declared inside others (they have no
 name outside), module-level variables, and declaring new classes at run time.
-Arrays are found but not passed; making and filling them from C, with a function
-that creates a Simula array of a given type and bounds, is for later.
+Arrays of texts and of objects, and procedure and name parameters, are found but
+not passed.
 
 **Size** was measured with a prototype that wrote the tables and a thunk per
 procedure for every module, the environment's included.  Linked without

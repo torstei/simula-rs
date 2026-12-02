@@ -7,6 +7,7 @@
 #include "simrt-int.h"
 #include "sim-lookup.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,26 @@ sim_value sim_bool_value (bool b) { return (sim_value) { .kind = SIM_X_BOOL, .b 
 sim_value sim_char_value (sim_char c) { return (sim_value) { .kind = SIM_X_CHAR, .c = c }; }
 sim_value sim_text_value (const char *t) { return (sim_value) { .kind = SIM_X_TEXT, .t = t }; }
 sim_value sim_ref_value (sim_handle h) { return (sim_value) { .kind = SIM_X_REF, .h = h }; }
+
+sim_value
+sim_array_value (unsigned elem, unsigned dims, const sim_int *bounds, void *data)
+{
+  return (sim_value) { .kind = SIM_X_ARRAY, .a = { (uint8_t) elem, (uint8_t) dims, bounds, data } };
+}
+
+/* The size of an element of an array C can pass; 0 for the others.  */
+static size_t
+elem_size (unsigned kind)
+{
+  switch (kind)
+    {
+    case SIM_X_INT: return sizeof (sim_int);
+    case SIM_X_REAL: return sizeof (sim_real);
+    case SIM_X_BOOL: return sizeof (bool);
+    case SIM_X_CHAR: return sizeof (sim_char);
+    default: return 0;
+    }
+}
 
 /* ---- Argument lists and results ----------------------------------------- */
 
@@ -31,6 +52,9 @@ struct sim_result
 {
   sim_value v;
   char *text;			/* v.t, when a text, which the result owns */
+  sim_int *bounds;		/* of an array, which the result owns with its data */
+  void *data;
+  sim_int count;
 };
 
 static void *
@@ -55,8 +79,12 @@ void
 sim_arglist_clear (sim_arglist *a)
 {
   for (unsigned i = 0; i < a->n; i++)
-    if (a->v[i].kind == SIM_X_TEXT)
-      free ((char *) a->v[i].t);
+    {
+      if (a->v[i].kind == SIM_X_TEXT)
+	free ((char *) a->v[i].t);
+      else if (a->v[i].kind == SIM_X_ARRAY)
+	free ((sim_int *) a->v[i].a.bounds);
+    }
   a->n = 0;
 }
 
@@ -105,6 +133,34 @@ sim_arglist_text (sim_arglist *a, const char *t)
   arglist_add (a, sim_text_value (copy));
 }
 
+void
+sim_arglist_array (sim_arglist *l, unsigned elem, unsigned dims, const sim_int *bounds, void *data)
+{
+  sim_int *copy = NULL;
+  if (elem > SIM_X_CHAR || !elem_size (elem))
+    sim_error ("an array of this type cannot be passed from C yet");
+  if (dims > 255)
+    sim_error ("an array of %u dimensions", dims);
+  if (dims)
+    {
+      copy = xalloc (NULL, 2 * dims * sizeof *copy);
+      memcpy (copy, bounds, 2 * dims * sizeof *copy);
+    }
+  arglist_add (l, sim_array_value (elem, dims, copy, data));
+}
+
+void
+sim_arglist_array1 (sim_arglist *l, unsigned elem, sim_int lo, sim_int hi, void *data)
+{
+  sim_arglist_array (l, elem, 1, (sim_int[]) { lo, hi }, data);
+}
+
+void
+sim_arglist_array2 (sim_arglist *l, unsigned elem, sim_int lo1, sim_int hi1, sim_int lo2, sim_int hi2, void *data)
+{
+  sim_arglist_array (l, elem, 2, (sim_int[]) { lo1, hi1, lo2, hi2 }, data);
+}
+
 sim_result *
 sim_result_new (void)
 {
@@ -114,12 +170,25 @@ sim_result_new (void)
   return r;
 }
 
+static void
+result_clear (sim_result *r)
+{
+  free (r->text);
+  free (r->bounds);
+  free (r->data);
+  r->text = NULL;
+  r->bounds = NULL;
+  r->data = NULL;
+  r->count = 0;
+  r->v = (sim_value) { .kind = SIM_X_VOID };
+}
+
 void
 sim_result_free (sim_result *r)
 {
   if (r)
     {
-      free (r->text);
+      result_clear (r);
       free (r);
     }
 }
@@ -128,9 +197,26 @@ sim_result_free (sim_result *r)
 static void
 result_set (sim_result *r, sim_value v)
 {
-  free (r->text);
+  result_clear (r);
   r->text = v.kind == SIM_X_TEXT ? (char *) v.t : NULL;
   r->v = v;
+}
+
+/* The result takes a copy of the elements of an array, which may be none.  */
+static void
+result_set_array (sim_result *r, unsigned elem, const sim_array *arr)
+{
+  result_clear (r);
+  r->v = sim_array_value (elem, arr ? arr->dims : 0, NULL, NULL);
+  if (!arr)
+    return;
+  r->count = arr->count;
+  r->bounds = xalloc (NULL, 2 * arr->dims * sizeof *r->bounds);
+  memcpy (r->bounds, arr->bounds, 2 * arr->dims * sizeof *r->bounds);
+  r->data = xalloc (NULL, arr->count ? (size_t) arr->count * arr->elem_size : 1);
+  memcpy (r->data, arr->data, (size_t) arr->count * arr->elem_size);
+  r->v.a.bounds = r->bounds;
+  r->v.a.data = r->data;
 }
 
 static const sim_result *
@@ -147,6 +233,38 @@ sim_real sim_result_real (const sim_result *r) { return result_is (r, SIM_X_REAL
 bool sim_result_bool (const sim_result *r) { return result_is (r, SIM_X_BOOL, "a boolean")->v.b; }
 sim_char sim_result_char (const sim_result *r) { return result_is (r, SIM_X_CHAR, "a character")->v.c; }
 const char *sim_result_text (const sim_result *r) { return result_is (r, SIM_X_TEXT, "a text")->v.t; }
+unsigned sim_result_array_elem (const sim_result *r) { return result_is (r, SIM_X_ARRAY, "an array")->v.a.elem; }
+unsigned sim_result_array_dims (const sim_result *r) { return result_is (r, SIM_X_ARRAY, "an array")->v.a.dims; }
+sim_int sim_result_array_count (const sim_result *r) { return result_is (r, SIM_X_ARRAY, "an array")->count; }
+void *sim_result_array_data (const sim_result *r) { return result_is (r, SIM_X_ARRAY, "an array")->data; }
+
+static sim_int
+array_bound (const sim_result *r, unsigned dim, unsigned which)
+{
+  if (dim < 1 || dim > sim_result_array_dims (r))
+    sim_error ("the array has no dimension %u", dim);
+  return r->bounds[2 * (dim - 1) + which];
+}
+
+sim_int sim_result_array_lower (const sim_result *r, unsigned dim) { return array_bound (r, dim, 0); }
+sim_int sim_result_array_upper (const sim_result *r, unsigned dim) { return array_bound (r, dim, 1); }
+
+/* The address of an element, of the size and kind given.  */
+static const void *
+array_elem (const sim_result *r, unsigned kind, sim_int pos)
+{
+  if (sim_result_array_elem (r) != kind)
+    sim_error ("the array does not hold these elements");
+  if (pos < 0 || pos >= r->count)
+    sim_error ("position %" PRId64 " is outside the array's %" PRId64 " elements", (int64_t) pos, (int64_t) r->count);
+  return (const char *) r->data + (size_t) pos * elem_size (kind);
+}
+
+sim_int sim_result_array_int (const sim_result *r, sim_int pos) { return *(const sim_int *) array_elem (r, SIM_X_INT, pos); }
+sim_real sim_result_array_real (const sim_result *r, sim_int pos) { return *(const sim_real *) array_elem (r, SIM_X_REAL, pos); }
+bool sim_result_array_bool (const sim_result *r, sim_int pos) { return *(const bool *) array_elem (r, SIM_X_BOOL, pos); }
+sim_char sim_result_array_char (const sim_result *r, sim_int pos) { return *(const sim_char *) array_elem (r, SIM_X_CHAR, pos); }
+
 sim_handle sim_result_ref (const sim_result *r) { return result_is (r, SIM_X_REF, "an object")->v.h; }
 
 void
@@ -180,7 +298,17 @@ kind_name (const sim_xtype *t)
     case SIM_X_CHAR: return "character";
     case SIM_X_TEXT: return "text";
     case SIM_X_REF: return t->cls ? t->cls->name : "ref";
-    case SIM_X_ARRAY: return "array";
+    case SIM_X_ARRAY:
+      switch (t->elem ? t->elem->kind : SIM_X_VOID)
+	{
+	case SIM_X_INT: return "integer array";
+	case SIM_X_REAL: return "real array";
+	case SIM_X_BOOL: return "boolean array";
+	case SIM_X_CHAR: return "character array";
+	case SIM_X_TEXT: return "text array";
+	case SIM_X_REF: return "array of objects";
+	default: return "array";
+	}
     case SIM_X_LABEL: return "label";
     default: return "procedure";
     }
@@ -297,6 +425,32 @@ passable (const sim_xtype *t)
   return t->kind <= SIM_X_REF;
 }
 
+/* As a parameter or attribute, which may also be an array of what C can pass.  */
+static bool
+passable_in (const sim_xtype *t)
+{
+  return passable (t) || (t->kind == SIM_X_ARRAY && t->elem && elem_size (t->elem->kind));
+}
+
+/* A Simula array holding a copy of the caller's elements; NULL if none.  */
+static sim_array *
+make_array (const char *what, const sim_xtype *t, sim_value v)
+{
+  sim_int bounds[2 * 255];
+  sim_array *arr;
+  if (v.a.elem != t->elem->kind)
+    sim_error ("%s is %s, not an array of %s", what, kind_name (t),
+	       v.a.elem <= SIM_X_REF ? kind_name (&(sim_xtype) { .kind = v.a.elem }) : "another type");
+  if (!v.a.dims)
+    return NULL;
+  if (!v.a.bounds || !v.a.data)
+    sim_error ("%s: the array has no bounds or no elements", what);
+  memcpy (bounds, v.a.bounds, 2 * v.a.dims * sizeof *bounds);
+  arr = sim_array_new ((uint32_t) elem_size (v.a.elem), SIM_ELEM_PLAIN, v.a.dims, bounds);
+  memcpy (arr->data, v.a.data, (size_t) arr->count * arr->elem_size);
+  return arr;
+}
+
 /* The object a handle holds, which must be of class cls if given.  */
 static sim_object *
 object_of (sim_handle h, const sim_class *cls, const char *what)
@@ -326,6 +480,7 @@ in_value (const sim_xproc *p, uint32_t k, sim_value v)
     case SIM_X_BOOL: a.b = v.b; break;
     case SIM_X_CHAR: a.c = v.c; break;
     case SIM_X_TEXT: a.t = sim_cstr_text (v.t); break;
+    case SIM_X_ARRAY: a.p = make_array (what, &par->type, v); break;
     default: a.p = object_of (v.h, par->type.cls, what); break;
     }
   return a;
@@ -359,7 +514,7 @@ invoke (sim_runtime *rt, const sim_xproc *p, sim_object *self, const sim_value *
   if (n != p->nparams)
     sim_error ("%s takes %u parameters, not %u", p->name, (unsigned) p->nparams, n);
   for (uint32_t k = 0; k < p->nparams; k++)
-    if (!passable (&p->params[k].type) || p->params[k].mode == SIM_X_NAME)
+    if (!passable_in (&p->params[k].type) || p->params[k].mode == SIM_X_NAME)
       sim_error ("%s: parameter %s, of %s%s, cannot be passed from C yet", p->name,
 		 p->params[k].name, p->params[k].mode == SIM_X_NAME ? "a name parameter of type " : "type ",
 		 kind_name (&p->params[k].type));
@@ -374,6 +529,13 @@ invoke (sim_runtime *rt, const sim_xproc *p, sim_object *self, const sim_value *
   memset (&r, 0, sizeof r);
   p->thunk (fn, self, a, &r);
   sim_pos = pos;
+  /* An array passed by reference is the caller's: it sees what the call did.  */
+  for (uint32_t k = 0; k < n; k++)
+    if (p->params[k].type.kind == SIM_X_ARRAY && p->params[k].mode != SIM_X_VALUE && a[k].p)
+      {
+	sim_array *arr = a[k].p;
+	memcpy (args[k].a.data, arr->data, (size_t) arr->count * arr->elem_size);
+      }
   return out_value (&p->result, r);
 }
 
@@ -424,6 +586,8 @@ sim_get_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a)
     case SIM_X_CHAR: return sim_char_value (*(sim_char *) at);
     case SIM_X_TEXT: return sim_text_value (sim_text_cstr_or_null (*(sim_text *) at));
     case SIM_X_REF: return sim_ref_value (sim_handle_new (*(sim_object **) at));
+    case SIM_X_ARRAY:
+      sim_error ("attribute %s, of type %s, is read with sim_get_attr_with", a->name, kind_name (&a->type));
     default:
       sim_error ("attribute %s, of type %s, cannot be read from C yet", a->name, kind_name (&a->type));
     }
@@ -440,7 +604,7 @@ sim_set_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a, sim_value v)
     sim_error ("no such attribute to assign");
   o = sim_chk (sim_handle_get (obj));
   at = (char *) o + a->offset;
-  if (a->type.kind > SIM_X_REF)
+  if (!passable_in (&a->type))
     sim_error ("attribute %s, of type %s, cannot be assigned from C yet", a->name, kind_name (&a->type));
   if (v.kind != a->type.kind)
     sim_error ("attribute %s is %s, not %s", a->name, kind_name (&a->type),
@@ -453,6 +617,7 @@ sim_set_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a, sim_value v)
     case SIM_X_BOOL: *(bool *) at = v.b; break;
     case SIM_X_CHAR: *(sim_char *) at = v.c; break;
     case SIM_X_TEXT: *(sim_text *) at = sim_cstr_text (v.t); break;
+    case SIM_X_ARRAY: *(sim_array **) at = make_array (what, &a->type, v); break;
     default: *(sim_object **) at = object_of (v.h, a->type.cls, what); break;
     }
 }
@@ -481,6 +646,16 @@ sim_call_proc_with (sim_runtime *rt, const sim_xproc *p, const sim_arglist *args
 void
 sim_get_attr_with (sim_runtime *rt, sim_handle obj, const sim_xattr *a, sim_result *result)
 {
+  if (a && a->type.kind == SIM_X_ARRAY)
+    {
+      sim_object *o;
+      sim_check_owner (rt, "the runtime");
+      o = sim_chk (sim_handle_get (obj));
+      if (!passable_in (&a->type))
+	sim_error ("attribute %s, of type %s, cannot be read from C yet", a->name, kind_name (&a->type));
+      result_set_array (result, a->type.elem->kind, *(sim_array **) ((char *) o + a->offset));
+      return;
+    }
   result_set (result, sim_get_attr (rt, obj, a));
 }
 

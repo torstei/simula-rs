@@ -14,3 +14,6 @@ export procedure wake;
 begin ref(sleeper) s; s :- new sleeper; resume(s); end;
 
 export procedure complain; error("this is my error");
+
+integer procedure total(a); integer array a; total := 0;
+procedure names(t); text array t;;
