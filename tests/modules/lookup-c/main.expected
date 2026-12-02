@@ -16,3 +16,11 @@ secret without leave: none
 secret with leave: 42
 friend is an animal: yes
 sum: 1 parameter, kind 7, thunk no
+empty result kind 0
+twice(8) = 16, kind 1
+hello list
+Pip
+rename result kind 0
+best friend: Tom
+weight 12.25
+arguments held: 0

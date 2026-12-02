@@ -1,0 +1,150 @@
+begin
+   external class animal = "zoo.sim";
+   external class victim = "fails.sim";
+
+   external C procedure emb_start is integer procedure embstart;;
+   external C procedure emb_stop is procedure embstop(h); integer h;;
+   external C procedure emb_error is text procedure emberror(h); integer h;;
+   external C procedure emb_add_module is
+      integer procedure embaddmodule(h, n); integer h; value n; text n;;
+   external C procedure emb_find_class is
+      integer procedure embfindclass(h, n); integer h; value n; text n;;
+   external C procedure emb_find_proc is
+      integer procedure embfindproc(h, n); integer h; value n; text n;;
+   external C procedure emb_find_method is
+      integer procedure embfindmethod(h, c, n, allow); integer h, c; value n; text n; integer allow;;
+   external C procedure emb_find_attr is
+      integer procedure embfindattr(h, c, n, allow); integer h, c; value n; text n; integer allow;;
+   external C procedure emb_create is integer procedure embcreate(h, c, a); integer h, c, a;;
+   external C procedure emb_call_method is
+      procedure embcallmethod(h, o, m, a, r); integer h, o, m, a, r;;
+   external C procedure emb_call_proc is procedure embcallproc(h, p, a, r); integer h, p, a, r;;
+   external C procedure emb_get_attr is procedure embgetattr(h, o, att, r); integer h, o, att, r;;
+   external C procedure emb_set_attr is procedure embsetattr(h, o, att, a); integer h, o, att, a;;
+   external C procedure emb_free_handle is procedure embfreehandle(h, o); integer h, o;;
+   external C procedure emb_args_new is integer procedure embargsnew;;
+   external C procedure emb_args_clear is procedure embargsclear(a); integer a;;
+   external C procedure emb_args_free is procedure embargsfree(a); integer a;;
+   external C procedure emb_args_int is procedure embargsint(a, v); integer a, v;;
+   external C procedure emb_args_real is procedure embargsreal(a, v); integer a; real v;;
+   external C procedure emb_args_bool is procedure embargsbool(a, v); integer a; boolean v;;
+   external C procedure emb_args_char is procedure embargschar(a, v); integer a; character v;;
+   external C procedure emb_args_text is procedure embargstext(a, v); integer a; value v; text v;;
+   external C procedure emb_args_ref is procedure embargsref(a, o); integer a, o;;
+   external C procedure emb_result_new is integer procedure embresultnew;;
+   external C procedure emb_result_free is procedure embresultfree(r); integer r;;
+   external C procedure emb_result_kind is integer procedure embresultkind(r); integer r;;
+   external C procedure emb_result_int is integer procedure embresultint(r); integer r;;
+   external C procedure emb_result_real is real procedure embresultreal(r); integer r;;
+   external C procedure emb_result_bool is boolean procedure embresultbool(r); integer r;;
+   external C procedure emb_result_char is character procedure embresultchar(r); integer r;;
+   external C procedure emb_result_text is text procedure embresulttext(r); integer r;;
+   external C procedure emb_result_ref is integer procedure embresultref(r); integer r;;
+
+   ! Another Simula runtime, on a thread of its own.  What it finds and
+     makes are integers that only it understands;
+   class SimulaRuntime;
+   begin
+      integer h, args, res;
+      procedure open; begin h := embstart; args := embargsnew; res := embresultnew; end;
+      procedure close; begin embstop(h); embargsfree(args); embresultfree(res); end;
+      text procedure error; error :- copy(emberror(h));
+      boolean procedure failed; failed := emberror(h).length > 0;
+      boolean procedure addmodule(n); value n; text n; addmodule := embaddmodule(h, n) <> 0;
+      integer procedure findclass(n); value n; text n; findclass := embfindclass(h, n);
+      integer procedure findproc(n); value n; text n; findproc := embfindproc(h, n);
+      integer procedure findmethod(c, n); integer c; value n; text n; findmethod := embfindmethod(h, c, n, 0);
+      integer procedure findattr(c, n); integer c; value n; text n; findattr := embfindattr(h, c, n, 0);
+      procedure argint(v); integer v; embargsint(args, v);
+      procedure argreal(v); real v; embargsreal(args, v);
+      procedure argbool(v); boolean v; embargsbool(args, v);
+      procedure argchar(v); character v; embargschar(args, v);
+      procedure argtext(v); value v; text v; embargstext(args, v);
+      procedure argref(o); integer o; embargsref(args, o);
+      integer procedure create(c); integer c; begin create := embcreate(h, c, args); embargsclear(args); end;
+      procedure call(o, m); integer o, m; begin embcallmethod(h, o, m, args, res); embargsclear(args); end;
+      procedure callproc(p); integer p; begin embcallproc(h, p, args, res); embargsclear(args); end;
+      procedure getattr(o, a); integer o, a; embgetattr(h, o, a, res);
+      procedure setattr(o, a); integer o, a; begin embsetattr(h, o, a, args); embargsclear(args); end;
+      procedure release(o); integer o; embfreehandle(h, o);
+      integer procedure resint; resint := embresultint(res);
+      real procedure resreal; resreal := embresultreal(res);
+      boolean procedure resbool; resbool := embresultbool(res);
+      character procedure reschar; reschar := embresultchar(res);
+      text procedure restext; restext :- copy(embresulttext(res));
+      integer procedure resref; resref := embresultref(res);
+      integer procedure reskind; reskind := embresultkind(res);
+   end;
+
+   ! Calls an embedded runtime from a coroutine, as a program does that
+     runs its parts as processes;
+   class Counter(z, tag); ref(SimulaRuntime) z; text tag;
+   begin
+      integer i;
+      detach;
+      for i := 1 step 1 until 3 do
+      begin
+         z.argint(i * 10);
+         z.callproc(z.findproc("twice"));
+         outtext(tag); outint(z.resint, 4); outimage;
+         detach;
+      end;
+   end;
+
+   ref(SimulaRuntime) z, bad;
+   ref(Counter) c1, c2;
+   integer animalc, dogc, rex, tom, i;
+
+   z :- new SimulaRuntime; z.open;
+   outtext(if z.addmodule("zoo") then "zoo added" else "no zoo"); outimage;
+   outtext(if z.addmodule("nothing") then "nothing added" else "no module nothing"); outimage;
+   z.argint(21); z.callproc(z.findproc("twice"));
+   outtext("twice(21) = "); outint(z.resint, 0); outimage;
+   z.argtext("world"); z.callproc(z.findproc("greet"));
+   outtext(z.restext); outimage;
+   z.argreal(2.5); z.argreal(4.0); z.callproc(z.findproc("area"));
+   outtext("area "); outfix(z.resreal, 1, 0); outimage;
+   z.argint(3); z.argint(9); z.callproc(z.findproc("bigger"));
+   outtext(if z.resbool then "3 is bigger" else "9 is bigger"); outimage;
+
+   animalc := z.findclass("animal"); dogc := z.findclass("dog");
+   z.argtext("Rex"); z.argint(4); z.argint(3); rex := z.create(dogc);
+   z.argtext("Tom"); z.argint(4); tom := z.create(animalc);
+   z.call(rex, z.findmethod(dogc, "describe"));
+   outtext("rex is "); outtext(z.restext); outimage;
+   z.call(rex, z.findmethod(dogc, "speak"));
+   z.argref(tom); z.call(rex, z.findmethod(dogc, "befriend"));
+   z.call(rex, z.findmethod(dogc, "bestfriend"));
+   outtext("a result of kind "); outint(z.reskind, 0); outimage;
+   z.call(z.resref, z.findmethod(animalc, "describe"));
+   outtext("best friend "); outtext(z.restext); outimage;
+   z.argreal(31.5); z.setattr(rex, z.findattr(dogc, "weight"));
+   z.getattr(rex, z.findattr(dogc, "weight"));
+   outtext("weight "); outfix(z.resreal, 1, 0); outimage;
+   z.release(rex); z.release(tom);
+
+   c1 :- new Counter(z, "first "); c2 :- new Counter(z, "second");
+   for i := 1 step 1 until 3 do begin resume(c1); resume(c2) end;
+
+   ! A runtime that fails ends only its own thread;
+   bad :- new SimulaRuntime; bad.open;
+   outtext(if bad.failed then "bad failed" else "bad is running"); outimage;
+   bad.addmodule("fails");
+   bad.argint(4); bad.callproc(bad.findproc("fine"));
+   outtext("fine(4) = "); outint(bad.resint, 0); outimage;
+   outtext(if bad.failed then "bad failed" else "bad is running"); outimage;
+   bad.callproc(bad.findproc("touch"));
+   outtext(if bad.failed then "bad failed: " else "bad is running"); outtext(bad.error); outimage;
+   bad.argint(4); bad.callproc(bad.findproc("fine"));
+   outtext("calling the failed runtime again did nothing"); outimage;
+   bad.close;
+
+   bad :- new SimulaRuntime; bad.open;
+   bad.callproc(bad.findproc("nosuchprocedure"));
+   outtext(if bad.failed then "failed: " else "not failed"); outtext(bad.error); outimage;
+   bad.close;
+
+   z.argint(5); z.callproc(z.findproc("twice"));
+   outtext("the first runtime still works: "); outint(z.resint, 0); outimage;
+   z.close;
+end

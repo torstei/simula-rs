@@ -130,6 +130,41 @@ sim_value sim_char_value (sim_char c);
 sim_value sim_text_value (const char *t);
 sim_value sim_ref_value (sim_handle h);
 
+/* An argument list and a result owned by the caller, independent of any
+   runtime: they can be built, read and freed on any thread, and by code
+   that cannot build a sim_value, such as Simula through an external C
+   procedure.  A text put in a list is copied; a handle is only held.  */
+typedef struct sim_arglist sim_arglist;
+typedef struct sim_result sim_result;
+
+sim_arglist *sim_arglist_new (void);
+void sim_arglist_clear (sim_arglist *a);
+void sim_arglist_free (sim_arglist *a);
+unsigned sim_arglist_count (const sim_arglist *a);
+void sim_arglist_int (sim_arglist *a, sim_int i);
+void sim_arglist_real (sim_arglist *a, sim_real r);
+void sim_arglist_bool (sim_arglist *a, bool b);
+void sim_arglist_char (sim_arglist *a, sim_char c);
+void sim_arglist_text (sim_arglist *a, const char *t);
+void sim_arglist_ref (sim_arglist *a, sim_handle h);
+
+sim_result *sim_result_new (void);
+void sim_result_free (sim_result *r);
+/* SIM_X_VOID until a call has filled it in.  The accessors below are for
+   the kind it has: reading another is an error.  */
+unsigned sim_result_kind (const sim_result *r);
+sim_int sim_result_int (const sim_result *r);
+sim_real sim_result_real (const sim_result *r);
+bool sim_result_bool (const sim_result *r);
+sim_char sim_result_char (const sim_result *r);
+/* Owned by the result, until the next call that fills it in or its free;
+   NULL for notext.  */
+const char *sim_result_text (const sim_result *r);
+/* The handle the call made, which is the caller's to free with
+   sim_handle_free in the runtime, once; the result does not free it.  None
+   is NULL.  */
+sim_handle sim_result_ref (const sim_result *r);
+
 /* Makes the runtime know a module; it starts with none.  */
 void sim_runtime_add_module (sim_runtime *rt, const sim_module *m);
 
@@ -157,5 +192,20 @@ sim_value sim_call_proc (sim_runtime *rt, const sim_xproc *p,
 sim_value sim_get_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a);
 void sim_set_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a,
 		   sim_value v);
+
+/* The calls above, with an argument list and a result.  The result takes
+   what the call returns, replacing what it held.  */
+sim_handle sim_create_instance_with (sim_runtime *rt, const sim_xclass *c,
+				     const sim_arglist *args);
+void sim_call_method_with (sim_runtime *rt, sim_handle obj,
+			   const sim_xproc *m, const sim_arglist *args,
+			   sim_result *result);
+void sim_call_proc_with (sim_runtime *rt, const sim_xproc *p,
+			 const sim_arglist *args, sim_result *result);
+void sim_get_attr_with (sim_runtime *rt, sim_handle obj, const sim_xattr *a,
+			sim_result *result);
+/* Assigns the list's one value.  */
+void sim_set_attr_with (sim_runtime *rt, sim_handle obj, const sim_xattr *a,
+			const sim_arglist *value);
 
 #endif

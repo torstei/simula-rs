@@ -19,6 +19,136 @@ sim_value sim_char_value (sim_char c) { return (sim_value) { .kind = SIM_X_CHAR,
 sim_value sim_text_value (const char *t) { return (sim_value) { .kind = SIM_X_TEXT, .t = t }; }
 sim_value sim_ref_value (sim_handle h) { return (sim_value) { .kind = SIM_X_REF, .h = h }; }
 
+/* ---- Argument lists and results ----------------------------------------- */
+
+struct sim_arglist
+{
+  sim_value *v;
+  unsigned n, cap;
+};
+
+struct sim_result
+{
+  sim_value v;
+  char *text;			/* v.t, when a text, which the result owns */
+};
+
+static void *
+xalloc (void *p, size_t n)
+{
+  p = realloc (p, n);
+  if (!p)
+    sim_error ("out of memory");
+  return p;
+}
+
+sim_arglist *
+sim_arglist_new (void)
+{
+  sim_arglist *a = calloc (1, sizeof *a);
+  if (!a)
+    sim_error ("out of memory");
+  return a;
+}
+
+void
+sim_arglist_clear (sim_arglist *a)
+{
+  for (unsigned i = 0; i < a->n; i++)
+    if (a->v[i].kind == SIM_X_TEXT)
+      free ((char *) a->v[i].t);
+  a->n = 0;
+}
+
+void
+sim_arglist_free (sim_arglist *a)
+{
+  if (!a)
+    return;
+  sim_arglist_clear (a);
+  free (a->v);
+  free (a);
+}
+
+unsigned
+sim_arglist_count (const sim_arglist *a)
+{
+  return a->n;
+}
+
+static void
+arglist_add (sim_arglist *a, sim_value v)
+{
+  if (a->n == a->cap)
+    {
+      a->cap = a->cap ? 2 * a->cap : 4;
+      a->v = xalloc (a->v, a->cap * sizeof *a->v);
+    }
+  a->v[a->n++] = v;
+}
+
+void sim_arglist_int (sim_arglist *a, sim_int i) { arglist_add (a, sim_int_value (i)); }
+void sim_arglist_real (sim_arglist *a, sim_real r) { arglist_add (a, sim_real_value (r)); }
+void sim_arglist_bool (sim_arglist *a, bool b) { arglist_add (a, sim_bool_value (b)); }
+void sim_arglist_char (sim_arglist *a, sim_char c) { arglist_add (a, sim_char_value (c)); }
+void sim_arglist_ref (sim_arglist *a, sim_handle h) { arglist_add (a, sim_ref_value (h)); }
+
+void
+sim_arglist_text (sim_arglist *a, const char *t)
+{
+  char *copy = NULL;
+  if (t)
+    {
+      copy = xalloc (NULL, strlen (t) + 1);
+      strcpy (copy, t);
+    }
+  arglist_add (a, sim_text_value (copy));
+}
+
+sim_result *
+sim_result_new (void)
+{
+  sim_result *r = calloc (1, sizeof *r);
+  if (!r)
+    sim_error ("out of memory");
+  return r;
+}
+
+void
+sim_result_free (sim_result *r)
+{
+  if (r)
+    {
+      free (r->text);
+      free (r);
+    }
+}
+
+/* The result takes v, whose text, if any, it now owns.  */
+static void
+result_set (sim_result *r, sim_value v)
+{
+  free (r->text);
+  r->text = v.kind == SIM_X_TEXT ? (char *) v.t : NULL;
+  r->v = v;
+}
+
+static const sim_result *
+result_is (const sim_result *r, unsigned kind, const char *what)
+{
+  if (r->v.kind != kind)
+    sim_error ("the result is not %s", what);
+  return r;
+}
+
+unsigned sim_result_kind (const sim_result *r) { return r->v.kind; }
+sim_int sim_result_int (const sim_result *r) { return result_is (r, SIM_X_INT, "an integer")->v.i; }
+sim_real sim_result_real (const sim_result *r) { return result_is (r, SIM_X_REAL, "a real")->v.r; }
+bool sim_result_bool (const sim_result *r) { return result_is (r, SIM_X_BOOL, "a boolean")->v.b; }
+sim_char sim_result_char (const sim_result *r) { return result_is (r, SIM_X_CHAR, "a character")->v.c; }
+const char *sim_result_text (const sim_result *r) { return result_is (r, SIM_X_TEXT, "a text")->v.t; }
+sim_handle sim_result_ref (const sim_result *r) { return result_is (r, SIM_X_REF, "an object")->v.h; }
+
 void
 sim_runtime_add_module (sim_runtime *rt, const sim_module *m)
 {
@@ -325,4 +455,39 @@ sim_set_attr (sim_runtime *rt, sim_handle obj, const sim_xattr *a, sim_value v)
     case SIM_X_TEXT: *(sim_text *) at = sim_cstr_text (v.t); break;
     default: *(sim_object **) at = object_of (v.h, a->type.cls, what); break;
     }
+}
+
+/* ---- With argument lists and results ------------------------------------- */
+
+sim_handle
+sim_create_instance_with (sim_runtime *rt, const sim_xclass *c, const sim_arglist *args)
+{
+  return sim_create_instance (rt, c, args->v, args->n);
+}
+
+void
+sim_call_method_with (sim_runtime *rt, sim_handle obj, const sim_xproc *m, const sim_arglist *args,
+		      sim_result *result)
+{
+  result_set (result, sim_call_method (rt, obj, m, args->v, args->n));
+}
+
+void
+sim_call_proc_with (sim_runtime *rt, const sim_xproc *p, const sim_arglist *args, sim_result *result)
+{
+  result_set (result, sim_call_proc (rt, p, args->v, args->n));
+}
+
+void
+sim_get_attr_with (sim_runtime *rt, sim_handle obj, const sim_xattr *a, sim_result *result)
+{
+  result_set (result, sim_get_attr (rt, obj, a));
+}
+
+void
+sim_set_attr_with (sim_runtime *rt, sim_handle obj, const sim_xattr *a, const sim_arglist *value)
+{
+  if (value->n != 1)
+    sim_error ("assigning an attribute takes one value, not %u", value->n);
+  sim_set_attr (rt, obj, a, value->v[0]);
 }
