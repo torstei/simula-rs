@@ -105,6 +105,15 @@ void sim_runtime_enter_at (sim_runtime *rt, void *stack_top);
 #define sim_runtime_enter(rt) \\
   sim_runtime_enter_at ((rt), __builtin_frame_address (0))
 void sim_runtime_leave (void);
+/* A runtime on a thread other than the process's main one that meets a
+   run-time error ends its thread, not the process.  sim_runtime_error then
+   gives the message with its position (NULL if the runtime has not
+   failed), and sim_runtime_free frees a runtime that is not in use, failed
+   or not, from any thread, also one that works in a runtime of its own.  */
+const char *sim_runtime_error (sim_runtime *rt);
+void sim_runtime_free_at (sim_runtime *rt, void *stack_top);
+#define sim_runtime_free(rt) \\
+  sim_runtime_free_at ((rt), __builtin_frame_address (0))
 /* Errors out unless this thread works in a runtime; every export begins
    with it.  */
 void sim_check_entered (void);

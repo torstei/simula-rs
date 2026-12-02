@@ -80,6 +80,8 @@ struct sim_runtime
   sim_ctx *cur;			/* the context running */
   /* The top of that stack, above every Simula frame on it.  */
   void *main_stack_top;
+  bool failed;			/* ended in an error, text in error */
+  char error[256];
   struct sim_system program_system;
   sim_label goto_target;	/* a jump to a label in another context,
 				   made once that context runs */

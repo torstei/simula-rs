@@ -13,6 +13,8 @@
 #include <pwd.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <sys/syscall.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -46,16 +48,38 @@ report (const char *kind)
     fprintf (stderr, "%s: %s: ", program_name, kind);
 }
 
+/* Ends the run.  A runtime on a thread other than the process's main one
+   keeps the message and ends only its thread, for whoever started it to read;
+   anything else ends the process.  */
+static void __attribute__ ((noreturn))
+fail (const char *kind, const char *msg)
+{
+  struct sim_runtime *rt = sim_rt;
+  char buf[sizeof rt->error];
+  if (sim_pos.source && sim_pos.line)
+    snprintf (buf, sizeof buf, "%s:%" PRIu32 ": %s: %s", sim_pos.source, sim_pos.line, kind, msg);
+  else
+    snprintf (buf, sizeof buf, "%s: %s: %s", program_name, kind, msg);
+  if (rt && syscall (SYS_gettid) != getpid ())
+    {
+      memcpy (rt->error, buf, sizeof buf);
+      __atomic_store_n (&rt->failed, true, __ATOMIC_RELEASE);
+      pthread_exit (NULL);
+    }
+  fflush (stdout);
+  fprintf (stderr, "%s\n", buf);
+  exit (1);
+}
+
 void
 sim_error (const char *fmt, ...)
 {
   va_list ap;
-  report ("run-time error");
+  char msg[256];
   va_start (ap, fmt);
-  vfprintf (stderr, fmt, ap);
+  vsnprintf (msg, sizeof msg, fmt, ap);
   va_end (ap);
-  fputc ('\n', stderr);
-  exit (1);
+  fail ("run-time error", msg);
 }
 
 void
@@ -72,11 +96,14 @@ sim_warning (const char *fmt, ...)
 void
 sim_user_error (sim_text t)
 {
-  report ("error");
+  char msg[256] = "";
   if (t.obj)
-    fwrite (t.obj->chars + t.start, 1, t.length, stderr);
-  fputc ('\n', stderr);
-  exit (1);
+    {
+      size_t n = t.length < sizeof msg - 1 ? t.length : sizeof msg - 1;
+      memcpy (msg, t.obj->chars + t.start, n);
+      msg[n] = 0;
+    }
+  fail ("error", msg);
 }
 
 /* ---- Memory ---------------------------------------------------------- */
@@ -3430,10 +3457,51 @@ runtime_bind (struct sim_runtime *rt, void *stack_top)
   sim_rt = rt;
 }
 
+/* Like runtime_bind, but from a thread that works in another runtime, which
+   the caller restores afterwards.  */
+static void
+runtime_bind_other (struct sim_runtime *rt, void *stack_top)
+{
+  struct sim_runtime *outer = sim_rt;
+  sim_rt = NULL;
+  if (__atomic_exchange_n (&rt->entered, true, __ATOMIC_ACQUIRE))
+    {
+      sim_rt = outer;
+      sim_error ("the Simula runtime is in use by a thread");
+    }
+  rt->main_stack_top = stack_top;
+  sim_rt = rt;
+}
+
 void
 sim_runtime_enter_at (struct sim_runtime *rt, void *stack_top)
 {
   runtime_bind (rt, stack_top);
+}
+
+const char *
+sim_runtime_error (sim_runtime *rt)
+{
+  return __atomic_load_n (&rt->failed, __ATOMIC_ACQUIRE) ? rt->error : NULL;
+}
+
+static void runtime_free (void);
+
+void
+sim_runtime_free_at (sim_runtime *rt, void *stack_top)
+{
+  struct sim_runtime *outer = sim_rt;
+  if (sim_runtime_error (rt))
+    {
+      sim_rt = rt;
+      runtime_free ();
+    }
+  else
+    {
+      runtime_bind_other (rt, stack_top);
+      sim_stop ();
+    }
+  sim_rt = outer;
 }
 
 void
