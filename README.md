@@ -64,6 +64,9 @@ Useful options:
 | `-S`, `--emit-c` | write the generated C instead of compiling it (`-o -` for stdout) |
 | `--emit-sir` | write the intermediate form |
 | `--no-line` | leave out `#line` directives in the C |
+| `--register` | make a module register itself in the runtime's registry when its object is loaded |
+| `-fPIC` | position-independent code, for objects that go into a shared object |
+| `-rdynamic` | export the runtime's symbols from the program, for shared objects it loads |
 | `--backend c\|gccjit` | generate code through C (the default) or libgccjit |
 | `-g`, `-O LEVEL` | debug information and optimisation level |
 | `--keep-c` | keep the generated C next to the executable |
@@ -249,6 +252,18 @@ sim_handle a = sim_create_instance (rt, account,
 sim_call_method (rt, a, sim_find_method (rt, account, "deposit", 0),
                  (sim_value[]) { sim_real_value (25.5) }, 1);
 ```
+
+A host with many runtimes, or one that loads modules as shared objects, need
+not add them one by one.  A module compiled with `simc -c --register -fPIC` and
+linked with `cc -shared` registers itself in a process-wide registry when the
+object is loaded, and every runtime `sim_start` makes finds its names, on any
+thread, also when it was started before the load.  A runtime can be started
+with a different *provider* of modules instead, `sim_start_with (argc, argv,
+provider)`: a fixed list from `sim_modules_array`, the registry less some of
+its modules, or anything the host writes.  The program that loads the shared
+objects is linked with `-rdynamic`, for them to find the runtime.  Modules are
+never removed from the registry, so a shared object that registered stays
+loaded.
 
 Names are found without regard to case.  Arguments are checked against the
 description, and a mismatch is an error naming the procedure and the parameter.

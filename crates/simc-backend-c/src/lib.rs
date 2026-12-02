@@ -9,11 +9,14 @@ pub struct Options {
     /// Emit `#line` directives so that compiler messages and debuggers refer
     /// to the Simula source.
     pub line_directives: bool,
+    /// Make the module register its description with the runtime when its
+    /// object is loaded.
+    pub register: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { line_directives: true }
+        Options { line_directives: true, register: false }
     }
 }
 
@@ -562,6 +565,10 @@ impl<'a> Emitter<'a> {
             d.classes.len(),
             classes_name
         ));
+        if self.opts.register {
+            self.w(&format!("static void {}__register (void) __attribute__ ((constructor));", m.name));
+            self.w(&format!("static void {}__register (void) {{ sim_register_module (&{}__module); }}", m.name, m.name));
+        }
         self.w("");
     }
 

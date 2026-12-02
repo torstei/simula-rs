@@ -100,6 +100,9 @@ struct sim_runtime
   struct sim_handle_s *handles;
   const struct sim_module_s **modules;	/* the modules the host added */
   size_t nmodules;
+  /* Where the names are found after those: NULL for the registry.  */
+  const struct sim_module_s *(*provider_nth) (void *ctx, unsigned i);
+  void *provider_ctx;
   bool entered;			/* a thread is working in it */
   struct gc_state *gc;
 };

@@ -214,6 +214,35 @@ fn modules_match_cim() {
     assert!(failures.is_empty(), "{} of {} cases failed:\n\n{}", failures.len(), cases.len(), failures.join("\n"));
 }
 
+/// Modules built as shared objects with `--register` join the registry when
+/// they are loaded: runtimes already running and started later, on any
+/// thread, find their names, unless they are given a provider of their own.
+/// tests/registry/host.c loads them and must print `host.expected`.
+#[test]
+fn module_registry() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let dir = std::env::temp_dir().join(format!("simc-registry-{}", std::process::id()));
+    copy_case(&tests.join("registry"), &dir);
+    for m in ["zoo", "vectors"] {
+        std::fs::copy(tests.join("modules/lookup-c").join(format!("{}.sim", m)), dir.join(format!("{}.sim", m))).unwrap();
+    }
+    let ok = |out: std::process::Output, what: &str| {
+        assert!(out.status.success(), "{} failed:\n{}", what, String::from_utf8_lossy(&out.stderr));
+    };
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    for m in ["zoo", "vectors"] {
+        ok(simc(&dir, &["-c", "--register", "-fPIC", &format!("{}.sim", m)]), m);
+        let so = Command::new(&cc).current_dir(&dir).args(["-shared", "-o", &format!("{}.so", m), &format!("{}.o", m)]).output().unwrap();
+        ok(so, "linking a shared object");
+    }
+    ok(simc(&dir, &["-o", "host", "host.c", "-rdynamic", "-ldl"]), "linking the host");
+    let run = runner(&dir.join("host")).current_dir(&dir).output().unwrap();
+    let expected = std::fs::read_to_string(tests.join("registry/host.expected")).unwrap();
+    let actual = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success() && actual == expected, "output differs\n--- expected\n{}--- actual\n{}{}", expected, actual, String::from_utf8_lossy(&run.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A typed external declaration must match the type of the procedure the
 /// module declares, and name a procedure.
 #[test]

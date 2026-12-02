@@ -64,6 +64,9 @@ mod probe {
 pub struct Options {
     pub opt_level: u32,
     pub debug: bool,
+    /// Make the module register its description with the runtime when its
+    /// object is loaded.
+    pub register: bool,
 }
 
 /// Compiles the module to an object file.
@@ -84,6 +87,7 @@ pub fn compile(m: &Module, opts: &Options, object: &Path) -> Result<(), String> 
         gcc_jit_context_add_command_line_option(ctx, cs("-ffunction-sections").as_ptr());
         gcc_jit_context_add_command_line_option(ctx, cs("-fdata-sections").as_ptr());
         let mut g = Gen::new(ctx, m);
+        g.register = opts.register;
         g.module();
         let path = cs(&object.to_string_lossy());
         let mut result = g.error();
@@ -240,6 +244,7 @@ struct Gen<'a> {
     memset: *mut gcc_jit_function,
     unreachable: *mut gcc_jit_function,
     source: CString,
+    register: bool,
 }
 
 impl<'a> Gen<'a> {
@@ -348,6 +353,7 @@ impl<'a> Gen<'a> {
             memset: gcc_jit_context_get_builtin_function(ctx, cs("__builtin_memset").as_ptr()),
             unreachable: gcc_jit_context_get_builtin_function(ctx, cs("__builtin_unreachable").as_ptr()),
             source: cs(&m.source),
+            register: false,
         }
     }
 
@@ -1058,6 +1064,45 @@ impl<'a> Gen<'a> {
             ],
         );
         gcc_jit_global_set_initializer_rvalue(g, init);
+        if self.register {
+            self.register_module(g);
+        }
+    }
+
+    /// A function that registers the module's description, run when the
+    /// object is loaded: libgccjit has no constructor attribute, so its
+    /// address is put in `.init_array`, which the loader runs.
+    unsafe fn register_module(&mut self, module: *mut gcc_jit_lvalue) {
+        let m = self.m;
+        let mut p = [gcc_jit_context_new_param(self.ctx, null_mut(), self.ty.void_ptr, cs("m").as_ptr())];
+        let reg = gcc_jit_context_new_function(
+            self.ctx,
+            null_mut(),
+            FUNCTION_IMPORTED,
+            self.ty.bool_,
+            cs("sim_register_module").as_ptr(),
+            1,
+            p.as_mut_ptr(),
+            0,
+        );
+        let ctor = gcc_jit_context_new_function(
+            self.ctx,
+            null_mut(),
+            FUNCTION_INTERNAL,
+            self.ty.void,
+            cs(&format!("{}__register", m.name)).as_ptr(),
+            0,
+            null_mut(),
+            0,
+        );
+        let block = gcc_jit_function_new_block(ctor, cs("entry").as_ptr());
+        let mut args = [self.cast(self.addr(module), self.ty.void_ptr)];
+        let call = gcc_jit_context_new_call(self.ctx, null_mut(), reg, 1, args.as_mut_ptr());
+        gcc_jit_block_add_eval(block, null_mut(), call);
+        gcc_jit_block_end_with_void_return(block, null_mut());
+        let entry = self.global(GLOBAL_EXPORTED, self.ty.fn_ptr, &format!("{}__register_entry", m.name));
+        gcc_jit_global_set_initializer_rvalue(entry, self.fn_addr(ctor));
+        gcc_jit_lvalue_set_link_section(entry, cs(".init_array").as_ptr());
     }
 
     /// The functions C programs call for the module's exports, converting

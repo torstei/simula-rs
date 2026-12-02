@@ -8,6 +8,7 @@
 #include "sim-lookup.h"
 
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -284,6 +285,99 @@ sim_runtime_add_module (sim_runtime *rt, const sim_module *m)
   rt->modules[rt->nmodules++] = m;
 }
 
+/* ---- Where a runtime's modules come from ------------------------------- */
+
+/* The registry: every module registered in the process, in order, never
+   removed.  */
+static pthread_mutex_t registry_lock = PTHREAD_MUTEX_INITIALIZER;
+static const sim_module **registry;
+static unsigned registry_n, registry_cap;
+
+bool
+sim_register_module (const sim_module *m)
+{
+  bool ok = true;
+  if (m->version != SIM_X_VERSION)
+    {
+      fprintf (stderr, "simrt: module %s is described in format %u, not the %u this runtime reads; not registered\n",
+	       m->name, (unsigned) m->version, (unsigned) SIM_X_VERSION);
+      return false;
+    }
+  pthread_mutex_lock (&registry_lock);
+  for (unsigned i = 0; i < registry_n; i++)
+    if (registry[i] == m)
+      goto done;
+  if (registry_n == registry_cap)
+    {
+      unsigned cap = registry_cap ? 2 * registry_cap : 16;
+      const sim_module **a = realloc (registry, cap * sizeof *a);
+      if (!a)
+	{
+	  fprintf (stderr, "simrt: out of memory registering module %s\n", m->name);
+	  ok = false;
+	  goto done;
+	}
+      registry = a;
+      registry_cap = cap;
+    }
+  registry[registry_n++] = m;
+done:
+  pthread_mutex_unlock (&registry_lock);
+  return ok;
+}
+
+static const sim_module *
+registry_nth (void *ctx, unsigned i)
+{
+  const sim_module *m;
+  (void) ctx;
+  pthread_mutex_lock (&registry_lock);
+  m = i < registry_n ? registry[i] : NULL;
+  pthread_mutex_unlock (&registry_lock);
+  return m;
+}
+
+sim_module_provider
+sim_default_modules (void)
+{
+  return (sim_module_provider) { registry_nth, NULL };
+}
+
+static const sim_module *
+array_nth (void *ctx, unsigned i)
+{
+  const sim_module *const *a = ctx;
+  for (unsigned k = 0; k < i; k++)
+    if (!a[k])
+      return NULL;
+  return a[i];
+}
+
+sim_module_provider
+sim_modules_array (const sim_module *const *modules)
+{
+  return (sim_module_provider) { array_nth, (void *) modules };
+}
+
+sim_runtime *
+sim_start_with_at (int argc, char **argv, sim_module_provider provider, void *stack_top)
+{
+  sim_runtime *rt = sim_start_at (argc, argv, stack_top);
+  rt->provider_nth = provider.nth;
+  rt->provider_ctx = provider.ctx;
+  return rt;
+}
+
+/* The i-th module the runtime finds names in: those added to it, then the
+   provider's.  One may be met twice; its descriptions are then the same.  */
+static const sim_module *
+module_at (const sim_runtime *rt, size_t i)
+{
+  if (i < rt->nmodules)
+    return rt->modules[i];
+  return (rt->provider_nth ? rt->provider_nth : registry_nth) (rt->provider_ctx, (unsigned) (i - rt->nmodules));
+}
+
 /* ---- Names ------------------------------------------------------------ */
 
 static const char *
@@ -337,15 +431,15 @@ sim_find_class (sim_runtime *rt, const char *name)
   size_t mlen;
   const char *n = split (name, &mlen);
   sim_check_owner (rt, "the runtime");
-  for (size_t i = 0; i < rt->nmodules; i++)
+  const sim_module *m;
+  for (size_t i = 0; (m = module_at (rt, i)); i++)
     {
-      const sim_module *m = rt->modules[i];
       if (!module_is (m, name, mlen))
 	continue;
       for (uint32_t k = 0; k < m->nclasses; k++)
 	if (strcasecmp (m->classes[k].cls->name, n) == 0)
 	  {
-	    if (found)
+	    if (found && found != &m->classes[k])
 	      sim_error ("class %s is in more than one module; qualify it as module.%s", n, n);
 	    found = &m->classes[k];
 	  }
@@ -360,15 +454,15 @@ sim_find_proc (sim_runtime *rt, const char *name)
   size_t mlen;
   const char *n = split (name, &mlen);
   sim_check_owner (rt, "the runtime");
-  for (size_t i = 0; i < rt->nmodules; i++)
+  const sim_module *m;
+  for (size_t i = 0; (m = module_at (rt, i)); i++)
     {
-      const sim_module *m = rt->modules[i];
       if (!module_is (m, name, mlen))
 	continue;
       for (uint32_t k = 0; k < m->nprocs; k++)
 	if (strcasecmp (m->procs[k].name, n) == 0)
 	  {
-	    if (found)
+	    if (found && found != &m->procs[k])
 	      sim_error ("procedure %s is in more than one module; qualify it as module.%s", n, n);
 	    found = &m->procs[k];
 	  }
@@ -380,10 +474,11 @@ sim_find_proc (sim_runtime *rt, const char *name)
 static const sim_xclass *
 xclass_of (const sim_runtime *rt, const sim_class *cls)
 {
-  for (size_t i = 0; i < rt->nmodules; i++)
-    for (uint32_t k = 0; k < rt->modules[i]->nclasses; k++)
-      if (rt->modules[i]->classes[k].cls == cls)
-	return &rt->modules[i]->classes[k];
+  const sim_module *m;
+  for (size_t i = 0; (m = module_at (rt, i)); i++)
+    for (uint32_t k = 0; k < m->nclasses; k++)
+      if (m->classes[k].cls == cls)
+	return &m->classes[k];
   return NULL;
 }
 
