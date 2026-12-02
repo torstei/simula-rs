@@ -59,6 +59,8 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
             sys_stop: None,
             exports: Vec::new(),
             export_methods: Vec::new(),
+            protected: HashMap::new(),
+            hidden: HashMap::new(),
             main: 0,
             main_body: Vec::new(),
             program: 0,
@@ -103,6 +105,7 @@ pub fn check(src: Source, name: &str, library: Option<&ast::Program>, loader: &m
             }
             c.exports(scope, m);
             c.check_bodies(&work);
+            c.record_protection();
             return if c.diags.is_empty() { Ok(c.hir) } else { Err(c.diags) };
         }
     };
@@ -890,6 +893,18 @@ impl Checker<'_> {
                     let name = &self.hir.classes[id].name;
                     self.error(n.span, format!("'{}' is not an attribute of class {}", n.name, name))
                 }
+            }
+        }
+    }
+
+    /// Keeps, in the result, which attributes each class protects and which
+    /// it hides from its subclasses, for what describes them at run time.
+    fn record_protection(&mut self) {
+        self.hir.protected = self.protected.clone();
+        for (&c, names) in &self.hidden {
+            let own: HashSet<String> = names.iter().filter(|&(_, &k)| k == c).map(|(n, _)| n.clone()).collect();
+            if !own.is_empty() {
+                self.hir.hidden.insert(c, own);
             }
         }
     }

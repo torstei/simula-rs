@@ -3,7 +3,7 @@
 
 use simc_syntax::ast::{AssignOp, BinOp, UnOp};
 use simc_syntax::Span;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub type ScopeId = usize;
 pub type VarId = usize;
@@ -336,6 +336,10 @@ pub struct Hir {
     /// exported with each exported class: those C can call.
     pub exports: Vec<Export>,
     pub export_methods: Vec<(ClassId, Method)>,
+    /// The attributes, by name, that each class's heading specifies as
+    /// protected, and those it also hides from its subclasses.
+    pub protected: HashMap<ClassId, HashSet<String>>,
+    pub hidden: HashMap<ClassId, HashSet<String>>,
     pub main: ScopeId,
     pub main_body: Vec<Stmt>,
     /// The program's outermost block: `main`, or the block inside it when

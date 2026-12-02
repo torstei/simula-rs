@@ -31,6 +31,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
             main: None,
             c_functions: Vec::new(),
             exports: Vec::new(),
+            describe: Describe::default(),
         },
         captured: HashSet::new(),
         has_nested: HashSet::new(),
@@ -51,6 +52,7 @@ pub fn lower(hir: &Hir, module: &str, file: &SourceFile) -> Module {
     l.layout();
     l.declare_functions();
     l.declare_exports();
+    l.declare_describe();
     l.lower_all();
     l.m
 }
@@ -594,6 +596,147 @@ impl<'h> Lowerer<'h> {
                 }
             }
         }
+    }
+
+
+    /// A type as the run time describes it.
+    fn desc_ty(&self, t: hir::Ty) -> DescTy {
+        let elem = |e: hir::Elem| match e {
+            hir::Elem::Int => DescTy::Int,
+            hir::Elem::Real => DescTy::Real,
+            hir::Elem::Bool => DescTy::Bool,
+            hir::Elem::Char => DescTy::Char,
+            hir::Elem::Text => DescTy::Text,
+            hir::Elem::Ref(c) => DescTy::Ref(c),
+        };
+        match t {
+            hir::Ty::Int => DescTy::Int,
+            hir::Ty::Real => DescTy::Real,
+            hir::Ty::Bool => DescTy::Bool,
+            hir::Ty::Char => DescTy::Char,
+            hir::Ty::Text => DescTy::Text,
+            hir::Ty::Ref(c) => DescTy::Ref(c),
+            hir::Ty::Array(e) => DescTy::Array { elem: Box::new(elem(e)), dims: 0 },
+            hir::Ty::Label => DescTy::Label,
+            hir::Ty::Proc(s) => {
+                let sig = &self.hir.sigs[s];
+                DescTy::Procedure(Box::new(self.desc_sig(&sig.params, sig.result)))
+            }
+            hir::Ty::Void => DescTy::Void,
+        }
+    }
+
+    fn desc_sig(&self, params: &[VarId], result: hir::Ty) -> DescSig {
+        DescSig {
+            params: params
+                .iter()
+                .map(|&v| {
+                    let var = &self.hir.vars[v];
+                    let mode = match var.kind {
+                        VarKind::Param(hir::ParamMode::Name) => DescMode::Name,
+                        VarKind::Param(hir::ParamMode::Ref) => DescMode::Reference,
+                        _ => DescMode::Value,
+                    };
+                    DescParam { name: var.name.clone(), ty: self.desc_ty(var.ty), mode }
+                })
+                .collect(),
+            result: self.desc_ty(result),
+        }
+    }
+
+    fn desc_flags(&self, class: hir::ClassId, name: &str) -> u32 {
+        let has = |m: &HashMap<hir::ClassId, HashSet<String>>| m.get(&class).is_some_and(|s| s.contains(name));
+        (if has(&self.hir.hidden) { DESC_HIDDEN } else { 0 }) | (if has(&self.hir.protected) { DESC_PROTECTED } else { 0 })
+    }
+
+    /// What a module describes of its top level: every class and procedure
+    /// declared there, with each class's variables, procedures and virtual
+    /// procedures.
+    fn declare_describe(&mut self) {
+        if !self.hir.is_module {
+            return;
+        }
+        let top = self.hir.main;
+        let mut d = Describe::default();
+        for (p, pr) in self.hir.procs.iter().enumerate() {
+            if pr.parent == top && pr.external.is_none() {
+                d.procs.push(DescProc {
+                    name: pr.name.clone(),
+                    flags: 0,
+                    sig: self.desc_sig(&pr.params, pr.result),
+                    call: DescCall::Proc(self.proc_func[p]),
+                });
+            }
+        }
+        for (c, cl) in self.hir.classes.iter().enumerate() {
+            if cl.parent != top || cl.block {
+                continue;
+            }
+            let chain: Vec<VarId> = self.hir.chain(c).iter().flat_map(|&k| self.hir.classes[k].params.clone()).collect();
+            let ctor = DescProc {
+                name: "new".to_string(),
+                flags: 0,
+                sig: self.desc_sig(&chain, hir::Ty::Ref(Some(c))),
+                call: DescCall::Ctor(self.m.classes[c].ctor),
+            };
+            let mut methods = Vec::new();
+            for &v in &cl.virtuals {
+                let vr = &self.hir.virtuals[v];
+                if vr.kind != hir::VirtKind::Proc {
+                    continue;
+                }
+                methods.push(DescProc {
+                    name: vr.name.clone(),
+                    flags: self.desc_flags(c, &vr.name),
+                    sig: self.desc_sig(&vr.params, vr.result),
+                    call: DescCall::Virtual {
+                        slot: vr.slot,
+                        params: vr.params.iter().map(|&p| self.var_ty(p)).collect(),
+                        result: self.sir_ty(vr.result),
+                    },
+                });
+            }
+            for (p, pr) in self.hir.procs.iter().enumerate() {
+                if pr.parent != cl.scope || pr.external.is_some() {
+                    continue;
+                }
+                match pr.virt {
+                    // A match of a virtual of this class is the virtual.
+                    Some(v) if self.hir.virtuals[v].class == c => continue,
+                    Some(v) => {
+                        let vr = &self.hir.virtuals[v];
+                        methods.push(DescProc {
+                            name: pr.name.clone(),
+                            flags: self.desc_flags(c, &pr.name),
+                            sig: self.desc_sig(&pr.params, pr.result),
+                            call: DescCall::Virtual {
+                                slot: vr.slot,
+                                params: vr.params.iter().map(|&p| self.var_ty(p)).collect(),
+                                result: self.sir_ty(vr.result),
+                            },
+                        });
+                    }
+                    None => methods.push(DescProc {
+                        name: pr.name.clone(),
+                        flags: self.desc_flags(c, &pr.name),
+                        sig: self.desc_sig(&pr.params, pr.result),
+                        call: DescCall::Method(self.proc_func[p]),
+                    }),
+                }
+            }
+            let st = self.unit_struct[&cl.scope];
+            let attrs = cl
+                .attrs
+                .iter()
+                .filter(|&&v| matches!(self.hir.vars[v].kind, VarKind::Local | VarKind::Param(_)) && self.var_field.contains_key(&v))
+                .map(|&v| {
+                    let var = &self.hir.vars[v];
+                    DescAttr { name: var.name.clone(), flags: self.desc_flags(c, &var.name), ty: self.desc_ty(var.ty), st, field: self.var_field[&v] }
+                })
+                .collect();
+            d.classes.push(DescClass { class: c, ctor, methods, attrs });
+        }
+        self.m.describe = d;
     }
 
     fn text_const(&mut self, t: &[u8], at: simc_syntax::Span) -> usize {

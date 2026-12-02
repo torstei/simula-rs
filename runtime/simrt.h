@@ -424,6 +424,7 @@ typedef union
   bool b;
   sim_char c;
   sim_text t;
+  void *p;			/* an object, for a call through the lookup interface */
 } sim_callarg;
 
 sim_int sim_callarg_int (void *args, sim_int k);

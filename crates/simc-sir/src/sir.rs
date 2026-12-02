@@ -54,7 +54,101 @@ pub struct Module {
     pub c_functions: Vec<CFunction>,
     /// Functions C programs call: the module's exports.
     pub exports: Vec<ExportFn>,
+    /// What the module describes of its top level for run-time lookup; empty
+    /// unless it is a module.
+    pub describe: Describe,
 }
+
+/// The classes and procedures at a module's top level, as the run time
+/// describes them to C: names, types, and how to call and reach them.
+#[derive(Debug, Default)]
+pub struct Describe {
+    pub procs: Vec<DescProc>,
+    pub classes: Vec<DescClass>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DescClass {
+    pub class: ClassIdx,
+    pub ctor: DescProc,
+    pub methods: Vec<DescProc>,
+    pub attrs: Vec<DescAttr>,
+}
+
+/// A procedure, constructor or method.
+#[derive(Debug, Clone)]
+pub struct DescProc {
+    /// `new` for a constructor.
+    pub name: String,
+    pub flags: u32,
+    /// A method's object is not among the parameters.
+    pub sig: DescSig,
+    pub call: DescCall,
+}
+
+#[derive(Debug, Clone)]
+pub enum DescCall {
+    /// A top-level procedure.
+    Proc(FuncId),
+    Ctor(FuncId),
+    /// A procedure attribute of a class, called with the object.
+    Method(FuncId),
+    /// A virtual procedure, bound by the object's class, with the types of
+    /// its parameters as the compiled procedures take them.
+    Virtual { slot: u32, params: Vec<Ty>, result: Ty },
+}
+
+#[derive(Debug, Clone)]
+pub struct DescSig {
+    pub params: Vec<DescParam>,
+    pub result: DescTy,
+}
+
+#[derive(Debug, Clone)]
+pub struct DescParam {
+    pub name: String,
+    pub ty: DescTy,
+    pub mode: DescMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescMode {
+    Value,
+    Reference,
+    Name,
+}
+
+/// A variable attribute of a class, at a field of its struct.
+#[derive(Debug, Clone)]
+pub struct DescAttr {
+    pub name: String,
+    pub flags: u32,
+    pub ty: DescTy,
+    pub st: StructId,
+    pub field: usize,
+}
+
+/// A Simula type as the run time describes it.
+#[derive(Debug, Clone)]
+pub enum DescTy {
+    Void,
+    Int,
+    Real,
+    Bool,
+    Char,
+    Text,
+    /// `None` for the type of `none`.
+    Ref(Option<ClassIdx>),
+    /// Zero dimensions where the declaration does not say.
+    Array { elem: Box<DescTy>, dims: u8 },
+    Label,
+    Procedure(Box<DescSig>),
+}
+
+/// Flags of what a description says about an attribute: those of
+/// `sim_xproc` and `sim_xattr` in the run time.
+pub const DESC_HIDDEN: u32 = 1;
+pub const DESC_PROTECTED: u32 = 2;
 
 /// A C function standing for an exported procedure, constructor or
 /// procedure attribute, converting between C's values and Simula's.

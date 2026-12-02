@@ -30,6 +30,8 @@ const RUNTIME: &[(&str, &str)] = &[
     ("simrt.c", include_str!("../../../runtime/simrt.c")),
     ("simrt-int.h", include_str!("../../../runtime/simrt-int.h")),
     ("cim-callback.h", include_str!("../../../runtime/cim-callback.h")),
+    ("sim-lookup.h", include_str!("../../../runtime/sim-lookup.h")),
+    ("lookup.c", include_str!("../../../runtime/lookup.c")),
     ("gc.c", include_str!("../../../runtime/gc.c")),
     ("switch.S", include_str!("../../../runtime/switch.S")),
     ("switch-x86_64.S", include_str!("../../../runtime/switch-x86_64.S")),
@@ -58,7 +60,7 @@ options:
                  check a module and write only its interface
   -l LIB, -L DIR passed on to the linker
   --write-headers DIR
-                 write simc's C headers (simrt.h, cim-callback.h) into DIR,
+                 write simc's C headers (simrt.h, cim-callback.h, sim-lookup.h) into DIR,
                  for compiling C code that calls back into Simula, and stop
   -S, --emit-c   write the generated C and stop
   --emit-sir     write the intermediate form and stop
@@ -121,7 +123,7 @@ fn parse_args() -> Result<Opts, String> {
             "--write-headers" => {
                 let dir = PathBuf::from(args.next().ok_or("--write-headers needs a directory")?);
                 std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
-                for name in ["simrt.h", "cim-callback.h"] {
+                for name in ["simrt.h", "cim-callback.h", "sim-lookup.h"] {
                     let text = RUNTIME.iter().find(|(n, _)| *n == name).unwrap().1;
                     let path = dir.join(name);
                     if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
@@ -235,7 +237,9 @@ impl Drop for Scratch {
 
 fn cc_command(o: &Opts, scratch: &Scratch) -> Command {
     let mut cmd = Command::new(&o.cc);
-    cmd.arg("-std=gnu11").arg(format!("-O{}", o.opt)).arg("-I").arg(scratch.runtime());
+    // Each function and datum in a section of its own, so that the linker
+    // drops what nothing reaches: the descriptions of modules no host adds.
+    cmd.arg("-std=gnu11").arg(format!("-O{}", o.opt)).arg("-ffunction-sections").arg("-fdata-sections").arg("-I").arg(scratch.runtime());
     if o.debug {
         cmd.arg("-g");
     }
@@ -295,7 +299,7 @@ fn link(o: &Opts, scratch: &Scratch, inputs: &[PathBuf], output: &Path) -> Resul
         built_in.push(path);
     }
     let mut cmd = cc_command(o, scratch);
-    cmd.arg("-pthread").arg("-o").arg(output).args(inputs).args(&built_in).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("switch.S"));
+    cmd.arg("-pthread").arg("-Wl,--gc-sections").arg("-o").arg(output).args(inputs).args(&built_in).arg(rt.join("simrt.c")).arg(rt.join("gc.c")).arg(rt.join("lookup.c")).arg(rt.join("switch.S"));
     cmd.args(&o.link).arg("-lm");
     run_cc(o, cmd)
 }
@@ -359,7 +363,7 @@ fn run() -> Result<(), String> {
         let imports = hir.modules[1..].iter().map(|m| (m.name.clone(), m.hash.clone())).collect();
         let iface = Interface { name: module.clone(), object, imports, source: file.text.clone() };
         iface.write(&dir.join(format!("{}.simi", module)))?;
-        if !sir.exports.is_empty() && !o.interface_only {
+        if (!sir.exports.is_empty() || !sir.describe.procs.is_empty() || !sir.describe.classes.is_empty()) && !o.interface_only {
             let h = output.with_file_name(format!("{}.h", module));
             let source = input.file_name().unwrap_or_default().to_string_lossy();
             std::fs::write(&h, simc_backend_c::header(&sir, &source)).map_err(|e| format!("{}: {}", h.display(), e))?;
