@@ -613,10 +613,13 @@ typed C functions in the static header.  An author does not have to mark code
 as callable from C for a dynamic host to find it, as the compiler does not need
 a mark to link Simula modules to each other.  A private thing is `hidden` or
 `protected`, which the descriptors record and lookup honours unless asked not
-to.  What C cannot pass (arrays, labels, procedure parameters, parameters by
-name) is described too, with a type that says what it is, so that it can be
-found and the error on using it is a clear one; it just cannot be called or
-read.
+to.  Types and parameter modes are described as they are in Simula, arrays,
+labels, procedure parameters and parameters by name included.  Which of them the
+calls below can pass is a property of those calls, not of the type: a procedure
+whose parameters they cannot pass yet has no thunk (`thunk` is `NULL`), and
+calling it is an error naming the parameter and its type, as reading such an
+attribute is.  What the calls learn to pass later, such as arrays made from C,
+needs no change to the descriptors.
 
 **Descriptors.**  A module defines a constant `MODULE__module`
 (`bank__module`), a `sim_module`: its name, a format version and tables of its
@@ -629,11 +632,24 @@ every class descriptor would make every class in use keep all its methods
 linked.
 
 ```c
+/* The Simula type of a value, whether or not the calls below can pass it yet.  */
 enum { SIM_X_VOID, SIM_X_INT, SIM_X_REAL, SIM_X_BOOL, SIM_X_CHAR, SIM_X_TEXT,
-       SIM_X_REF,       /* cls: the class */
-       SIM_X_OTHER };   /* what C cannot pass; name says what */
-typedef struct { uint8_t kind; const sim_class *cls; const char *name; } sim_xtype;
-typedef struct { const char *name; sim_xtype type; } sim_xparam;
+       SIM_X_REF,        /* cls: the class */
+       SIM_X_ARRAY,      /* elem: the element type; dims */
+       SIM_X_LABEL,
+       SIM_X_PROCEDURE   /* sig: its parameters and result */
+};
+typedef struct sim_xtype {
+  uint8_t kind;
+  uint8_t dims;                         /* of an array */
+  const sim_class *cls;                 /* of a reference */
+  const struct sim_xtype *elem;         /* of an array */
+  const struct sim_xproc *sig;          /* of a procedure parameter: no fn */
+} sim_xtype;
+
+/* How a parameter is passed, apart from its type.  */
+enum { SIM_X_VALUE, SIM_X_REFERENCE, SIM_X_NAME };
+typedef struct { const char *name; sim_xtype type; uint8_t mode; } sim_xparam;
 
 enum { SIM_X_HIDDEN = 1, SIM_X_PROTECTED = 2 };
 
@@ -740,7 +756,7 @@ The arguments are checked against the description: their number, and each one's
 kind (a handle must hold an object of the parameter's class, `sim_in`).  A
 mismatch is an error naming the procedure and the parameter, not undefined
 behaviour.  Primitives (integer, real, boolean, character, text) and objects are
-passed; arrays are not.  A class's constructor takes the parameters of its
+passed; for now, no other types and no parameters by name.  A class's constructor takes the parameters of its
 prefixes first, as `new` does.  A text attribute is assigned by reference to a
 new text made from the C string (`:-`); C has no text of its own to copy into.
 
