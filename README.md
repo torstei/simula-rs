@@ -212,6 +212,13 @@ runtime is used by one thread at a time.  Another thread takes it over after
 the first has called `sim_runtime_leave`, by calling `sim_runtime_enter` with
 the runtime `sim_start` returned, and leaves it again when done.
 
+A run-time error ends the process, except in a runtime on a thread other than
+the process's main one: there it ends only that thread, so a failing runtime
+does not take its host with it.  Once the thread has ended, `sim_runtime_error`
+gives the message with its position (it is `NULL` for a runtime that has not
+failed) and `sim_runtime_reclaim` frees the runtime.  A runtime that has failed
+can only be reclaimed.
+
 `sim_start` and `sim_stop` are for C code that runs Simula of its own, in
 `main` or in a thread of its own.  C code called from a Simula program, through an
 external C procedure or a callback on the same thread, is already inside a

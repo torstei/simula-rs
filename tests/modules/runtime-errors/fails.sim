@@ -1,0 +1,16 @@
+class victim; begin integer x; end;
+
+export integer procedure fine(n); integer n; fine := n + 1;
+
+export procedure touch;
+begin ref(victim) r; integer i; i := r.x; end;
+
+export procedure deep(n); integer n;
+begin if n > 0 then deep(n - 1) else touch; end;
+
+class sleeper; begin ref(victim) r; integer i; detach; i := r.x; end;
+
+export procedure wake;
+begin ref(sleeper) s; s :- new sleeper; resume(s); end;
+
+export procedure complain; error("this is my error");

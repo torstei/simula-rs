@@ -574,6 +574,15 @@ runtime Simula is single-threaded: a callback arriving on a thread that works
 in no runtime must be handed over to one that does, as a copy of its
 arguments.
 
+A run-time error prints its message, with the position, and ends the process,
+unless the runtime is on a thread other than the process's main one: then it
+keeps the message in the runtime and ends that thread with `pthread_exit`,
+which unwinds through
+coroutine stacks and generated code alike, and whoever started the thread reads
+the message with `sim_runtime_error` and frees the runtime with
+`sim_runtime_reclaim`.  The failed runtime is not entered again, so the state
+the error left it in does not matter.
+
 Type mapping: `integer` as `sim_int`, `real` and `long real` as `sim_real`,
 `boolean` as `bool`, `character` as `sim_char`, `text` as `sim_text` (with
 conversion helpers to and from C strings), `ref(C)` as `sim_handle` across the
