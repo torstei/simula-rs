@@ -3,4 +3,6 @@ deep: run-time error: remote access through none
 in a coroutine: run-time error: remote access through none
 error procedure: error: this is my error
 no error: finished
-500 failed runtimes reclaimed
+500 failed runtimes freed
+idle runtime: no error, result 7
+own runtime still works: 10

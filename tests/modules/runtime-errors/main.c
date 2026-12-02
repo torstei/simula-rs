@@ -42,9 +42,23 @@ message (const char *full)
   return at ? at + 2 : full;
 }
 
+/* A runtime a thread has left idle, freed from outside.  */
+static void *
+idle (void *arg)
+{
+  struct job *j = arg;
+  j->rt = sim_start (0, NULL);
+  j->result = fails_fine (6);
+  sim_runtime_leave ();
+  return NULL;
+}
+
 int
 main (void)
 {
+  /* The host works in a runtime of its own while it frees the others.  */
+  sim_runtime *own = sim_start (0, NULL);
+
   const char *names[] = { "plain", "deep", "in a coroutine", "error procedure", "no error" };
   for (int round = 0; round < 2; round++)
     {
@@ -61,7 +75,7 @@ main (void)
 	    }
 	  if (err)
 	    {
-	      sim_runtime_reclaim (j.rt);
+	      sim_runtime_free (j.rt);
 	    }
 	}
     }
@@ -76,9 +90,18 @@ main (void)
       if (sim_runtime_error (j.rt))
 	{
 	  failed++;
-	  sim_runtime_reclaim (j.rt);
+	  sim_runtime_free (j.rt);
 	}
     }
-  printf ("%d failed runtimes reclaimed\n", failed);
+  printf ("%d failed runtimes freed\n", failed);
+  struct job j = { NONE, NULL, 0 };
+  pthread_t t;
+  pthread_create (&t, NULL, idle, &j);
+  pthread_join (t, NULL);
+  printf ("idle runtime: %s, result %ld\n", sim_runtime_error (j.rt) ? "failed" : "no error", j.result);
+  sim_runtime_free (j.rt);
+  printf ("own runtime still works: %ld\n", fails_fine (9));
+  sim_stop ();
+  (void) own;
   return 0;
 }

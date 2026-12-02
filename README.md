@@ -214,10 +214,12 @@ the runtime `sim_start` returned, and leaves it again when done.
 
 A run-time error ends the process, except in a runtime on a thread other than
 the process's main one: there it ends only that thread, so a failing runtime
-does not take its host with it.  Once the thread has ended, `sim_runtime_error`
-gives the message with its position (it is `NULL` for a runtime that has not
-failed) and `sim_runtime_reclaim` frees the runtime.  A runtime that has failed
-can only be reclaimed.
+does not take its host with it.  `sim_runtime_error` gives the message with its
+position (it is `NULL` for a runtime that has not failed).  `sim_runtime_free`
+frees a runtime that is not in use, whether it failed or one thread has left it
+idle, from any thread, including one that works in a runtime of its own; a
+failed runtime is freed without running Simula's shutdown, so output it had not
+flushed is lost.
 
 `sim_start` and `sim_stop` are for C code that runs Simula of its own, in
 `main` or in a thread of its own.  C code called from a Simula program, through an

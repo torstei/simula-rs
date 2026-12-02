@@ -3457,6 +3457,22 @@ runtime_bind (struct sim_runtime *rt, void *stack_top)
   sim_rt = rt;
 }
 
+/* Like runtime_bind, but from a thread that works in another runtime, which
+   the caller restores afterwards.  */
+static void
+runtime_bind_other (struct sim_runtime *rt, void *stack_top)
+{
+  struct sim_runtime *outer = sim_rt;
+  sim_rt = NULL;
+  if (__atomic_exchange_n (&rt->entered, true, __ATOMIC_ACQUIRE))
+    {
+      sim_rt = outer;
+      sim_error ("the Simula runtime is in use by a thread");
+    }
+  rt->main_stack_top = stack_top;
+  sim_rt = rt;
+}
+
 void
 sim_runtime_enter_at (struct sim_runtime *rt, void *stack_top)
 {
@@ -3472,13 +3488,19 @@ sim_runtime_error (sim_runtime *rt)
 static void runtime_free (void);
 
 void
-sim_runtime_reclaim (sim_runtime *rt)
+sim_runtime_free_at (sim_runtime *rt, void *stack_top)
 {
   struct sim_runtime *outer = sim_rt;
-  if (!sim_runtime_error (rt))
-    sim_error ("sim_runtime_reclaim called on a runtime that has not failed");
-  sim_rt = rt;
-  runtime_free ();
+  if (sim_runtime_error (rt))
+    {
+      sim_rt = rt;
+      runtime_free ();
+    }
+  else
+    {
+      runtime_bind_other (rt, stack_top);
+      sim_stop ();
+    }
   sim_rt = outer;
 }
 

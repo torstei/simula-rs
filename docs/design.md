@@ -580,8 +580,8 @@ keeps the message in the runtime and ends that thread with `pthread_exit`,
 which unwinds through
 coroutine stacks and generated code alike, and whoever started the thread reads
 the message with `sim_runtime_error` and frees the runtime with
-`sim_runtime_reclaim`.  The failed runtime is not entered again, so the state
-the error left it in does not matter.
+`sim_runtime_free`.  The failed runtime is not entered again, and is freed
+without Simula's shutdown, so the state the error left it in does not matter.
 
 Type mapping: `integer` as `sim_int`, `real` and `long real` as `sim_real`,
 `boolean` as `bool`, `character` as `sim_char`, `text` as `sim_text` (with
